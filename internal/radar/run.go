@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 const (
@@ -77,6 +78,8 @@ func runRadar(ctx context.Context, args []string, out io.Writer) error {
 		return radarReplay(ctx, rest, out)
 	case "baseline":
 		return radarBaseline(ctx, rest, out)
+	case "live":
+		return radarLive(ctx, rest, out)
 	case "report":
 		return radarReport(ctx, rest, out)
 	case "paper":
@@ -97,6 +100,7 @@ func writeRadarUsage(out io.Writer) {
   radar scan     --at <utc> [--symbols N] [--top N] [--dataset PATH] [--store PATH] [--report PATH] [--json]
   radar replay   [--from <utc>] [--to <utc>] [--symbols N] [--step-hours N] [--dataset PATH] [--breakeven-r PPM] [--unfunded-shorts] [--json]
   radar baseline [--from <utc>] [--to <utc>] [--symbols N] [--dataset PATH] [--json]
+  radar live     [--once] [--loop-secs N] [--top N] [--include-btc] [--news-inbox PATH] [--json]
   radar report   [--store PATH] [--json]
   radar paper    [simulate|report|list] ...   (same as the paper family)
   radar opportunity [simulate|report|list] ... (alias of paper)`)
@@ -285,6 +289,153 @@ func radarBaseline(ctx context.Context, args []string, out io.Writer) error {
 		pct(report.BaseHitPPM), pct(report.SignalHitPPM), report.BaseMeanNetPPM/100,
 		report.SignalMeanNetPPM/100, report.EdgeMeanPPM/100)
 	return nil
+}
+
+func radarLive(ctx context.Context, args []string, out io.Writer) error {
+	fs := newFlagSet("radar live")
+	once := fs.Bool("once", false, "run one scan and exit")
+	loopSecs := fs.Int("loop-secs", 900, "seconds between scans")
+	top := fs.Int("top", 100, "symbols that receive a kline request")
+	includeBTC := fs.Bool("include-btc", false, "score BTCUSDT as a candidate")
+	newsInbox := fs.String("news-inbox", "", "X ingest NDJSON file or directory")
+	fs.Bool("desk", false, "unsupported: the model desk is not implemented")
+	fs.Bool("paper", false, "unsupported: the persistent paper book is a separate command")
+	fs.String("paper-db", "", "unsupported: use the paper command")
+	baseURL := fs.String("base-url", PublicREST, "public USD-M REST base")
+	storePath := fs.String("store", defaultStore, "radar store path")
+	reportPath := fs.String("report", "var/radar/live-latest.json", "latest report path, empty to skip")
+	logPath := fs.String("log", "var/radar/live.jsonl", "JSONL scan log, empty to skip")
+	archivePath := fs.String("archive", "var/archive/market.sqlite", "optional live context archive")
+	klineLimit := fs.Int("kline-limit", 1000, "five-minute candles per symbol")
+	timeoutMS := fs.Int64("timeout", 10000, "request timeout in milliseconds")
+	maxStaleMS := fs.Int64("max-stale", 10*60*1000, "maximum newest-bar age in milliseconds")
+	minQuote := fs.Int64("min-quote", 500_000_000_000_000, "minimum 24h quote volume in e8 USDT")
+	asJSON := fs.Bool("json", false, "print JSON")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	var unsupported []string
+	fs.Visit(func(value *flag.Flag) {
+		switch value.Name {
+		case "desk", "paper", "paper-db":
+			unsupported = append(unsupported, "--"+value.Name)
+		}
+	})
+	if len(unsupported) > 0 {
+		return fmt.Errorf("radar live does not implement %s; desk and persistent paper book are not silently disabled",
+			strings.Join(unsupported, ", "))
+	}
+	if *loopSecs < 60 {
+		*loopSecs = 60
+	}
+	cfg := LiveCfg{
+		BaseURL:           *baseURL,
+		MinQuoteVolume24h: *minQuote,
+		Top:               *top,
+		KlineLimit:        *klineLimit,
+		TimeoutMS:         *timeoutMS,
+		MaxStaleMS:        *maxStaleMS,
+		IncludeBTC:        *includeBTC,
+		NewsInbox:         *newsInbox,
+	}
+	store, err := OpenStore(*storePath)
+	if err != nil {
+		return err
+	}
+	defer store.Close()
+
+	runOnce := func() error {
+		report, err := ScanLive(ctx, cfg, DefaultPlanCfg(), NowMS(), *archivePath)
+		if err != nil {
+			return err
+		}
+		if _, err := store.Expire(ctx, report.AtMS); err != nil {
+			return err
+		}
+		candidates := make([]Candidate, 0, len(report.Candidates))
+		for _, value := range report.Candidates {
+			candidates = append(candidates, value.Candidate)
+		}
+		if _, err := store.RecordScan(ctx, report.AtMS, candidates, WatchTTLMS, ReadyTTLMS); err != nil {
+			return err
+		}
+		for _, value := range report.Candidates {
+			if value.Plan != nil {
+				if err := store.InsertPlan(ctx, *value.Plan); err != nil {
+					return err
+				}
+			}
+		}
+		payload := map[string]any{
+			"at_ms":          report.AtMS,
+			"tickers":        report.Tickers,
+			"scanned":        report.Scanned,
+			"stale_symbols":  report.StaleSymbols,
+			"failed_symbols": report.FailedSymbols,
+			"candidates":     report.Candidates,
+			"decisions":      []any{},
+			"paper":          nil,
+		}
+		if *reportPath != "" {
+			if err := writeJSONFile(*reportPath, payload); err != nil {
+				return err
+			}
+		}
+		if *logPath != "" {
+			if err := appendJSONL(*logPath, payload); err != nil {
+				return err
+			}
+		}
+		if *asJSON {
+			return printJSON(out, payload)
+		}
+		ready := 0
+		for _, value := range report.Candidates {
+			if value.Candidate.State == StateReady {
+				ready++
+			}
+		}
+		fmt.Fprintf(out, "live   at=%s tickers=%d scanned=%d candidates=%d ready=%d stale=%d failed=%d\n",
+			formatTime(report.AtMS), report.Tickers, report.Scanned, len(report.Candidates), ready,
+			report.StaleSymbols, report.FailedSymbols)
+		for index, value := range report.Candidates {
+			if index >= 25 {
+				break
+			}
+			planText := ""
+			if value.Plan != nil {
+				planText = fmt.Sprintf(" %s netR=%sR entry=%s stop=%s target=%s",
+					value.Plan.Strategy, rMultiple(value.Plan.NetRPPM), e8(value.Plan.Entry),
+					e8(value.Plan.Stop), e8(value.Plan.Target))
+			}
+			fmt.Fprintf(out, "  %-14s %-5s %-12s %-12s total=%d%s\n",
+				value.Candidate.Symbol, value.Candidate.Side, value.Candidate.Kind,
+				value.Candidate.Phase, value.Candidate.Total, planText)
+		}
+		return nil
+	}
+
+	if *once {
+		return runOnce()
+	}
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := runOnce(); err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			fmt.Fprintf(out, "live scan failed: %v\n", err)
+		}
+		timer := time.NewTimer(time.Duration(*loopSecs) * time.Second)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
+	}
 }
 
 func radarReport(ctx context.Context, args []string, out io.Writer) error {
@@ -595,6 +746,20 @@ func writeJSONFile(path string, value any) error {
 	}
 	raw = append(raw, '\n')
 	return os.WriteFile(path, raw, 0o644)
+}
+
+func appendJSONL(path string, value any) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	encoder := json.NewEncoder(file)
+	encoder.SetEscapeHTML(false)
+	return encoder.Encode(value)
 }
 
 func printJSON(out io.Writer, value any) error {
