@@ -104,9 +104,6 @@ func (s *shadow) wake(ctx context.Context, rows []candle) error {
 		return err
 	}
 	m := reply.Choices[0].Message
-	if len(m.ToolCalls) != 0 {
-		return errors.New("observation mode received an unsolicited tool call")
-	}
 	prices := llm.Prices{Input: 150_000, Cache: 3_000, Output: 600_000, PeakMultiplier: 2}
 	hour := now.UTC().Hour()
 	weekday := now.UTC().Weekday()
@@ -137,6 +134,10 @@ func (s *shadow) wake(ctx context.Context, rows []candle) error {
 	}
 	if err = tx.Commit(); err != nil {
 		return err
+	}
+	if len(m.ToolCalls) != 0 {
+		s.failures++
+		return errors.New("observation mode received an unsolicited tool call")
 	}
 	text := []rune(m.Content)
 	truncated := len(text) > 4000
