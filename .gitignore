@@ -1,0 +1,11 @@
+/bin/
+/dist/
+/var/
+/tmp/
+*.test
+*.out
+coverage*
+.DS_Store
+.env
+.env.*
+!.env.example
