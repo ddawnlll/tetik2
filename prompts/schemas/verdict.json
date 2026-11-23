@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Verdict",
+  "type": "object",
+  "required": ["role", "direction", "p_win", "evidence", "invalidation", "would_change_mind"],
+  "additionalProperties": false,
+  "properties": {
+    "role": { "enum": ["structure", "setup", "flow", "source", "news", "skeptic"] },
+    "direction": { "enum": ["long", "short", null] },
+    "p_win": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
+    "entry": { "$ref": "#/$defs/level" },
+    "stop": { "$ref": "#/$defs/level" },
+    "target": { "$ref": "#/$defs/level" },
+    "evidence": { "type": "array", "items": { "type": "object",
+      "required": ["claim", "field"],
+      "properties": { "claim": { "type": "string", "maxLength": 240 },
+                      "field": { "type": "string" },
+                      "addressed_to": { "type": "string" } } } },
+    "invalidation": { "type": "string", "maxLength": 240 },
+    "would_change_mind": { "type": "string", "maxLength": 240 }
+  },
+  "$defs": { "level": { "type": ["object", "null"], "required": ["level"],
+    "properties": { "level": { "type": "string", "pattern": "^[A-Z]{1,3}[0-9]{1,2}$" },
+                    "offset_ticks": { "type": "integer" } } } }
+}

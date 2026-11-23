@@ -1,0 +1,218 @@
+{
+  "$defs": {
+    "CauseTag": {
+      "description": "The fixed cause-tag vocabulary.",
+      "oneOf": [
+        {
+          "const": "entry_timing",
+          "description": "Entry timing was wrong.",
+          "type": "string"
+        },
+        {
+          "const": "chased_entry",
+          "description": "Entry chased a moving price.",
+          "type": "string"
+        },
+        {
+          "const": "stop_too_tight",
+          "description": "Stop was inside the noise.",
+          "type": "string"
+        },
+        {
+          "const": "stop_too_wide",
+          "description": "Stop was wider than the setup required.",
+          "type": "string"
+        },
+        {
+          "const": "against_htf_bias",
+          "description": "Trade fought the higher-timeframe bias.",
+          "type": "string"
+        },
+        {
+          "const": "premium_discount_violation",
+          "description": "Entry was on the wrong side of premium or discount.",
+          "type": "string"
+        },
+        {
+          "const": "no_sweep",
+          "description": "No liquidity sweep before entry.",
+          "type": "string"
+        },
+        {
+          "const": "no_displacement",
+          "description": "No displacement before entry.",
+          "type": "string"
+        },
+        {
+          "const": "early_exit",
+          "description": "Exit was earlier than the plan.",
+          "type": "string"
+        },
+        {
+          "const": "late_exit",
+          "description": "Exit was later than the plan.",
+          "type": "string"
+        },
+        {
+          "const": "oversized",
+          "description": "Position was larger than the policy allows.",
+          "type": "string"
+        },
+        {
+          "const": "overtrading",
+          "description": "Too many trades in the period.",
+          "type": "string"
+        },
+        {
+          "const": "fee_drag",
+          "description": "Fees ate the edge.",
+          "type": "string"
+        },
+        {
+          "const": "news_shock",
+          "description": "A news shock invalidated the setup.",
+          "type": "string"
+        },
+        {
+          "const": "execution_slippage",
+          "description": "Slippage was worse than the model.",
+          "type": "string"
+        }
+      ]
+    },
+    "Scenario": {
+      "additionalProperties": false,
+      "description": "One if-then scenario in a session plan.",
+      "properties": {
+        "cancels": {
+          "description": "What cancels the scenario.",
+          "type": "string"
+        },
+        "if_condition": {
+          "description": "The condition to watch, with level ids.",
+          "type": "string"
+        },
+        "levels": {
+          "description": "Dossier level ids involved.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "setup_id": {
+          "description": "Setup id this scenario belongs to.",
+          "type": "string"
+        },
+        "then_action": {
+          "description": "What to do when it happens.",
+          "type": "string"
+        },
+        "trigger": {
+          "description": "Trigger expression in `define_trigger` syntax.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "if_condition",
+        "then_action",
+        "levels",
+        "trigger",
+        "setup_id",
+        "cancels"
+      ],
+      "type": "object"
+    },
+    "Session": {
+      "description": "A trading session.",
+      "oneOf": [
+        {
+          "const": "asia",
+          "description": "Asia.",
+          "type": "string"
+        },
+        {
+          "const": "london",
+          "description": "London.",
+          "type": "string"
+        },
+        {
+          "const": "new_york",
+          "description": "New York.",
+          "type": "string"
+        }
+      ]
+    },
+    "TopError": {
+      "additionalProperties": false,
+      "description": "One expensive error carried into the plan.",
+      "properties": {
+        "avoidance": {
+          "description": "How the plan avoids it.",
+          "type": "string"
+        },
+        "count": {
+          "description": "Number of occurrences.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "mean_r": {
+          "description": "Mean R of those occurrences.",
+          "format": "double",
+          "type": "number"
+        },
+        "tag": {
+          "$ref": "#/$defs/CauseTag",
+          "description": "Cause tag."
+        }
+      },
+      "required": [
+        "tag",
+        "count",
+        "mean_r",
+        "avoidance"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "The pre-session plan written by the Structure analyst.",
+  "properties": {
+    "no_trade_conditions": {
+      "description": "Conditions under which nobody should trade.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "scenarios": {
+      "description": "At most three if-then scenarios.",
+      "items": {
+        "$ref": "#/$defs/Scenario"
+      },
+      "maxItems": 3,
+      "type": "array"
+    },
+    "session": {
+      "$ref": "#/$defs/Session",
+      "description": "Session the plan belongs to."
+    },
+    "top_errors": {
+      "description": "The three most expensive recent errors and how the plan avoids them.",
+      "items": {
+        "$ref": "#/$defs/TopError"
+      },
+      "maxItems": 3,
+      "type": "array"
+    }
+  },
+  "required": [
+    "session",
+    "scenarios",
+    "no_trade_conditions",
+    "top_errors"
+  ],
+  "title": "SessionPlan",
+  "type": "object"
+}

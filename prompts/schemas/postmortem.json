@@ -1,0 +1,230 @@
+{
+  "$defs": {
+    "AnalystReview": {
+      "additionalProperties": false,
+      "description": "One analyst's post-trade grade.",
+      "properties": {
+        "role": {
+          "$ref": "#/$defs/DeskRole",
+          "description": "Which role."
+        },
+        "verdict_right": {
+          "description": "Whether the role's verdict was right.",
+          "type": "boolean"
+        },
+        "why": {
+          "description": "Why, in one or two sentences.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "role",
+        "verdict_right",
+        "why"
+      ],
+      "type": "object"
+    },
+    "CauseTag": {
+      "description": "The fixed cause-tag vocabulary.",
+      "oneOf": [
+        {
+          "const": "entry_timing",
+          "description": "Entry timing was wrong.",
+          "type": "string"
+        },
+        {
+          "const": "chased_entry",
+          "description": "Entry chased a moving price.",
+          "type": "string"
+        },
+        {
+          "const": "stop_too_tight",
+          "description": "Stop was inside the noise.",
+          "type": "string"
+        },
+        {
+          "const": "stop_too_wide",
+          "description": "Stop was wider than the setup required.",
+          "type": "string"
+        },
+        {
+          "const": "against_htf_bias",
+          "description": "Trade fought the higher-timeframe bias.",
+          "type": "string"
+        },
+        {
+          "const": "premium_discount_violation",
+          "description": "Entry was on the wrong side of premium or discount.",
+          "type": "string"
+        },
+        {
+          "const": "no_sweep",
+          "description": "No liquidity sweep before entry.",
+          "type": "string"
+        },
+        {
+          "const": "no_displacement",
+          "description": "No displacement before entry.",
+          "type": "string"
+        },
+        {
+          "const": "early_exit",
+          "description": "Exit was earlier than the plan.",
+          "type": "string"
+        },
+        {
+          "const": "late_exit",
+          "description": "Exit was later than the plan.",
+          "type": "string"
+        },
+        {
+          "const": "oversized",
+          "description": "Position was larger than the policy allows.",
+          "type": "string"
+        },
+        {
+          "const": "overtrading",
+          "description": "Too many trades in the period.",
+          "type": "string"
+        },
+        {
+          "const": "fee_drag",
+          "description": "Fees ate the edge.",
+          "type": "string"
+        },
+        {
+          "const": "news_shock",
+          "description": "A news shock invalidated the setup.",
+          "type": "string"
+        },
+        {
+          "const": "execution_slippage",
+          "description": "Slippage was worse than the model.",
+          "type": "string"
+        }
+      ]
+    },
+    "DeskRole": {
+      "description": "A desk role name.",
+      "oneOf": [
+        {
+          "const": "structure",
+          "description": "Market structure.",
+          "type": "string"
+        },
+        {
+          "const": "setup",
+          "description": "Setup validity.",
+          "type": "string"
+        },
+        {
+          "const": "flow",
+          "description": "Order flow.",
+          "type": "string"
+        },
+        {
+          "const": "source",
+          "description": "External sources.",
+          "type": "string"
+        },
+        {
+          "const": "news",
+          "description": "News and calendar.",
+          "type": "string"
+        },
+        {
+          "const": "skeptic",
+          "description": "Devil's advocate.",
+          "type": "string"
+        }
+      ]
+    },
+    "Lesson": {
+      "additionalProperties": false,
+      "description": "One lesson candidate with its scope.",
+      "properties": {
+        "scope": {
+          "description": "Regime, session or setup family where it applies.",
+          "type": "string"
+        },
+        "text": {
+          "description": "A falsifiable sentence.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "text",
+        "scope"
+      ],
+      "type": "object"
+    },
+    "OutcomeClass": {
+      "description": "The four outcome classes.",
+      "oneOf": [
+        {
+          "const": "earned_win",
+          "description": "Thesis right, trade won.",
+          "type": "string"
+        },
+        {
+          "const": "lucky_win",
+          "description": "Thesis wrong, trade won.",
+          "type": "string"
+        },
+        {
+          "const": "variance_loss",
+          "description": "Thesis right, trade lost to variance.",
+          "type": "string"
+        },
+        {
+          "const": "thesis_loss",
+          "description": "Thesis wrong, trade lost.",
+          "type": "string"
+        }
+      ]
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "The postmortem written after a closed episode.",
+  "properties": {
+    "analyst_reviews": {
+      "description": "Whether each desk role was right.",
+      "items": {
+        "$ref": "#/$defs/AnalystReview"
+      },
+      "type": "array"
+    },
+    "cause_tags": {
+      "description": "Fixed cause tags, at least one.",
+      "items": {
+        "$ref": "#/$defs/CauseTag"
+      },
+      "type": "array"
+    },
+    "class": {
+      "$ref": "#/$defs/OutcomeClass",
+      "description": "Outcome class."
+    },
+    "lesson": {
+      "$ref": "#/$defs/Lesson",
+      "description": "One falsifiable lesson candidate."
+    },
+    "process_score": {
+      "description": "Process score from 0 to 1, independent of the outcome.",
+      "format": "double",
+      "maximum": 1.0,
+      "minimum": 0.0,
+      "type": "number"
+    }
+  },
+  "required": [
+    "class",
+    "cause_tags",
+    "analyst_reviews",
+    "lesson",
+    "process_score"
+  ],
+  "title": "Postmortem",
+  "type": "object"
+}

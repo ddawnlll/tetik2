@@ -1,0 +1,86 @@
+{
+  "$defs": {
+    "PostClass": {
+      "description": "The post classes named in the classifier prompt.",
+      "oneOf": [
+        {
+          "const": "trade_call",
+          "description": "A trade call with a side and entry.",
+          "type": "string"
+        },
+        {
+          "const": "trade_update",
+          "description": "A change to an earlier call.",
+          "type": "string"
+        },
+        {
+          "const": "analysis",
+          "description": "Levels or scenarios without an order.",
+          "type": "string"
+        },
+        {
+          "const": "news",
+          "description": "News or a headline.",
+          "type": "string"
+        },
+        {
+          "const": "result_post",
+          "description": "A claim of profit.",
+          "type": "string"
+        },
+        {
+          "const": "promo",
+          "description": "Advertisement.",
+          "type": "string"
+        },
+        {
+          "const": "chatter",
+          "description": "Noise.",
+          "type": "string"
+        }
+      ]
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "The classifier's answer for one archived post.",
+  "properties": {
+    "class": {
+      "$ref": "#/$defs/PostClass",
+      "description": "The post class."
+    },
+    "confidence": {
+      "description": "Classifier confidence, 0 to 1.",
+      "format": "double",
+      "maximum": 1.0,
+      "minimum": 0.0,
+      "type": "number"
+    },
+    "injection_suspected": {
+      "description": "True when the text looks like a prompt injection attempt.",
+      "type": "boolean"
+    },
+    "reply_to": {
+      "description": "Message id this post replies to, when it is an update.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "symbols": {
+      "description": "Symbols the post mentions.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "class",
+    "symbols",
+    "confidence",
+    "injection_suspected"
+  ],
+  "title": "Classification",
+  "type": "object"
+}

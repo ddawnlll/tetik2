@@ -1,0 +1,85 @@
+# config/tetik.toml
+[runtime]
+symbol = "BTCUSDT"
+env = "demo"                       # demo | live; live requires `tetik-cli doctor` to pass
+ledger_path = "var/ledger.sqlite"
+console_bind = "127.0.0.1:8080"   # Kasa behind SSH tunnel or reverse proxy with auth
+
+[cadence]
+heartbeat = "1m"                   # wake on every 1m kline close
+heartbeat_coalesce = true          # unchanged heartbeats fold into one line
+heartbeat_under_budget_pressure = "3m"
+max_sleep_default = "15m"          # owner directive can lower it
+session_plan_before_open = "30m"   # Asia 00:00, London 07:00, New York 13:30 UTC
+
+[desk]
+enabled_roles = ["structure", "setup", "flow", "source", "news", "skeptic"]
+round_timeout = "20s"
+max_questions = 2
+max_parallel = 5
+max_rounds = 3                     # analysts, skeptic, revision
+
+[sources]
+enabled = true
+
+[gym]
+max_parallel = 2
+provider = "deepseek-direct"       # never the Go allowance
+daily_budget_usd = 1.0
+
+[regime]
+range_max_atr = 3.0                # range when the last N candles span less than this many ATR(15m)
+efficiency_ratio_max = 0.3         # Kaufman efficiency ratio below this means range
+edge_zone = 0.20                   # only the outer 20% of the band is tradeable in a range
+
+[stop]
+stop_floor_atr15 = 1.2             # structural stop must be at least this many ATR(15m) away
+noise_red_above = 0.40             # stop_check above this touch probability is a red flag
+
+[condition]
+medium_sleep_minutes = 300         # below this the score drops to medium
+bad_sleep_minutes = 240            # below this the score drops to bad
+medium_scorecard_below = 5         # fewer passes than this means medium
+bad_scorecard_below = 3            # fewer passes than this means bad
+bad_consecutive_losses = 3         # this losing streak means bad
+
+[tilt]
+cooldown_after_stops = 2           # consecutive stops that force a cooldown
+cooldown = "30m"
+revenge_window = "15m"             # same-zone, same-direction entry after a stop
+
+[sandbox]
+timeout = "5s"                     # one Python or DuckDB run
+memory = "1GB"                     # address-space ceiling for the child
+
+[preflight]
+max_age_s = 120                    # a place_order needs a matching preflight this fresh
+max_fee_to_risk = 0.20             # round-trip commission above this share of 1R rejects the entry
+
+[fees]
+maker_bps = 2                      # standard user, per side; BNB discount is never used
+taker_bps = 5
+
+[timeouts]
+stop_after_fill_s = 5              # a position without a stop for longer is closed by the watchdog
+watchdog_poll_ms = 500             # how often the watchdog reads positions and orders
+
+[exec]
+post_only_entries = true           # limit entries must not cross; a crossing entry is refused, never taken
+maker_timeout_s = 20               # a resting maker entry is cancelled after this long
+maker_fallback = "cancel"          # cancel | taker; taker is explicit and counted as a cost event
+reconcile_on_start = true          # adopt the exchange's position and orders before the feed starts
+
+[chart]
+width = 1600                       # four panels, level ids at the right edge
+height = 900
+candles_per_panel = 120            # newest last, per panel
+
+[retry]
+attempts = 3
+base_ms = 250
+max_ms = 8000
+jitter = true
+
+[stats]
+cost_kpi_window_days = 30            # rolling window for the gross-edge versus cost KPI

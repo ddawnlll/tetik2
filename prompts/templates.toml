@@ -1,0 +1,28 @@
+# Template marker for the prompt loader.
+#
+# Only files listed here are compiled as minijinja templates. Every other file
+# in this directory is prompt material that is loaded and hashed but never
+# parsed, so documentation may show `{% ... %}` examples freely.
+#
+# Paths are relative to this directory and use `/` on every platform. A listed
+# file must exist and must declare exactly the variables in the loader's
+# variable contract; an unlisted template fails to load.
+templates = [
+    "trader.md",
+    "wake.md",
+    "heartbeat.md",
+    "session_plan.md",
+    "reviewer.md",
+    "compaction.md",
+    "shared/house_rules.md",
+    "shared/output_contract.md",
+    "analysts/structure.md",
+    "analysts/setup.md",
+    "analysts/flow.md",
+    "analysts/source.md",
+    "analysts/news.md",
+    "analysts/skeptic.md",
+    "sources/classifier.md",
+    "sources/extractor.md",
+    "sources/methods.md",
+]

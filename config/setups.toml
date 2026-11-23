@@ -1,0 +1,20 @@
+# config/setups.toml (excerpt; full expressions in the Strategy section)
+[[setup]]
+id = "sweep_reversal"
+mode = "live"                   # live | shadow | off
+regimes = ["trend", "range", "transition"]
+range_zone = "edges"            # in range: only the outer 20% of the band
+
+[[setup]]
+id = "target_first_fvg"
+mode = "shadow"
+regimes = ["trend"]
+
+[[setup]]
+id = "ny_london_sweep"
+mode = "shadow"
+regimes = ["trend", "transition"]
+
+[promotion]
+min_shadow_trades = 20
+require_lower_bound_above_zero = true

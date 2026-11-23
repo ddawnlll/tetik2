@@ -1,0 +1,29 @@
+# config/sources.toml
+[[source]]
+id = "tg:mrtraderkripto"
+kind = "telegram"
+peer = "mrtraderkripto"          # Barbarians Public
+mode = "context"                # context | signal; signal only after audit
+
+[[source]]
+id = "tg:barbarians-vip"
+kind = "telegram"
+peer_env = "TG_VIP_PEER"        # private group id, kept out of git
+mode = "context"
+
+[[source]]
+id = "x:MrTradeer"
+kind = "x"
+inbox = "var/x-inbox/"
+poll_interval = "2-5m"          # random within range, used by x-ingest
+mode = "context"
+
+[[source]]
+id = "tg:news"
+kind = "telegram"
+peers_env = "TG_NEWS_PEERS"     # comma-separated
+role = "news"
+
+[audit]
+min_calls_for_signal = 60
+stale_after_halflife = 1.0

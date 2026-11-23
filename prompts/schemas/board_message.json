@@ -1,0 +1,117 @@
+{
+  "$defs": {
+    "BoardMessageKind": {
+      "description": "The board message kind named in the news prompt.",
+      "oneOf": [
+        {
+          "const": "alert",
+          "description": "Something needs attention now.",
+          "type": "string"
+        },
+        {
+          "const": "note",
+          "description": "A normal note.",
+          "type": "string"
+        }
+      ]
+    },
+    "DeskRole": {
+      "description": "A desk role name.",
+      "oneOf": [
+        {
+          "const": "structure",
+          "description": "Market structure.",
+          "type": "string"
+        },
+        {
+          "const": "setup",
+          "description": "Setup validity.",
+          "type": "string"
+        },
+        {
+          "const": "flow",
+          "description": "Order flow.",
+          "type": "string"
+        },
+        {
+          "const": "source",
+          "description": "External sources.",
+          "type": "string"
+        },
+        {
+          "const": "news",
+          "description": "News and calendar.",
+          "type": "string"
+        },
+        {
+          "const": "skeptic",
+          "description": "Devil's advocate.",
+          "type": "string"
+        }
+      ]
+    },
+    "Direction": {
+      "description": "A trade direction without a neutral value.",
+      "oneOf": [
+        {
+          "const": "long",
+          "description": "Long.",
+          "type": "string"
+        },
+        {
+          "const": "short",
+          "description": "Short.",
+          "type": "string"
+        }
+      ]
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "One message posted to the analysis board.",
+  "properties": {
+    "at": {
+      "description": "When it was written, RFC 3339.",
+      "type": "string"
+    },
+    "bias": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Direction"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Direction the role leans, when any."
+    },
+    "confidence": {
+      "description": "Confidence the role declares, 0 to 100.",
+      "format": "uint8",
+      "maximum": 100,
+      "minimum": 0,
+      "type": "integer"
+    },
+    "kind": {
+      "$ref": "#/$defs/BoardMessageKind",
+      "description": "Alert or a normal board note."
+    },
+    "message": {
+      "description": "One-paragraph message.",
+      "type": "string"
+    },
+    "role": {
+      "$ref": "#/$defs/DeskRole",
+      "description": "Role that wrote it."
+    }
+  },
+  "required": [
+    "kind",
+    "role",
+    "message",
+    "confidence",
+    "at"
+  ],
+  "title": "BoardMessage",
+  "type": "object"
+}

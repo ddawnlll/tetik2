@@ -1,0 +1,139 @@
+{
+  "$defs": {
+    "Direction": {
+      "description": "A trade direction without a neutral value.",
+      "oneOf": [
+        {
+          "const": "long",
+          "description": "Long.",
+          "type": "string"
+        },
+        {
+          "const": "short",
+          "description": "Short.",
+          "type": "string"
+        }
+      ]
+    },
+    "PriceZone": {
+      "additionalProperties": false,
+      "description": "An entry range in integer price ticks.",
+      "properties": {
+        "high_ticks": {
+          "description": "Upper bound in integer price ticks.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "low_ticks": {
+          "description": "Lower bound in integer price ticks.",
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "low_ticks",
+        "high_ticks"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "One external call extracted from a post.",
+  "properties": {
+    "confidence_words": {
+      "description": "Confidence words copied from the post.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "edited": {
+      "description": "True when the post was edited after publication.",
+      "type": "boolean"
+    },
+    "entry": {
+      "$ref": "#/$defs/PriceZone",
+      "description": "Entry range as written; a single entry has equal bounds."
+    },
+    "extraction_conf": {
+      "description": "Extraction confidence, 0 to 1.",
+      "format": "double",
+      "maximum": 1.0,
+      "minimum": 0.0,
+      "type": "number"
+    },
+    "leverage_hint": {
+      "description": "Leverage the author mentioned, when any.",
+      "format": "uint8",
+      "maximum": 255,
+      "minimum": 0,
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "msg_id": {
+      "description": "Platform-native message id.",
+      "type": "string"
+    },
+    "posted_at": {
+      "description": "When the source published the post, RFC 3339.",
+      "type": "string"
+    },
+    "received_at": {
+      "description": "When we stored it, RFC 3339.",
+      "type": "string"
+    },
+    "side": {
+      "$ref": "#/$defs/Direction",
+      "description": "Side the author called."
+    },
+    "source": {
+      "description": "Source id, for example `tg:mrtraderkripto`.",
+      "type": "string"
+    },
+    "stop": {
+      "description": "Stop, in integer price ticks; null when the author gave none.",
+      "format": "int64",
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "symbol": {
+      "description": "Symbol as written.",
+      "type": "string"
+    },
+    "targets": {
+      "description": "Targets in the author's order, in integer price ticks.",
+      "items": {
+        "format": "int64",
+        "type": "integer"
+      },
+      "type": "array"
+    },
+    "timeframe": {
+      "description": "Timeframe the author named, when any.",
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "source",
+    "msg_id",
+    "posted_at",
+    "received_at",
+    "symbol",
+    "side",
+    "entry",
+    "targets",
+    "confidence_words",
+    "edited",
+    "extraction_conf"
+  ],
+  "title": "ExternalCall",
+  "type": "object"
+}

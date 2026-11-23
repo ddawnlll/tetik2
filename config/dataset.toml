@@ -1,0 +1,37 @@
+# config/dataset.toml — V02 historical dataset thresholds.
+#
+# This file is not the trading envelope and grants no trading permission. It
+# only bounds the backfill's own work: where it writes, which quote asset it
+# keeps and how much disk one run may spend.
+#
+# The bucket is an S3 endpoint: the data.binance.vision website answers a
+# listing request with HTML, while this endpoint answers the same URL with the
+# XML listing the planner reads and serves the archives unchanged.
+base_url = "https://s3-ap-northeast-1.amazonaws.com/data.binance.vision"
+
+db_path = "var/dataset/market.sqlite"
+raw_dir = "var/dataset/raw"
+
+# USDⓈ-M contracts are quoted in USDT or USDC; the trading core uses USDT.
+quote = "USDT"
+
+# Stop the run when the database, its WAL and any kept raw zips exceed this.
+# Nothing is deleted automatically: a human decides what leaves the disk.
+max_disk_mib = 20480
+
+# Refuse an archive whose CSV would expand past this (zip-bomb guard).
+max_uncompressed_mib = 64
+
+request_timeout_ms = 60000
+
+# Retry policy for one bucket call, before the symbol-month is marked failed.
+retry_attempts = 3
+retry_base_ms = 500
+retry_max_ms = 8000
+
+# Event labels. A day is an event when the day's high, measured against the
+# previous day's close, reaches the threshold: 2000 bp = +20%, 4000 bp = +40%.
+# The close-to-close return is stored beside it but does not decide the flag.
+[label]
+up_bp = 2000
+big_bp = 4000

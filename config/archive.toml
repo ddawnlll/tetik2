@@ -1,0 +1,27 @@
+# config/archive.toml — V01 market archiver thresholds.
+#
+# This file is not the trading envelope and grants no trading permission. It
+# only bounds the archiver's own work: how many symbols, how much disk and how
+# much of the exchange's request budget one process may use.
+db_path = "var/archive/market.sqlite"
+
+# Cell length in milliseconds. V01 supports 5 minutes only.
+cell_ms = 300000
+
+# USDT-margined perpetuals kept, ranked by 24h quote volume.
+max_symbols = 150
+
+# Share of the exchange's REQUEST_WEIGHT limit the archiver may spend, in
+# percent. The limit itself is read from exchangeInfo, never assumed.
+weight_percent = 50
+
+# Stop collecting when the database plus its WAL exceeds this. Nothing is
+# deleted automatically: a human decides what leaves the disk.
+max_disk_mib = 512
+
+request_timeout_ms = 10000
+
+# Retry policy for one HTTP call, before the datum is marked missing.
+retry_attempts = 3
+retry_base_ms = 250
+retry_max_ms = 4000

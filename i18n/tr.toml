@@ -1,0 +1,43 @@
+# Turkish owner-facing localization catalog.
+# T01 defines no messages. Add keys when their owning feature is implemented.
+
+# T33: top-level states the console and Telegram share.
+halted = "Durduruldu"
+
+[console]
+unauthorized = "Yetkisiz istek"
+halted = "Yeni girişler durduruldu"
+resumed = "Yeni girişler açıldı"
+resume_restart_required = "Devam etme isteği kaydedildi; yeniden başlatılmadan girişler açılmayacak"
+halt_reason = "Sahip durdurdu"
+chat_received = "Mesaj ajana iletildi"
+directive_saved = "Talimat kaydedildi"
+status_halted = "Sistem durduruldu"
+status_running = "Sistem çalışıyor"
+pnl_line = "Bakiye: {value} mikro-USDT"
+telegram_denied = "Bu sohbet sahibi değil"
+telegram_help = "Komutlar: /status /pnl /halt /resume /directive"
+
+# T21: the live gate the owner reads before flipping BINANCE_ENV=live.
+[doctor]
+config_ok = "Yapılandırma geçerli"
+env_ok = "Ortam tutarlı (demo)"
+env_live_needs_double_opt_in = "Canlı için iki anahtar da gerekli: runtime.env=live ve BINANCE_ENV=live"
+env_unknown = "Ortam adı tanınmadı, demo ya da live olmalı"
+clock_ok = "Saat farkı sınır içinde"
+clock_skewed = "Saat farkı çok büyük, imzalı istekler reddedilir"
+withdrawals_off = "API anahtarında çekim yetkisi kapalı"
+withdrawals_on = "API anahtarında çekim yetkisi AÇIK, canlıya çıkılamaz"
+futures_on = "Vadeli işlem yetkisi açık"
+futures_off = "Vadeli işlem yetkisi kapalı"
+ip_restricted = "API anahtarı IP ile sınırlı"
+ip_open = "API anahtarı IP ile sınırlı değil, sızarsa her yerden kullanılabilir"
+restrictions_unreadable = "API kısıtları okunamadı, canlıya çıkılamaz"
+filters_ok = "Borsa adım ve fiyat kuralları koda uyuyor"
+filters_drift = "Borsa adım ya da fiyat kuralı değişmiş, hesaplar kayar"
+maintenance_margin_ok = "Sürdürme marjı oranı borsayla aynı"
+maintenance_margin_not_set = "Sürdürme marjı oranı sahip tarafından henüz ayarlanmadı"
+maintenance_margin_unreadable = "Sürdürme marjı oranı borsadan okunamadı"
+maintenance_margin_mismatch = "Sürdürme marjı oranı borsadan farklı"
+all_passed = "Tüm kontroller geçti, canlıya çıkılabilir"
+not_passed = "Kontroller geçmedi"
