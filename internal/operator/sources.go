@@ -10,6 +10,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -119,13 +120,7 @@ func archivePost(ctx context.Context, tx *sql.Tx, p inboxPost, s *inboxStats) er
 	var reply sql.NullString
 	var deleted bool
 	query := `SELECT version,text,media_paths,reply_to,deleted FROM ext_posts WHERE source=? AND msg_id=?`
-	q := query + ` ORDER BY version DESC LIMIT 1`
-	args := []any{p.Source, p.ID}
-	if p.Version != nil {
-		q = query + ` AND version=?`
-		args = append(args, *p.Version)
-	}
-	err := tx.QueryRowContext(ctx, q, args...).Scan(&latest, &text, &media, &reply, &deleted)
+	err := tx.QueryRowContext(ctx, query+` ORDER BY version DESC LIMIT 1`, p.Source, p.ID).Scan(&latest, &text, &media, &reply, &deleted)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
@@ -136,31 +131,24 @@ func archivePost(ctx context.Context, tx *sql.Tx, p inboxPost, s *inboxStats) er
 	if err != nil {
 		return err
 	}
-	next := latest + 1
-	if p.Version != nil {
-		next = *p.Version
-	}
 	r := sql.NullString{}
 	if p.Reply != nil {
 		r = sql.NullString{String: *p.Reply, Valid: true}
 	}
-	if latest > 0 && p.Deleted {
-		if p.Text == "" {
-			p.Text = text
-		}
-		if len(p.Media) == 0 {
-			m = []byte(media)
-		}
-		if p.Reply == nil {
-			r = reply
-		}
-	}
-	if latest > 0 && p.Text == text && string(m) == media && r == reply && p.Deleted == deleted {
+	if latest > 0 && (p.Version != nil && *p.Version < latest || p.Deleted && deleted ||
+		(p.Version == nil || *p.Version == latest) && p.Text == text && string(m) == media && r == reply && p.Deleted == deleted) {
 		s.Unchanged++
 		return nil
 	}
-	if p.Version != nil && latest > 0 {
-		return errors.New("conflicting inbox version")
+	if latest == math.MaxInt64 {
+		return errors.New("inbox version overflow")
+	}
+	next := latest + 1
+	if p.Version != nil && *p.Version > latest && (latest == 0 || !p.Deleted) {
+		next = *p.Version
+	}
+	if latest > 0 && p.Deleted {
+		p.Text, m, r = text, []byte(media), reply
 	}
 	at := time.Now().UnixMilli()
 	if p.Received != nil {
@@ -172,7 +160,7 @@ func archivePost(ctx context.Context, tx *sql.Tx, p inboxPost, s *inboxStats) er
 	switch {
 	case p.Deleted:
 		s.Deleted++
-	case next > 1:
+	case latest > 0:
 		s.Versioned++
 	default:
 		s.Inserted++

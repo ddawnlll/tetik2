@@ -84,7 +84,11 @@ func Ensure(ctx context.Context, x Exchange, p Position, stop, target int64) err
 	if !wellFormed(p) || !losing(p, stop) {
 		return errors.New("invalid protective stop")
 	}
-	snap, err := x.Snapshot(ctx)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	attemptCtx, stopAttempts := context.WithTimeout(ctx, 2*time.Second)
+	defer stopAttempts()
+	snap, err := x.Snapshot(attemptCtx)
 	if err != nil {
 		return err
 	}
@@ -100,9 +104,9 @@ func Ensure(ctx context.Context, x Exchange, p Position, stop, target int64) err
 				return nil
 			}
 		}
-		err := x.PlaceTrigger(ctx, t)
-		if err != nil && t.Stop {
-			err = x.PlaceTrigger(ctx, t)
+		err := x.PlaceTrigger(attemptCtx, t)
+		if err != nil && t.Stop && attemptCtx.Err() == nil {
+			err = x.PlaceTrigger(attemptCtx, t)
 		}
 		if err != nil {
 			return err
