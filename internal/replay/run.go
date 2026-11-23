@@ -16,7 +16,8 @@ import (
 )
 
 const usageText = `replay commands:
-  backtest <recording-dir> [--out report.json]   strict replay of one recording
+  backtest <recording-dir> [--twice] [--out report.json]
+                                                  strict replay of one recording
   gym <recordings-root> [--parallel N] [--out report.md]
                                                   replay every recording
   report <recordings-root> [--parallel N] [--out report.md]
@@ -81,17 +82,35 @@ func runBacktest(ctx context.Context, args []string, out io.Writer) error {
 	if destination == "" {
 		destination = flags["o"]
 	}
-	report, err := Backtest(ctx, recording, destination)
+	report, err := Backtest(ctx, recording, "")
+	if err != nil {
+		return err
+	}
+	if raw, exists := flags["twice"]; exists {
+		twice, err := strconv.ParseBool(raw)
+		if err != nil {
+			return errors.New("--twice expects a boolean")
+		}
+		if twice {
+			again, err := Backtest(ctx, recording, "")
+			if err != nil {
+				return err
+			}
+			if report.LedgerHash != again.LedgerHash || report.Events != again.Events || report.Decisions != again.Decisions || report.NetMicroUSD != again.NetMicroUSD {
+				return errors.New("determinism check failed: replay results differ")
+			}
+		}
+	}
+	encoded, err := json.MarshalIndent(report, "", "  ")
 	if err != nil {
 		return err
 	}
 	if destination != "" {
-		_, err := fmt.Fprintf(out, "backtest %s: events=%d decisions=%d net=%d hash=%s\n",
+		if err := writeFile(destination, append(encoded, '\n')); err != nil {
+			return err
+		}
+		_, err = fmt.Fprintf(out, "backtest %s: events=%d decisions=%d net=%d hash=%s\n",
 			recording, report.Events, report.Decisions, report.NetMicroUSD, report.LedgerHash)
-		return err
-	}
-	encoded, err := json.MarshalIndent(report, "", "  ")
-	if err != nil {
 		return err
 	}
 	_, err = out.Write(append(encoded, '\n'))
@@ -220,6 +239,10 @@ func parseFlags(args []string) ([]string, map[string]string, error) {
 	}
 	for index := 0; index < len(args); index++ {
 		argument := args[index]
+		if argument == "--" {
+			positional = append(positional, args[index+1:]...)
+			break
+		}
 		if !strings.HasPrefix(argument, "-") || argument == "-" {
 			positional = append(positional, argument)
 			continue
@@ -228,6 +251,8 @@ func parseFlags(args []string) ([]string, map[string]string, error) {
 		value := ""
 		if cut := strings.IndexByte(name, '='); cut >= 0 {
 			name, value = name[:cut], name[cut+1:]
+		} else if name == "twice" {
+			value = "true"
 		} else {
 			if index+1 >= len(args) {
 				return nil, nil, fmt.Errorf("flag %s needs a value", argument)
@@ -237,6 +262,11 @@ func parseFlags(args []string) ([]string, map[string]string, error) {
 		}
 		if expanded, ok := aliases[name]; ok {
 			name = expanded
+		}
+		switch name {
+		case "out", "root", "parallel", "twice":
+		default:
+			return nil, nil, fmt.Errorf("unknown replay flag %s", argument)
 		}
 		flags[name] = value
 	}
