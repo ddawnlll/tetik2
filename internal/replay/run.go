@@ -29,7 +29,10 @@ const usageText = `replay commands:
 // Run dispatches the replay/gym command line. It never starts a trading path.
 func Run(ctx context.Context, command string, args []string, out io.Writer) error {
 	if out == nil {
-		return errors.New("replay output writer is nil")
+		out = io.Discard
+	}
+	if ctx == nil {
+		ctx = context.Background()
 	}
 	switch command {
 	case "", "help", "--help", "-h":
@@ -63,6 +66,13 @@ func runBacktest(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	if len(positional) == 0 && flags["root"] != "" {
+		positional = append(positional, flags["root"])
+	}
+	if len(positional) == 2 && flags["out"] == "" {
+		flags["out"] = positional[1]
+		positional = positional[:1]
+	}
 	if len(positional) != 1 {
 		return errors.New("backtest needs exactly one recording directory")
 	}
@@ -92,6 +102,13 @@ func runGym(ctx context.Context, args []string, out io.Writer, reportOnly bool) 
 	positional, flags, err := parseFlags(args)
 	if err != nil {
 		return err
+	}
+	if len(positional) == 0 && flags["root"] != "" {
+		positional = append(positional, flags["root"])
+	}
+	if len(positional) == 2 && flags["out"] == "" {
+		flags["out"] = positional[1]
+		positional = positional[:1]
 	}
 	if len(positional) != 1 {
 		return errors.New("gym needs exactly one recordings root")
@@ -138,6 +155,10 @@ func runLedger(ctx context.Context, args []string, out io.Writer) error {
 	positional, flags, err := parseFlags(args)
 	if err != nil {
 		return err
+	}
+	if len(positional) == 2 && flags["out"] == "" {
+		flags["out"] = positional[1]
+		positional = positional[:1]
 	}
 	if len(positional) != 1 {
 		return errors.New("ledger replay needs exactly one database path")
@@ -192,7 +213,11 @@ func runVerify(ctx context.Context, args []string, out io.Writer) error {
 func parseFlags(args []string) ([]string, map[string]string, error) {
 	flags := map[string]string{}
 	var positional []string
-	aliases := map[string]string{"o": "out", "p": "parallel"}
+	aliases := map[string]string{
+		"o": "out", "p": "parallel", "max-parallel": "parallel",
+		"recordings": "root", "recording": "root", "recording-dir": "root",
+		"report": "out",
+	}
 	for index := 0; index < len(args); index++ {
 		argument := args[index]
 		if !strings.HasPrefix(argument, "-") || argument == "-" {
