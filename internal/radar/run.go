@@ -100,7 +100,7 @@ func writeRadarUsage(out io.Writer) {
   radar scan     --at <utc> [--symbols N] [--top N] [--dataset PATH] [--store PATH] [--report PATH] [--json]
   radar replay   [--from <utc>] [--to <utc>] [--symbols N] [--step-hours N] [--dataset PATH] [--breakeven-r PPM] [--unfunded-shorts] [--json]
   radar baseline [--from <utc>] [--to <utc>] [--symbols N] [--dataset PATH] [--json]
-  radar live     [--once] [--loop-secs N] [--top N] [--include-btc] [--news-inbox PATH] [--json]
+  radar live     [--once] [--loop-secs N] [--top N] [--include-btc] [--news-inbox PATH] [--paper] [--paper-db PATH] [--json]
   radar report   [--store PATH] [--json]
   radar paper    [simulate|report|list] ...   (same as the paper family)
   radar opportunity [simulate|report|list] ... (alias of paper)`)
@@ -299,8 +299,12 @@ func radarLive(ctx context.Context, args []string, out io.Writer) error {
 	includeBTC := fs.Bool("include-btc", false, "score BTCUSDT as a candidate")
 	newsInbox := fs.String("news-inbox", "", "X ingest NDJSON file or directory")
 	fs.Bool("desk", false, "unsupported: the model desk is not implemented")
-	fs.Bool("paper", false, "unsupported: the persistent paper book is a separate command")
-	fs.String("paper-db", "", "unsupported: use the paper command")
+	paperEnabled := fs.Bool("paper", false, "run the persistent shadow paper book")
+	paperDB := fs.String("paper-db", "var/radar/paper.sqlite", "live paper database path")
+	paperEquity := fs.Int64("paper-equity", 1_000, "paper starting equity in USDT")
+	paperRiskPPM := fs.Int64("paper-risk-ppm", 2_500, "paper risk per trade in ppm of equity")
+	paperMaxConcurrent := fs.Int("paper-max-concurrent", 2, "paper positions plus pending orders")
+	paperMaxSameSide := fs.Int("paper-max-same-side", 1, "paper position and order limit per side")
 	baseURL := fs.String("base-url", PublicREST, "public USD-M REST base")
 	storePath := fs.String("store", defaultStore, "radar store path")
 	reportPath := fs.String("report", "var/radar/live-latest.json", "latest report path, empty to skip")
@@ -317,12 +321,12 @@ func radarLive(ctx context.Context, args []string, out io.Writer) error {
 	var unsupported []string
 	fs.Visit(func(value *flag.Flag) {
 		switch value.Name {
-		case "desk", "paper", "paper-db":
+		case "desk":
 			unsupported = append(unsupported, "--"+value.Name)
 		}
 	})
 	if len(unsupported) > 0 {
-		return fmt.Errorf("radar live does not implement %s; desk and persistent paper book are not silently disabled",
+		return fmt.Errorf("radar live does not implement %s; the model desk is not silently disabled",
 			strings.Join(unsupported, ", "))
 	}
 	if *loopSecs < 60 {
@@ -343,10 +347,37 @@ func radarLive(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 	defer store.Close()
+	var book *LivePaper
+	if *paperEnabled {
+		paperCfg := DefaultLivePaperCfg()
+		paperCfg.StartEquityMicroUSDT = satMul(*paperEquity, 1_000_000)
+		paperCfg.RiskPPM = *paperRiskPPM
+		paperCfg.MaxConcurrent = *paperMaxConcurrent
+		paperCfg.MaxSameSide = *paperMaxSameSide
+		book, err = OpenLivePaper(*paperDB, paperCfg)
+		if err != nil {
+			return err
+		}
+		defer book.Close()
+	}
+	barSource := PublicBarSource(*baseURL, *timeoutMS)
 
 	runOnce := func() error {
 		report, err := ScanLive(ctx, cfg, DefaultPlanCfg(), NowMS(), *archivePath)
 		if err != nil {
+			// A failed scan must not freeze open paper positions. Manage them
+			// with an empty, deliberately stale report: no new entries, but
+			// stops, targets and time exits still run from fresh bars.
+			if book != nil {
+				now := NowMS()
+				rescue := &LiveReport{
+					AtMS:   satSub(now, satAdd(cfg.MaxStaleMS, 1)),
+					Prices: map[string]int64{},
+				}
+				if _, paperErr := book.Step(ctx, rescue, now, barSource); paperErr != nil {
+					fmt.Fprintf(out, "paper book during scan failure: %v\n", paperErr)
+				}
+			}
 			return err
 		}
 		if _, err := store.Expire(ctx, report.AtMS); err != nil {
@@ -366,6 +397,14 @@ func radarLive(ctx context.Context, args []string, out io.Writer) error {
 				}
 			}
 		}
+		var paperReport *LivePaperReport
+		if book != nil {
+			now := NowMS()
+			if paperReport, err = book.Step(ctx, report, now, barSource); err != nil {
+				fmt.Fprintf(out, "paper book failed: %v\n", err)
+				paperReport = nil
+			}
+		}
 		payload := map[string]any{
 			"at_ms":          report.AtMS,
 			"tickers":        report.Tickers,
@@ -374,7 +413,7 @@ func radarLive(ctx context.Context, args []string, out io.Writer) error {
 			"failed_symbols": report.FailedSymbols,
 			"candidates":     report.Candidates,
 			"decisions":      []any{},
-			"paper":          nil,
+			"paper":          paperReport,
 		}
 		if *reportPath != "" {
 			if err := writeJSONFile(*reportPath, payload); err != nil {
@@ -411,6 +450,12 @@ func radarLive(ctx context.Context, args []string, out io.Writer) error {
 			fmt.Fprintf(out, "  %-14s %-5s %-12s %-12s total=%d%s\n",
 				value.Candidate.Symbol, value.Candidate.Side, value.Candidate.Kind,
 				value.Candidate.Phase, value.Candidate.Total, planText)
+		}
+		if paperReport != nil {
+			fmt.Fprintf(out, "paper  equity=%s USDT day=%s USDT open=%d pending=%d opened=%d closed=%d stale=%t halt=%t\n",
+				usdt(paperReport.EquityMicroUSDT), usdt(paperReport.DayPnLMicroUSDT),
+				paperReport.OpenPositions, paperReport.PendingOrders, paperReport.Opened,
+				paperReport.Closed, paperReport.Stale, paperReport.Halted)
 		}
 		return nil
 	}

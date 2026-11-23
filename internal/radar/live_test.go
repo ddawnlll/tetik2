@@ -211,8 +211,6 @@ func TestRadarLiveOnceCommandPersistsCandidates(t *testing.T) {
 func TestRadarLiveRejectsUnsupportedFlags(t *testing.T) {
 	for _, args := range [][]string{
 		{"live", "--once", "--desk"},
-		{"live", "--once", "--paper"},
-		{"live", "--once", "--paper-db", "x.sqlite"},
 		{"live", "--once", "--desk=false"},
 	} {
 		var out strings.Builder
@@ -220,6 +218,55 @@ func TestRadarLiveRejectsUnsupportedFlags(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "does not implement") {
 			t.Fatalf("%v: err = %v", args, err)
 		}
+	}
+}
+
+func TestRadarLivePaperOncePersistsState(t *testing.T) {
+	server := liveFixtureServerAt(t, NowMS())
+	defer server.Close()
+	dir := t.TempDir()
+	storePath := filepath.Join(dir, "radar.sqlite")
+	reportPath := filepath.Join(dir, "live-latest.json")
+	logPath := filepath.Join(dir, "live.jsonl")
+	paperPath := filepath.Join(dir, "paper.sqlite")
+	var out strings.Builder
+	err := Run(context.Background(), "radar", []string{
+		"live", "--once",
+		"--base-url", server.URL,
+		"--store", storePath,
+		"--report", reportPath,
+		"--log", logPath,
+		"--archive", "",
+		"--top", "10",
+		"--paper",
+		"--paper-db", paperPath,
+		"--json",
+	}, &out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), `"paper": {`) ||
+		!strings.Contains(out.String(), `"equity_micro_usdt"`) ||
+		!strings.Contains(out.String(), "Shadow paper book only") {
+		t.Fatalf("out = %q", out.String())
+	}
+	if _, err := os.Stat(paperPath); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(paperPath + ".lock"); !os.IsNotExist(err) {
+		t.Fatal("the command left its paper lock behind")
+	}
+	book, err := OpenLivePaper(paperPath, DefaultLivePaperCfg())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer book.Close()
+	state, err := book.State()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.LastScanMS == 0 {
+		t.Fatalf("paper state was not persisted: %+v", state)
 	}
 }
 
