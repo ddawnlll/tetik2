@@ -119,7 +119,7 @@ func Ensure(ctx context.Context, x Exchange, p Position, stop, target int64) err
 		return nil
 	}
 	if err := install(stopRequest, "sl"); err != nil {
-		closeErr := x.Close(ctx, fmt.Sprintf("exit-%x-%x", lots, p.Entry), side, lots)
+		closeErr := x.Close(ctx, prefix("cl", p.Entry), side, lots)
 		return errors.Join(errors.New("protective stop placement failed"), err, closeErr)
 	}
 	if target > 0 && (p.Lots > 0 && target > p.Entry || p.Lots < 0 && target < p.Entry) {

@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -147,7 +148,7 @@ func (d *Demo) Snapshot(ctx context.Context) (protection.Snapshot, error) {
 	}
 	p := positions[0]
 	lots, err := fixed.Parse(p.Lots, 3)
-	if err != nil {
+	if err != nil || lots == math.MinInt64 {
 		return out, errors.New("invalid demo position quantity")
 	}
 	if lots != 0 {
