@@ -2,7 +2,6 @@ package radar
 
 import (
 	"context"
-	"os"
 	"path/filepath"
 	"testing"
 )
@@ -354,7 +353,9 @@ func TestLivePaperRestartsThenClosesAnOpenPosition(t *testing.T) {
 	if err := second.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(path + ".lock"); !os.IsNotExist(err) {
-		t.Fatal("paper lock survived close")
+	third, err := OpenLivePaper(path, DefaultLivePaperCfg())
+	if err != nil {
+		t.Fatalf("paper lock did not release on close: %v", err)
 	}
+	defer third.Close()
 }

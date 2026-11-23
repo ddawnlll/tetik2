@@ -253,9 +253,6 @@ func TestRadarLivePaperOncePersistsState(t *testing.T) {
 	if _, err := os.Stat(paperPath); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(paperPath + ".lock"); !os.IsNotExist(err) {
-		t.Fatal("the command left its paper lock behind")
-	}
 	book, err := OpenLivePaper(paperPath, DefaultLivePaperCfg())
 	if err != nil {
 		t.Fatal(err)
@@ -267,6 +264,29 @@ func TestRadarLivePaperOncePersistsState(t *testing.T) {
 	}
 	if state.LastScanMS == 0 {
 		t.Fatalf("paper state was not persisted: %+v", state)
+	}
+}
+
+func TestRadarLivePaperOncePropagatesCycleFailure(t *testing.T) {
+	server := liveFixtureServerAt(t, NowMS())
+	defer server.Close()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "paper.sqlite")
+	book, err := OpenLivePaper(path, DefaultLivePaperCfg())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, setupErr := book.db.Exec(`CREATE TRIGGER reject_cycle BEFORE UPDATE ON paper_state
+		WHEN json_extract(NEW.value, '$.last_scan_ms') > 0
+		BEGIN SELECT RAISE(ABORT, 'fixture paper cycle failure'); END`)
+	if err := errors.Join(setupErr, book.Close()); err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	err = Run(t.Context(), "radar", []string{"live", "--once", "--json", "--paper", "--paper-db", path,
+		"--base-url", server.URL, "--store", filepath.Join(dir, "radar.sqlite"), "--archive", "", "--report", "", "--log", ""}, &out)
+	if err == nil || !strings.Contains(err.Error(), "fixture paper cycle failure") || out.Len() != 0 {
+		t.Fatalf("paper error = %v, stdout = %q", err, out.String())
 	}
 }
 

@@ -21,9 +21,10 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // LivePaperCfg is the risk and execution policy of the live paper book.
@@ -998,64 +999,32 @@ func liveClosePnL(position *LivePaperPosition, exit, startEquity, riskPPM int64)
 
 // paperLock is the single-writer lock next to the paper database.
 type paperLock struct {
-	path string
-	pid  int
+	file *os.File
 }
 
 func acquirePaperLock(path string) (*paperLock, error) {
 	if path == ":memory:" {
 		return nil, nil
 	}
-	lockPath := path + ".lock"
-	for attempt := 0; attempt < 6; attempt++ {
-		file, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
-		if err == nil {
-			if _, writeErr := fmt.Fprintf(file, "%d\n", os.Getpid()); writeErr != nil {
-				file.Close()
-				os.Remove(lockPath)
-				return nil, writeErr
-			}
-			if closeErr := file.Close(); closeErr != nil {
-				os.Remove(lockPath)
-				return nil, closeErr
-			}
-			return &paperLock{path: lockPath, pid: os.Getpid()}, nil
-		}
-		if !os.IsExist(err) {
-			return nil, fmt.Errorf("lock paper database: %w", err)
-		}
-		text, readErr := os.ReadFile(lockPath)
-		pid, pidErr := strconv.Atoi(strings.TrimSpace(string(text)))
-		if readErr == nil && pidErr == nil && pid > 0 {
-			if paperProcessExists(pid) {
-				return nil, fmt.Errorf("paper database is already open by pid %d", pid)
-			}
-		} else if readErr == nil && attempt < 4 {
-			// The winner created the file but has not written its pid yet.
-			// Give it a moment instead of stealing the lock.
-			time.Sleep(50 * time.Millisecond)
-			continue
-		}
-		os.Remove(lockPath)
-	}
-	return nil, errors.New("could not lock the paper database")
-}
-
-func paperProcessExists(pid int) bool {
-	_, err := os.Stat(filepath.Join("/proc", strconv.Itoa(pid)))
-	return err == nil
-}
-
-// Release removes the lock only when this process still owns it.
-func (l *paperLock) Release() {
-	if l == nil {
-		return
-	}
-	text, err := os.ReadFile(l.path)
+	file, err := os.OpenFile(path+".lock", os.O_CREATE|os.O_RDWR|unix.O_NONBLOCK|unix.O_NOFOLLOW, 0600)
 	if err != nil {
-		return
+		return nil, fmt.Errorf("open paper database lock: %w", err)
 	}
-	if strings.TrimSpace(string(text)) == strconv.Itoa(l.pid) {
-		os.Remove(l.path)
+	if info, err := file.Stat(); err != nil || !info.Mode().IsRegular() {
+		file.Close()
+		return nil, errors.New("paper database lock must be a regular file")
+	}
+	if err := unix.Flock(int(file.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		file.Close()
+		return nil, fmt.Errorf("paper database is already open or cannot be locked: %w", err)
+	}
+	return &paperLock{file: file}, nil
+}
+
+// Release closes the lock descriptor. Keep the lock file so a new opener
+// cannot race with unlink and acquire a lock on a different inode.
+func (l *paperLock) Release() {
+	if l != nil {
+		_ = l.file.Close()
 	}
 }

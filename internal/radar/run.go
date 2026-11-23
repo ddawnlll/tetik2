@@ -361,39 +361,37 @@ func radarLive(ctx context.Context, args []string, out io.Writer) error {
 		defer book.Close()
 	}
 	barSource := PublicBarSource(*baseURL, *timeoutMS)
+	rescuePaper := func(cause error) error {
+		if book == nil {
+			return cause
+		}
+		// An incomplete scan may not open new simulated positions, but
+		// existing positions still need stops, targets and time exits.
+		if _, err := book.Step(ctx, &LiveReport{}, NowMS(), barSource); err != nil {
+			return errors.Join(cause, fmt.Errorf("manage existing paper positions: %w", err))
+		}
+		return cause
+	}
 
 	runOnce := func() error {
 		report, err := ScanLive(ctx, cfg, DefaultPlanCfg(), NowMS(), *archivePath)
 		if err != nil {
-			// A failed scan must not freeze open paper positions. Manage them
-			// with an empty, deliberately stale report: no new entries, but
-			// stops, targets and time exits still run from fresh bars.
-			if book != nil {
-				now := NowMS()
-				rescue := &LiveReport{
-					AtMS:   satSub(now, satAdd(cfg.MaxStaleMS, 1)),
-					Prices: map[string]int64{},
-				}
-				if _, paperErr := book.Step(ctx, rescue, now, barSource); paperErr != nil {
-					fmt.Fprintf(out, "paper book during scan failure: %v\n", paperErr)
-				}
-			}
-			return err
+			return rescuePaper(err)
 		}
 		if _, err := store.Expire(ctx, report.AtMS); err != nil {
-			return err
+			return rescuePaper(err)
 		}
 		candidates := make([]Candidate, 0, len(report.Candidates))
 		for _, value := range report.Candidates {
 			candidates = append(candidates, value.Candidate)
 		}
 		if _, err := store.RecordScan(ctx, report.AtMS, candidates, WatchTTLMS, ReadyTTLMS); err != nil {
-			return err
+			return rescuePaper(err)
 		}
 		for _, value := range report.Candidates {
 			if value.Plan != nil {
 				if err := store.InsertPlan(ctx, *value.Plan); err != nil {
-					return err
+					return rescuePaper(err)
 				}
 			}
 		}
@@ -401,8 +399,7 @@ func radarLive(ctx context.Context, args []string, out io.Writer) error {
 		if book != nil {
 			now := NowMS()
 			if paperReport, err = book.Step(ctx, report, now, barSource); err != nil {
-				fmt.Fprintf(out, "paper book failed: %v\n", err)
-				paperReport = nil
+				return fmt.Errorf("paper book: %w", err)
 			}
 		}
 		payload := map[string]any{
@@ -471,7 +468,13 @@ func radarLive(ctx context.Context, args []string, out io.Writer) error {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			fmt.Fprintf(out, "live scan failed: %v\n", err)
+			if *asJSON {
+				if writeErr := printJSON(out, map[string]string{"error": err.Error()}); writeErr != nil {
+					return errors.Join(err, writeErr)
+				}
+			} else {
+				fmt.Fprintf(out, "live scan failed: %v\n", err)
+			}
 		}
 		timer := time.NewTimer(time.Duration(*loopSecs) * time.Second)
 		select {

@@ -17,6 +17,8 @@ go test -race ./...
 
 `tetik` is the only executable. It supports command-family subcommands and legacy executable names as symlinks. Native SQLite, TOML and Zstandard are the principal libraries. Runtime configuration and prompts remain editable files, separate from the executable. Keys are supplied through environment variables only. No `.env` is loaded automatically.
 
+`bin/tetik radar live --once --paper --paper-db var/radar/paper-go.sqlite --json` scans public candles and advances a separate simulated book. Pending orders, open positions and risk state survive restarts. Use a Go-owned database, keep its `.lock` file in place, and do not run it against a writable Rust state directory. This command never signs or places exchange orders.
+
 ## Layout and safety
 
 | Package | Responsibility |
