@@ -15,6 +15,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 type shadowView struct {
@@ -29,7 +31,9 @@ type shadowView struct {
 func shadowStatus(path string, now int64) (shadowView, int) {
 	view := shadowView{Path: path}
 	fail := func(message string, code int) (shadowView, int) { view.Error = &message; return view, code }
-	f, err := os.Open(path)
+	// Nonblocking open prevents a configured FIFO from wedging a handler before
+	// we can validate the opened file. Validate the descriptor, not the path.
+	f, err := os.OpenFile(path, os.O_RDONLY|unix.O_NONBLOCK, 0)
 	if errors.Is(err, os.ErrNotExist) {
 		return fail("Gölge durumu henüz ölçülmedi.", 404)
 	}
@@ -38,6 +42,9 @@ func shadowStatus(path string, now int64) (shadowView, int) {
 	}
 	defer f.Close()
 	const limit = 256 << 10
+	if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() || info.Size() > limit {
+		return fail("Gölge durumu okunamadı.", 503)
+	}
 	data, err := io.ReadAll(io.LimitReader(f, limit+1))
 	if err != nil || len(data) > limit {
 		return fail("Gölge durumu okunamadı.", 503)

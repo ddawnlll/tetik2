@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"tetik/internal/binance"
 	"tetik/internal/protection"
 )
@@ -22,7 +24,8 @@ type auditedDemo struct {
 
 func (a auditedDemo) Cancel(ctx context.Context, id string) error {
 	err := a.Exchange.Cancel(ctx, id)
-	return errors.Join(err, a.record("cancel", id, err))
+	_ = a.record("cancel", id, err)
+	return err
 }
 func (a auditedDemo) PlaceTrigger(ctx context.Context, t protection.Trigger) error {
 	err := a.Exchange.PlaceTrigger(ctx, t)
@@ -64,11 +67,17 @@ func runWatchdog(ctx context.Context, args []string, out io.Writer) error {
 	if err = os.MkdirAll(filepath.Dir(*alarm), 0700); err != nil {
 		return err
 	}
-	f, err := os.OpenFile(*alarm, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0600)
+	f, err := os.OpenFile(*alarm, os.O_WRONLY|os.O_CREATE|os.O_APPEND|unix.O_NONBLOCK, 0600)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
+	if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() {
+		return errors.New("demo watchdog audit path must be a regular file")
+	}
+	if err := unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		return fmt.Errorf("acquire demo watchdog audit lock: %w", err)
+	}
 	var logErr error
 	audit := auditedDemo{Exchange: demoExchange, record: func(kind, id string, opErr error) error {
 		row := map[string]any{"mode": "demo", "ts_ms": clock().UnixMilli(), "action": kind, "client_id": id, "ok": opErr == nil}
