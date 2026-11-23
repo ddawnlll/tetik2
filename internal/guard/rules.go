@@ -55,11 +55,12 @@ func integer(v json.RawMessage) int64 {
 	}
 	return n
 }
-func word(v json.RawMessage) string {
+func rawWord(v json.RawMessage) string {
 	var s string
 	_ = json.Unmarshal(v, &s)
-	return strings.ToLower(s)
+	return s
 }
+func word(v json.RawMessage) string { return strings.ToLower(rawWord(v)) }
 func side(v json.RawMessage) int64 {
 	switch word(v) {
 	case "buy", "long":
@@ -132,11 +133,12 @@ func exit(c Call, a Account) Verdict {
 			return deny("exit_not_reducing")
 		}
 	}
-	n := integer(c.Args["qty_lots"])
-	if n <= 0 {
+	var n int64
+	raw := c.Args["qty_lots"]
+	if string(raw) == "null" || json.Unmarshal(raw, &n) != nil || n < 0 {
 		return deny("qty_invalid")
 	}
-	if a.Position >= 0 && n > a.Position || a.Position < 0 && -n < a.Position {
+	if n == 0 || a.Position >= 0 && n > a.Position || a.Position < 0 && -n < a.Position {
 		return deny("exit_exceeds_position")
 	}
 	return Verdict{}
@@ -208,9 +210,8 @@ func bypass(c Call, a Account) bool {
 	case "reduce":
 		return exit(c, a).Allowed()
 	case "place_order":
-		raw := c.Args["side"]
-		switch string(raw) {
-		case `"buy"`, `"BUY"`, `"sell"`, `"SELL"`:
+		switch rawWord(c.Args["side"]) {
+		case "buy", "BUY", "sell", "SELL":
 			return reducing(c) && exit(c, a).Allowed()
 		}
 	}

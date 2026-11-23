@@ -1,0 +1,16 @@
+# Local state and binaries
+/var/
+/bin/
+/dist/
+/tetik
+/.env
+/.env.*
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+*.db
+*.db-shm
+*.db-wal
+*.test
+*.prof
+!.env.example

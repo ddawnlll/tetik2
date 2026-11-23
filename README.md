@@ -1,0 +1,39 @@
+# Tetik Go
+
+This repository is a Go rebuild in progress of the Rust Tetik checkout, starting at reference commit `5a5428293081c7f8fe1c827316926e8d243c513a`. Do not replace an existing trading process with this binary. The signed core, signed watchdog and radar execution are disabled. The Go shadow command observes public BTCUSDT data and can call the Trader for commentary, but cannot submit model-generated orders, including paper orders. Its three offline scenarios exercise the independent paper accounting code.
+
+## Build and try it offline
+
+```sh
+CGO_ENABLED=0 go build -trimpath -o bin/tetik ./cmd/tetik
+bin/tetik --help
+bin/tetik doctor --config-only
+bin/tetik prompts-check
+bin/tetik shadow --scenario same-candle
+go test ./...
+go vet ./...
+go test -race ./...
+```
+
+`tetik` is the only executable. It supports command-family subcommands and legacy executable names as symlinks. Native SQLite, TOML and Zstandard are the principal libraries. Runtime configuration and prompts remain editable files, separate from the executable. Keys are supplied through environment variables only. No `.env` is loaded automatically.
+
+## Layout and safety
+
+| Package | Responsibility |
+| --- | --- |
+| `cmd/tetik` | Signal cancellation, command dispatch and process exit status |
+| `internal/marketdata` | Public archive and historical dataset operations |
+| `internal/radar` | Candidate scoring, replay, paper research and dry-run execution intent generation |
+| `internal/ledger`, `internal/replay` | SQLite migrations, Zstandard-backed payloads and deterministic recordings |
+| `internal/fixed`, `internal/guard` | Exact money units, admission, rolling UTC loss latch and one-use preflight |
+| `internal/protection` | Independent stop replacement and watchdog state machine against an injected exchange |
+| `internal/llm`, `internal/runtime` | Bounded chat transport, durable model accounting, shadow observations and offline paper scenarios |
+| `internal/operator` | Offline config and prompt checks, migration, opening balance administration, X inbox and the read-only shadow status endpoint |
+
+The checked-in owner envelope is unchanged. Prices are ticks, quantities are lots, and balances are micro-USDT. The guard denies missing, stale or future observations, persists breaker trips, and does not let a halt block a valid reduction. Protection tests enforce acknowledge-before-cancel and reduce-only fallback. Neither this library nor an offline test establishes exchange behavior.
+
+## Data and deployment boundary
+
+Use an isolated SQLite backup, not an active database, for migration and interoperability testing. Explicit `migrate` and `guard set-opening` commands write the path provided. Never share a writable state directory between implementations. Go shadow defaults to `var/shadow-go`; it uses a separate checkpoint format and refuses a Rust paper checkpoint. A read-only console can serve the shadow snapshot on `/api/shadow`, on loopback, using `KASA_TOKEN`.
+
+Parity is not complete. Missing or incomplete areas include signed execution and reconciliation, production watchdog wiring, model-driven guarded paper actions, Trader tool and dossier parity, memory and learning, full Kasa controls, and Telegram. `doctor --config-only` is not exchange readiness. Do not use the original live acceptance result as evidence for this rebuild.

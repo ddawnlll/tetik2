@@ -1,0 +1,228 @@
+package runtime
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"path/filepath"
+	"time"
+
+	"tetik/internal/guard"
+	"tetik/internal/ledger"
+	"tetik/internal/llm"
+)
+
+type shadow struct {
+	db                                          *ledger.DB
+	paper                                       *paper
+	gate                                        *guard.Gate
+	started                                     time.Time
+	now                                         func() time.Time
+	client                                      *llm.Client
+	model, trader, root, checkpoint, statusPath string
+	feed                                        publicFeed
+	wakes, calls, failures, klines, gaps        uint64
+	decision                                    map[string]any
+	thread                                      []llm.Message
+	halted                                      bool
+}
+
+func (s *shadow) status(ctx context.Context) map[string]any {
+	b, err := s.paper.Balance(ctx)
+	var eq any
+	if err == nil {
+		if equity, e := sum(b.Wallet, b.Unrealized); e == nil {
+			eq = equity
+		}
+	}
+	var p any
+	if x := s.paper.Position; x != nil {
+		side := "long"
+		if x.Lots < 0 {
+			side = "short"
+		}
+		p = map[string]any{"side": side, "qty_lots": max(x.Lots, -x.Lots), "entry_ticks": x.Entry, "mark_ticks": s.paper.Mark, "leverage": x.Leverage, "unrealized_micro_usdt": b.Unrealized}
+	}
+	now := s.now()
+	return map[string]any{"mode": "shadow", "symbol": "BTCUSDT", "started_ms": s.started.UnixMilli(), "updated_ms": now.UnixMilli(),
+		"feed":     map[string]any{"last_kline_ms": s.paper.LastCandle, "stale": s.paper.LastCandle == 0 || now.UnixMilli()-s.paper.LastCandle > 120_000, "gaps": s.gaps},
+		"account":  map[string]any{"wallet_micro_usdt": s.paper.Wallet, "equity_micro_usdt": eq, "realized_pnl_micro_usdt": s.paper.Realized, "fees_paid_micro_usdt": s.paper.Fees, "funding_micro_usdt": nil},
+		"position": p, "last_decision": s.decision,
+		"guard":    map[string]any{"halted": s.halted, "entries_enabled": false, "denials": nil, "last_denial": nil},
+		"counters": map[string]any{"wakes": s.wakes, "tool_calls": 0, "llm_calls": s.calls, "llm_errors": s.failures, "entry_attempts": 0, "entries_denied": nil},
+	}
+}
+
+func (s *shadow) persist(ctx context.Context) error {
+	if err := atomicJSON(s.checkpoint, s.paper); err != nil {
+		s.halted = true
+		s.gate.Halt()
+		return err
+	}
+	if err := atomicJSON(s.statusPath, s.status(ctx)); err != nil {
+		s.halted = true
+		s.gate.Halt()
+		return err
+	}
+	return nil
+}
+
+func (s *shadow) wake(ctx context.Context, rows []candle) error {
+	s.wakes++
+	now := s.now()
+	latest := rows[len(rows)-1]
+	blob, err := json.Marshal(map[string]any{"observe_only": true, "symbol": "BTCUSDT", "state": s.status(ctx), "candles_1m": rows})
+	if err != nil {
+		return err
+	}
+	if _, err = s.db.AppendEvent(ctx, latest.At, "shadow_observation", blob); err != nil {
+		return err
+	}
+	level, err := llm.DefaultBudget().Level(ctx, s.db.SQL(), now)
+	if err != nil {
+		return err
+	}
+	if level == llm.BudgetMin || level == llm.BudgetExhausted || level == llm.BudgetSlow && s.wakes%3 != 1 {
+		return nil
+	}
+	if len(s.thread) == 0 {
+		s.thread = []llm.Message{{Role: "system", Content: s.trader}}
+	}
+	// Keep observations bounded until reference-compatible compaction is available.
+	if len(s.thread) > 61 {
+		s.thread = append(s.thread[:1], s.thread[len(s.thread)-40:]...)
+	}
+	requestMessages := append(s.thread, llm.Message{Role: "user", Content: string(blob)})
+	s.calls++
+	reply, err := s.client.Complete(ctx, llm.Request{Model: s.model, Messages: requestMessages, MaxTokens: 1200})
+	if err != nil {
+		s.failures++
+		return err
+	}
+	m := reply.Choices[0].Message
+	if len(m.ToolCalls) != 0 {
+		return errors.New("observation mode received an unsolicited tool call")
+	}
+	prices := llm.Prices{Input: 150_000, Cache: 3_000, Output: 600_000, PeakMultiplier: 2}
+	hour := now.UTC().Hour()
+	weekday := now.UTC().Weekday()
+	peak := weekday >= time.Monday && weekday <= time.Friday && (hour >= 1 && hour < 4 || hour >= 6 && hour < 10)
+	used := reply.Usage
+	cached := max(used.CacheHit, used.InputDetails.Cached)
+	if used.Input == 0 || used.Input > math.MaxInt64 || used.Output > math.MaxInt64 {
+		return errors.New("provider usage unavailable")
+	}
+	cost, err := prices.Cost(used.Input, cached, used.Output, peak)
+	if err != nil {
+		return err
+	}
+	model := reply.Model
+	if model == "" {
+		model = s.model
+	}
+	tx, err := s.db.SQL().BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.ExecContext(ctx, `INSERT INTO budget(ts_ms,provider,model,cost_micro_usd) VALUES (?,?,?,?)`, now.UnixMilli(), "opencode-go", model, cost); err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, `INSERT INTO llm_steps(role,model,provider,prompt_sha,input_tokens,cache_hit_tokens,output_tokens,cost_micro_usd,latency_ms) VALUES (?,?,?,?,?,?,?,?,?)`, "trader", model, "opencode-go", fmt.Sprintf("%x", sha256.Sum256([]byte(s.trader))), used.Input, cached, used.Output, cost, reply.Latency.Milliseconds()); err != nil {
+		return err
+	}
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	text := []rune(m.Content)
+	truncated := len(text) > 4000
+	if truncated {
+		text = text[:4000]
+	}
+	s.decision = map[string]any{"at_ms": s.now().UnixMilli(), "model": model, "text": string(text), "truncated": truncated}
+	s.thread = append(requestMessages, m)
+	return nil
+}
+
+func (s *shadow) poll(ctx context.Context) error {
+	rows, err := s.feed.klines(ctx, "1m", s.now())
+	if err != nil {
+		return err
+	}
+	start := s.paper.LastCandle
+	latest := rows[len(rows)-1]
+	if s.now().UnixMilli()-latest.At > 120_000 {
+		return errors.New("stale public feed")
+	}
+	if latest.At <= start {
+		return nil
+	}
+	if start > 0 && rows[0].At-start > 60_000 {
+		s.gaps++
+		return errors.New("public feed gap exceeds backfill window")
+	}
+	for _, c := range rows {
+		if c.At <= start || start == 0 && c.At != latest.At {
+			continue
+		}
+		if s.paper.LastCandle > 0 && c.At-s.paper.LastCandle != 60_000 {
+			s.gaps++
+			return errors.New("public feed gap")
+		}
+		if err := s.paper.apply(c); err != nil {
+			return err
+		}
+		s.klines++
+	}
+	s.paper.Observed = s.now()
+	if err := s.persist(ctx); err != nil {
+		return err
+	}
+	return s.wake(ctx, rows)
+}
+
+func runLoop(ctx context.Context, duration time.Duration, out io.Writer, s shadow) error {
+	// Observation-only while the signed and action paths await parity verification.
+	s.gate.Halt()
+	s.halted = true
+	if err := s.persist(ctx); err != nil {
+		return err
+	}
+	run := ctx
+	cancel := func() {}
+	if duration > 0 {
+		run, cancel = context.WithTimeout(ctx, duration)
+	}
+	defer cancel()
+	ticker := time.NewTicker(5 * time.Second)
+	defer ticker.Stop()
+	var fatal error
+	for {
+		if err := s.poll(run); err != nil && run.Err() == nil {
+			fatal = err
+			break
+		}
+		if err := s.persist(ctx); err != nil {
+			fatal = err
+			break
+		}
+		select {
+		case <-run.Done():
+		case <-ticker.C:
+		}
+		if run.Err() != nil {
+			break
+		}
+	}
+	summary := map[string]any{"mode": "shadow", "observe_only": true, "signed_endpoints": 0, "market": "binance-futures-production-public", "started_ms": s.started.UnixMilli(), "interrupted": ctx.Err() != nil || fatal != nil, "minutes": int64(duration / time.Minute), "feed_klines": s.klines, "wakes": s.wakes, "llm_calls": s.calls, "llm_errors": s.failures, "paper_fills": s.paper.Fills, "guard_halt_denials": nil, "entries_after_halt": nil, "max_wake_latency_ms": nil}
+	if err := atomicJSON(filepath.Join(s.root, "summary.json"), summary); err != nil {
+		return errors.Join(fatal, err)
+	}
+	e := json.NewEncoder(out)
+	e.SetIndent("", "  ")
+	return errors.Join(fatal, e.Encode(summary))
+}
