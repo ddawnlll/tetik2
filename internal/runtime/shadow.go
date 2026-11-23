@@ -14,6 +14,7 @@ import (
 	"tetik/internal/guard"
 	"tetik/internal/ledger"
 	"tetik/internal/llm"
+	"tetik/internal/signals"
 )
 
 type shadow struct {
@@ -75,7 +76,7 @@ func (s *shadow) wake(ctx context.Context, rows []candle) error {
 	s.wakes++
 	now := s.now()
 	latest := rows[len(rows)-1]
-	blob, err := json.Marshal(map[string]any{"observe_only": true, "symbol": "BTCUSDT", "state": s.status(ctx), "candles_1m": rows})
+	blob, err := json.Marshal(map[string]any{"observe_only": true, "symbol": "BTCUSDT", "state": s.status(ctx), "candles_1m": rows, "indicators_1m": observationIndicators(rows)})
 	if err != nil {
 		return err
 	}
@@ -147,6 +148,33 @@ func (s *shadow) wake(ctx context.Context, rows []candle) error {
 	s.decision = map[string]any{"at_ms": s.now().UnixMilli(), "model": model, "text": string(text), "truncated": truncated}
 	s.thread = append(requestMessages, m)
 	return nil
+}
+
+// Recompute over the contiguous closed suffix so startup and restart produce
+// the same observation, and never label a missing minute as market movement.
+func observationIndicators(rows []candle) map[string]float64 {
+	start := len(rows) - 1
+	for start > 0 && rows[start].At-rows[start-1].At == 60_000 {
+		start--
+	}
+	out := map[string]float64{}
+	if start < 0 {
+		return out
+	}
+	atr, ema, rsi := signals.NewATR(14), signals.NewEMA(20), signals.NewRSI(14)
+	for _, row := range rows[start:] {
+		c := signals.Candle{CloseMS: row.At, Open: row.Open, High: row.High, Low: row.Low, Close: row.Close, Closed: true}
+		if v, ok := atr.Update(c); ok {
+			out["atr_14_usdt"] = v
+		}
+		if v, ok := ema.Update(c); ok {
+			out["ema_20_usdt"] = v
+		}
+		if v, ok := rsi.Update(c); ok {
+			out["rsi_14"] = v
+		}
+	}
+	return out
 }
 
 func (s *shadow) poll(ctx context.Context) error {

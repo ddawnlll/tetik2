@@ -15,6 +15,21 @@ import (
 	"tetik/internal/llm"
 )
 
+func TestObservationIndicatorsRequireContiguousWarmup(t *testing.T) {
+	rows := make([]candle, 20)
+	for i := range rows {
+		rows[i] = candle{At: int64(i+1) * 60_000, Open: 700000, Close: 700000, High: 700010, Low: 699990}
+	}
+	warm := observationIndicators(rows)
+	if warm["ema_20_usdt"] != 70000 || warm["atr_14_usdt"] != 2 || len(warm) != 3 {
+		t.Fatalf("unexpected warmed indicators: %v", warm)
+	}
+	rows[len(rows)-1].At += 60_000
+	if got := observationIndicators(rows); len(got) != 0 {
+		t.Fatalf("published indicators over a market gap: %v", got)
+	}
+}
+
 func TestPaperScenarios(t *testing.T) {
 	for name, pnl := range map[string]int64{"entry-tp": 800_000, "entry-sl": -400_000, "same-candle": -400_000} {
 		var buf bytes.Buffer

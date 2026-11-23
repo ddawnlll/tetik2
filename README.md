@@ -23,10 +23,12 @@ go test -race ./...
 | --- | --- |
 | `cmd/tetik` | Signal cancellation, command dispatch and process exit status |
 | `internal/marketdata` | Public archive and historical dataset operations |
-| `internal/radar` | Candidate scoring, replay, paper research and dry-run execution intent generation |
+| `internal/radar` | Public scans, candidate scoring, replay, paper research and dry-run execution intent generation |
 | `internal/ledger`, `internal/replay` | SQLite migrations, Zstandard-backed payloads and deterministic recordings |
 | `internal/fixed`, `internal/guard` | Exact money units, admission, rolling UTC loss latch and one-use preflight |
-| `internal/protection` | Independent stop replacement and watchdog state machine against an injected exchange |
+| `internal/signals` | Pure indicators, regime classification and stop-noise checks |
+| `internal/execution`, `internal/protection` | Exchange-injected execution and independent protection state machines |
+| `internal/binance` | Demo-only REST adapter exposing reduce-risk operations, not position opening |
 | `internal/llm`, `internal/runtime` | Bounded chat transport, durable model accounting, shadow observations and offline paper scenarios |
 | `internal/operator` | Offline config and prompt checks, migration, opening balance administration, X inbox and the read-only shadow status endpoint |
 
@@ -35,5 +37,7 @@ The checked-in owner envelope is unchanged. Prices are ticks, quantities are lot
 ## Data and deployment boundary
 
 Use an isolated SQLite backup, not an active database, for migration and interoperability testing. Explicit `migrate` and `guard set-opening` commands write the path provided. Never share a writable state directory between implementations. Go shadow defaults to `var/shadow-go`; it uses a separate checkpoint format and refuses a Rust paper checkpoint. A read-only console can serve the shadow snapshot on `/api/shadow`, on loopback, using `KASA_TOKEN`.
+
+The Go replay matched the Rust-generated fixture in both runs of `replay --twice`: 5 events, 5 decisions, net −367 micro-USD and ledger hash `19d84d57752522c699868b76776c714bedfcd173e46cd534dcc71c644ac3749d`. A separate SQLite backup made from the reference ledger validated as schema `0005` and retained all 77 events after the idempotent migration. These checks cover those formats and fixtures, not general runtime parity.
 
 Parity is not complete. Missing or incomplete areas include signed execution and reconciliation, production watchdog wiring, model-driven guarded paper actions, Trader tool and dossier parity, memory and learning, full Kasa controls, and Telegram. `doctor --config-only` is not exchange readiness. Do not use the original live acceptance result as evidence for this rebuild.
