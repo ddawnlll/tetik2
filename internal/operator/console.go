@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+	"tetik/i18n"
 )
 
 type shadowView struct {
@@ -30,33 +31,37 @@ type shadowView struct {
 
 func shadowStatus(path string, now int64) (shadowView, int) {
 	view := shadowView{Path: path}
-	fail := func(message string, code int) (shadowView, int) { view.Error = &message; return view, code }
+	fail := func(key string, code int) (shadowView, int) {
+		message := i18n.Console(key)
+		view.Error = &message
+		return view, code
+	}
 	// Nonblocking open prevents a configured FIFO from wedging a handler before
 	// we can validate the opened file. Validate the descriptor, not the path.
 	f, err := os.OpenFile(path, os.O_RDONLY|unix.O_NONBLOCK, 0)
 	if errors.Is(err, os.ErrNotExist) {
-		return fail("Gölge durumu henüz ölçülmedi.", 404)
+		return fail("shadow_missing", 404)
 	}
 	if err != nil {
-		return fail("Gölge durumu okunamadı.", 503)
+		return fail("shadow_unreadable", 503)
 	}
 	defer f.Close()
 	const limit = 256 << 10
 	if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() || info.Size() > limit {
-		return fail("Gölge durumu okunamadı.", 503)
+		return fail("shadow_unreadable", 503)
 	}
 	data, err := io.ReadAll(io.LimitReader(f, limit+1))
 	if err != nil || len(data) > limit {
-		return fail("Gölge durumu okunamadı.", 503)
+		return fail("shadow_unreadable", 503)
 	}
 	var state map[string]json.RawMessage
 	if json.Unmarshal(data, &state) != nil || state == nil {
-		return fail("Gölge durumu geçersiz.", 503)
+		return fail("shadow_invalid", 503)
 	}
 	var updated int64
 	if raw, ok := state["updated_ms"]; ok && string(raw) != "null" && json.Unmarshal(raw, &updated) == nil {
 		if updated > now {
-			return fail("Gölge durumunun zamanı gelecekte.", 503)
+			return fail("shadow_future", 503)
 		}
 		age := now - updated
 		if age < 0 {
@@ -81,12 +86,12 @@ func consoleHandler(token, path string, clock func() time.Time) http.Handler {
 		if !valid || token == "" || subtle.ConstantTimeCompare(expected[:], actual[:]) != 1 {
 			w.Header().Set("WWW-Authenticate", `Bearer realm="Kasa"`)
 			w.WriteHeader(http.StatusUnauthorized)
-			_ = json.NewEncoder(w).Encode(map[string]string{"error": "Yetkisiz erişim."})
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": i18n.Console("unauthorized")})
 			return
 		}
 		if r.URL.Path != "/api/shadow" {
 			w.WriteHeader(http.StatusNotFound)
-			_ = json.NewEncoder(w).Encode(map[string]string{"error": "Sayfa bulunamadı."})
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": i18n.Console("not_found")})
 			return
 		}
 		if r.Method != http.MethodGet {
@@ -134,7 +139,7 @@ func serve(ctx context.Context, args []string, out io.Writer) error {
 		_ = srv.Shutdown(shutdown)
 	})
 	defer stop()
-	if _, err := fmt.Fprintf(out, "Kasa dinliyor: %s\n", listener.Addr()); err != nil {
+	if _, err := fmt.Fprintf(out, "%s: %s\n", i18n.Console("listening"), listener.Addr()); err != nil {
 		return err
 	}
 	err = srv.Serve(listener)

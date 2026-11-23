@@ -6,6 +6,12 @@ halted = "Durduruldu"
 
 [console]
 unauthorized = "Yetkisiz istek"
+not_found = "Sayfa bulunamadı."
+listening = "Kasa dinliyor"
+shadow_missing = "Gölge durumu henüz ölçülmedi."
+shadow_unreadable = "Gölge durumu okunamadı."
+shadow_invalid = "Gölge durumu geçersiz."
+shadow_future = "Gölge durumunun zamanı gelecekte."
 halted = "Yeni girişler durduruldu"
 resumed = "Yeni girişler açıldı"
 resume_restart_required = "Devam etme isteği kaydedildi; yeniden başlatılmadan girişler açılmayacak"
