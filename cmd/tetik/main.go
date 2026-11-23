@@ -25,7 +25,8 @@ const usage = `Usage: tetik COMMAND [ARGS]
   doctor, migrate, guard      Operator checks and ledger administration
   prompts-check, sources-sync, x-inbox
   shadow                      Public observation and offline paper scenarios
-  core, watchdog              Reserved signed modes (disabled)
+  core                        Production signed mode (disabled)
+  watchdog                    Demo-only protective watchdog (explicit opt-in)
 `
 
 func main() {

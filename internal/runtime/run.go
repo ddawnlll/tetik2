@@ -22,7 +22,9 @@ import (
 // Run dispatches exchange-related modes. Unverified signed paths fail closed.
 func Run(ctx context.Context, command string, args []string, out io.Writer) error {
 	switch command {
-	case "core", "watchdog":
+	case "watchdog":
+		return runWatchdog(ctx, args, out)
+	case "core":
 		if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
 			_, err := fmt.Fprintf(out, "tetik %s: signed exchange mode is not enabled in the Go build\n", command)
 			return err
