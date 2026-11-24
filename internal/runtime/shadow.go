@@ -35,6 +35,9 @@ type shadow struct {
 	paperActions                                bool
 	preflight                                   guard.Preflight
 	dossierCache                                map[string][]candle
+	dossier                                     *signals.Dossier
+	dossierVersion                              uint64
+	modelDisabled                               bool
 }
 
 func (s *shadow) status(ctx context.Context) map[string]any {
@@ -59,7 +62,7 @@ func (s *shadow) status(ctx context.Context) map[string]any {
 		"account":  map[string]any{"wallet_micro_usdt": s.paper.Wallet, "equity_micro_usdt": eq, "realized_pnl_micro_usdt": s.paper.Realized, "fees_paid_micro_usdt": s.paper.Fees, "funding_micro_usdt": nil},
 		"position": p, "last_decision": s.decision,
 		"guard":    map[string]any{"halted": s.halted, "entries_enabled": s.paperActions && !s.halted, "denials": nil, "last_denial": nil},
-		"counters": map[string]any{"wakes": s.wakes, "tool_calls": 0, "llm_calls": s.calls, "llm_errors": s.failures, "entry_attempts": 0, "entries_denied": nil},
+		"counters": map[string]any{"wakes": s.wakes, "tool_calls": 0, "llm_calls": s.calls, "llm_errors": s.failures, "model_disabled": s.modelDisabled, "entry_attempts": 0, "entries_denied": nil},
 	}
 }
 
@@ -81,7 +84,9 @@ func (s *shadow) wake(ctx context.Context, rows []candle) error {
 	s.wakes++
 	now := s.now()
 	latest := rows[len(rows)-1]
-	observation := map[string]any{"observe_only": !s.paperActions, "symbol": "BTCUSDT", "state": s.status(ctx), "candles_1m": rows, "indicators_1m": observationIndicators(rows), "dossier": s.marketDossier(ctx, rows)}
+	dossier := s.marketDossier(ctx, rows)
+	s.dossier, s.dossierVersion = &dossier, s.paper.Version
+	observation := map[string]any{"observe_only": !s.paperActions, "symbol": "BTCUSDT", "state": s.status(ctx), "candles_1m": rows, "indicators_1m": observationIndicators(rows), "dossier": dossier}
 	if s.paperActions {
 		if q, err := s.feed.quote(ctx); err == nil {
 			observation["quote"] = q
@@ -94,6 +99,9 @@ func (s *shadow) wake(ctx context.Context, rows []candle) error {
 	if _, err = s.db.AppendEvent(ctx, latest.At, "shadow_observation", blob); err != nil {
 		return err
 	}
+	if s.modelDisabled {
+		return nil
+	}
 	level, err := llm.DefaultBudget().Level(ctx, s.db.SQL(), now)
 	if err != nil {
 		return err
@@ -104,7 +112,7 @@ func (s *shadow) wake(ctx context.Context, rows []candle) error {
 	if len(s.thread) == 0 {
 		prompt := s.trader
 		if s.paperActions {
-			prompt += "\n\nGo paper session only. Follow the supplied tool schemas for this session, not the legacy dossier level-ID syntax. Orders are simulated. If a required price or state version is missing or stale, do not enter."
+			prompt += "\n\nGo paper session only. Use the supplied tool schemas. Every order is simulated. Use exact ticks or an ID from the current versioned dossier. Missing dossier sections are unknown, not zero. If a required price or state version is missing or stale, do not enter."
 		}
 		s.thread = []llm.Message{{Role: "system", Content: prompt}}
 	}
@@ -130,8 +138,10 @@ func (s *shadow) wake(ctx context.Context, rows []candle) error {
 		s.calls++
 		reply, err := s.client.Complete(ctx, llm.Request{Model: s.model, Messages: requestMessages, MaxTokens: 1200, Tools: tools})
 		if err != nil {
-			s.failures++
-			return err
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return s.disableModel(ctx, "provider_failure")
 		}
 		m := reply.Choices[0].Message
 		prices := llm.Prices{Input: 150_000, Cache: 3_000, Output: 600_000, PeakMultiplier: 2}
@@ -141,11 +151,11 @@ func (s *shadow) wake(ctx context.Context, rows []candle) error {
 		used := reply.Usage
 		cached := max(used.CacheHit, used.InputDetails.Cached)
 		if used.Input == 0 || used.Input > math.MaxInt64 || used.Output > math.MaxInt64 {
-			return errors.New("provider usage unavailable")
+			return s.disableModel(ctx, "unavailable_usage")
 		}
 		cost, err := prices.Cost(used.Input, cached, used.Output, peak)
 		if err != nil {
-			return err
+			return s.disableModel(ctx, "invalid_usage")
 		}
 		model := reply.Model
 		if model == "" {
@@ -167,8 +177,7 @@ func (s *shadow) wake(ctx context.Context, rows []candle) error {
 		}
 		if len(m.ToolCalls) != 0 {
 			if !s.paperActions || len(m.ToolCalls) != 1 {
-				s.failures++
-				return errors.New("unexpected model tool call batch")
+				return s.disableModel(ctx, "unexpected_tool_batch")
 			}
 			call := m.ToolCalls[0]
 			if call.ID == "" {
@@ -200,6 +209,32 @@ func (s *shadow) wake(ctx context.Context, rows []candle) error {
 		return nil
 	}
 	return nil
+}
+
+func (s *shadow) disableModel(ctx context.Context, reason string) error {
+	s.failures++
+	s.modelDisabled = true
+	s.gate.Halt()
+	s.halted = true
+	if err := s.cancelPaperPending(); err != nil {
+		return err
+	}
+	data, _ := json.Marshal(map[string]string{"reason": reason})
+	_, err := s.db.AppendEvent(ctx, s.now().UnixMilli(), "shadow_model_disabled", data)
+	return err
+}
+
+func (s *shadow) cancelPaperPending() error {
+	if !s.paperActions || s.paper.Pending == nil {
+		return nil
+	}
+	next := *s.paper
+	if next.Version == ^uint64(0) {
+		return errors.New("paper state version exhausted")
+	}
+	next.Pending, next.PendingAfter = nil, 0
+	next.Version++
+	return s.commitPaper(next)
 }
 
 func (s *shadow) marketDossier(ctx context.Context, rows []candle) signals.Dossier {
@@ -341,16 +376,8 @@ func runLoop(ctx context.Context, duration time.Duration, out io.Writer, s *shad
 	} else if err := s.ownerBrake(ctx); err != nil {
 		return err
 	}
-	if s.paperActions && s.paper.Pending != nil {
-		next := *s.paper
-		if next.Version == ^uint64(0) {
-			return errors.New("paper state version exhausted")
-		}
-		next.Pending, next.PendingAfter = nil, 0
-		next.Version++
-		if err := s.commitPaper(next); err != nil {
-			return err
-		}
+	if err := s.cancelPaperPending(); err != nil {
+		return err
 	}
 	if err := s.persist(ctx); err != nil {
 		return err

@@ -14,7 +14,54 @@ import (
 	"tetik/internal/guard"
 	"tetik/internal/ledger"
 	"tetik/internal/llm"
+	"tetik/internal/signals"
 )
+
+func TestPaperDossierReferencesCannotReplay(t *testing.T) {
+	at := time.UnixMilli(1_800_000_000_000)
+	s := shadow{now: func() time.Time { return at }, dossierVersion: 11, dossier: &signals.Dossier{AsOf: at.UnixMilli() - 50, Levels: map[string]signals.DossierLevel{"PX": {Ticks: 700000}}}}
+	version := uint64(11)
+	arg := paperArgs{Version: &version, PriceLevel: "PX"}
+	if err := s.resolvePaperLevels(&arg); err != nil || arg.Price != 700000 {
+		t.Fatalf("did not resolve: %+v %v", arg, err)
+	}
+	if err := s.resolvePaperLevels(&arg); err == nil {
+		t.Fatal("accepted literal plus level")
+	}
+	arg.Price = 0
+	version--
+	if err := s.resolvePaperLevels(&arg); err == nil {
+		t.Fatal("accepted previous version")
+	}
+	version++
+	at = at.Add(2 * time.Minute)
+	if err := s.resolvePaperLevels(&arg); err == nil {
+		t.Fatal("accepted old dossier")
+	}
+}
+
+func TestPaperModelFailureDurablyCancelsEntry(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	db, err := ledger.Open(ctx, filepath.Join(root, "ledger.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	p := paper{ToolsMode: true, Version: 2, Pending: &guard.Order{Direction: 1, Lots: 1}, PendingAfter: 1}
+	s := shadow{db: db, now: time.Now, gate: guard.New(db.SQL(), &p, time.Now), paper: &p, paperActions: true, checkpoint: filepath.Join(root, "paper.json")}
+	if err := s.disableModel(ctx, "provider_failure"); err != nil {
+		t.Fatal(err)
+	}
+	if !s.modelDisabled || !s.halted || p.Pending != nil || p.Version != 3 {
+		t.Fatalf("cancel not applied: %+v", p)
+	}
+	var restored paper
+	data, err := os.ReadFile(s.checkpoint)
+	if err != nil || json.Unmarshal(data, &restored) != nil || restored.Pending != nil || restored.Version != 3 {
+		t.Fatal("cancellation was not durable")
+	}
+}
 
 func TestPaperToolRequiresMatchingPreflightAndSurvivesRestart(t *testing.T) {
 	ctx := t.Context()
