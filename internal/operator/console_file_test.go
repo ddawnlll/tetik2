@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -38,6 +39,24 @@ func TestPaperConsoleControls(t *testing.T) {
 	}
 	call(handler, "POST", "halt", "fixture-token", 202)
 	call(handler, "POST", "resume", "fixture-token", 202)
+	for _, tc := range []struct {
+		body string
+		code int
+	}{{`{"kind":"max_size","value":"0.0001"}`, 400}, {`{"kind":"max_sleep","value":"30s"}`, 400}, {`{"kind":"max_size","value":"0.001","expires_at_ms":200}`, 202}} {
+		r := httptest.NewRequest("POST", "/api/directive", strings.NewReader(tc.body))
+		r.Header.Set("Authorization", "Bearer fixture-token")
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		if w.Code != tc.code {
+			t.Fatalf("directive %s: %d != %d", tc.body, w.Code, tc.code)
+		}
+	}
+	if n, err := db.PaperMaxLots(ctx, 101); err != nil || n != 1 {
+		t.Fatalf("limit %d %v", n, err)
+	}
+	if n, err := db.PaperMaxLots(ctx, 200); err != nil || n != 0 {
+		t.Fatalf("expired limit %d %v", n, err)
+	}
 	if state, id, err := db.OwnerBrake(ctx, 0); err != nil || state != ledger.OwnerHaltHalted || id != 1 {
 		t.Fatalf("running: %d %d %v", state, id, err)
 	}

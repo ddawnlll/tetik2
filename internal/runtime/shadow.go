@@ -343,6 +343,17 @@ func (s *shadow) poll(ctx context.Context) error {
 					return errors.New("paper state version exhausted")
 				}
 			}
+			if s.paper.Pending != nil {
+				limit, err := s.db.PaperMaxLots(ctx, s.now().UnixMilli())
+				if err != nil || limit != 0 && s.paper.Pending.Lots > limit {
+					if e := s.cancelPaperPending(); e != nil {
+						return errors.Join(err, e)
+					}
+					if err != nil {
+						return err
+					}
+				}
+			}
 		}
 		if err := s.paper.apply(c); err != nil {
 			return err

@@ -19,6 +19,7 @@ import (
 
 	"golang.org/x/sys/unix"
 	"tetik/i18n"
+	"tetik/internal/fixed"
 	"tetik/internal/ledger"
 )
 
@@ -159,6 +160,32 @@ func controlledConsole(token, path string, clock func() time.Time, db *ledger.DB
 			_ = json.NewEncoder(w).Encode(map[string]any{"command": command, "message": message, "restart_required": command == "resume"})
 			return
 		}
+		if db != nil && r.URL.Path == "/api/directive" {
+			if r.Method != http.MethodPost {
+				w.Header().Set("Allow", "POST")
+				w.WriteHeader(http.StatusMethodNotAllowed)
+				return
+			}
+			var body struct {
+				Kind    string `json:"kind"`
+				Value   string `json:"value"`
+				Expires *int64 `json:"expires_at_ms"`
+			}
+			d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
+			d.DisallowUnknownFields()
+			at := clock().UnixMilli()
+			if d.Decode(&body) != nil || d.Decode(new(any)) != io.EOF || body.Kind != "max_size" || !validPaperSize(body.Value) || body.Expires != nil && *body.Expires <= at {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			if err := ledger.SetPaperMaxSize(r.Context(), db.SQL(), at, body.Value, "kasa", body.Expires); err != nil {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			w.WriteHeader(http.StatusAccepted)
+			_ = json.NewEncoder(w).Encode(map[string]string{"message": i18n.Console("directive_saved")})
+			return
+		}
 		if r.URL.Path != "/api/shadow" {
 			w.WriteHeader(http.StatusNotFound)
 			_ = json.NewEncoder(w).Encode(map[string]string{"error": i18n.Console("not_found")})
@@ -173,6 +200,11 @@ func controlledConsole(token, path string, clock func() time.Time, db *ledger.DB
 		w.WriteHeader(code)
 		_ = json.NewEncoder(w).Encode(view)
 	})
+}
+
+func validPaperSize(value string) bool {
+	lots, err := fixed.Parse(value, 3)
+	return len(value) <= 32 && err == nil && lots > 0
 }
 
 func serve(ctx context.Context, args []string, out io.Writer) error {

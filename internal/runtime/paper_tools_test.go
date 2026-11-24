@@ -109,6 +109,13 @@ func TestPaperToolRequiresMatchingPreflightAndSurvivesRestart(t *testing.T) {
 	if err := call(s, "preflight", entry); err != nil {
 		t.Fatal(err)
 	}
+	const oversized = `{"side":"buy","type":"market","qty_lots":2,"leverage":20,"price":700000,"stop":696000,"state_version":1}`
+	if err := ledger.SetPaperMaxSize(ctx, db.SQL(), at.UnixMilli(), "0.001", "fixture", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := call(s, "place_order", oversized); err == nil || !strings.Contains(err.Error(), "directive_max_size") {
+		t.Fatalf("owner max size did not win: %v", err)
+	}
 	if err := call(s, "place_order", entry); err != nil {
 		t.Fatal(err)
 	}

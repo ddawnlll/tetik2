@@ -167,6 +167,13 @@ func (s *shadow) paperTool(ctx context.Context, call llm.ToolCall) (any, error) 
 		guardName = "place_order"
 	}
 	if guardName == "place_order" {
+		limit, err := s.db.PaperMaxLots(ctx, s.now().UnixMilli())
+		if err != nil {
+			return nil, err
+		}
+		if limit != 0 && arg.Lots > limit {
+			return nil, errors.New("directive_max_size")
+		}
 		if next.Position != nil || next.Pending != nil || arg.Stop <= 0 {
 			return nil, errors.New("flat paper account and explicit stop required")
 		}
@@ -247,6 +254,13 @@ func (s *shadow) paperTool(ctx context.Context, call llm.ToolCall) (any, error) 
 		}
 		if s.halted {
 			return nil, errors.New("halted")
+		}
+		limit, err = s.db.PaperMaxLots(ctx, s.now().UnixMilli())
+		if err != nil {
+			return nil, err
+		}
+		if limit != 0 && arg.Lots > limit {
+			return nil, errors.New("directive_max_size")
 		}
 		if arg.Kind == "market" {
 			if err := next.enter(order, executable, false); err != nil {

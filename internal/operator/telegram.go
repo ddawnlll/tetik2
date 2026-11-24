@@ -52,11 +52,7 @@ func (t paperTelegram) prepare(ctx context.Context) error {
 
 func (t paperTelegram) action(ctx context.Context, u telegramUpdate, at int64, command, reason string) (string, error) {
 	payload, err := paperCommand(at, command, reason)
-	if err != nil {
-		return "", err
-	}
-	compressed, err := ledger.EncodePayload(payload)
-	if err != nil {
+	if command != "max_size" && err != nil {
 		return "", err
 	}
 	tx, err := t.db.SQL().BeginTx(ctx, nil)
@@ -72,14 +68,27 @@ func (t paperTelegram) action(ctx context.Context, u telegramUpdate, at int64, c
 	if err != nil || n == 0 {
 		return "", err
 	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO events(ts_ms,kind,payload) VALUES(?,'human',?)`, at, compressed); err != nil {
-		return "", err
+	if command == "max_size" {
+		if err := ledger.SetPaperMaxSize(ctx, tx, at, reason, "telegram", nil); err != nil {
+			return "", err
+		}
+	} else {
+		compressed, err := ledger.EncodePayload(payload)
+		if err != nil {
+			return "", err
+		}
+		if _, err = tx.ExecContext(ctx, `INSERT INTO events(ts_ms,kind,payload) VALUES(?,'human',?)`, at, compressed); err != nil {
+			return "", err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return "", err
 	}
 	if command == "halt" {
 		return i18n.Console("halt_queued"), nil
+	}
+	if command == "max_size" {
+		return i18n.Console("directive_saved"), nil
 	}
 	return i18n.Console("resume_restart_required"), nil
 }
@@ -106,6 +115,11 @@ func (t paperTelegram) handle(ctx context.Context, u telegramUpdate) (string, er
 			return i18n.Console("telegram_resume_stale"), nil
 		}
 		return t.action(ctx, u, now.UnixMilli(), "resume", "")
+	case "/directive":
+		if len(words) != 3 || words[1] != "max_size" || !validPaperSize(words[2]) {
+			return i18n.Console("telegram_paper_help"), nil
+		}
+		return t.action(ctx, u, now.UnixMilli(), "max_size", words[2])
 	case "/status", "/pnl":
 		if len(words) != 1 {
 			return i18n.Console("telegram_paper_help"), nil
