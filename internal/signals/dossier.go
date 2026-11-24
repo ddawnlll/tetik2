@@ -21,6 +21,7 @@ type Dossier struct {
 	Timeframes map[string]TrendCell    `json:"timeframes"`
 	ATR15Ticks *int64                  `json:"atr15_ticks"`
 	Regime     *Regime                 `json:"regime"`
+	Structure  *Structure              `json:"structure"`
 	Missing    []string                `json:"limitations"`
 }
 
@@ -35,7 +36,7 @@ var dossierFrames = [...]struct {
 // Unavailable sections remain visibly absent, never zero-valued signals.
 func BuildDossier(asOf int64, series map[string][]Candle) Dossier {
 	d := Dossier{AsOf: asOf, Levels: map[string]DossierLevel{}, Timeframes: map[string]TrendCell{}}
-	for _, section := range []string{"order_flow", "liquidations", "open_interest", "volume_profile", "market_structure"} {
+	for _, section := range []string{"order_flow", "liquidations", "open_interest", "volume_profile", "liquidity_pools_and_sweeps"} {
 		d.Missing = append(d.Missing, section)
 	}
 	for _, frame := range dossierFrames {
@@ -86,6 +87,9 @@ func BuildDossier(asOf int64, series map[string][]Candle) Dossier {
 			d.Missing = append(d.Missing, "ema20_"+frame.name)
 		}
 		d.Timeframes[frame.name] = cell
+		if frame.name == "5m" {
+			d.Structure = addStructure(bars, d.Levels)
+		}
 		if frame.name == "15m" {
 			if ticks := tickEstimate(atrValue); ticks > 0 {
 				d.ATR15Ticks = &ticks
@@ -103,6 +107,9 @@ func BuildDossier(asOf int64, series map[string][]Candle) Dossier {
 	}
 	if d.Regime == nil {
 		d.Missing = append(d.Missing, "regime")
+	}
+	if d.Structure == nil {
+		d.Missing = append(d.Missing, "market_structure")
 	}
 	return d
 }

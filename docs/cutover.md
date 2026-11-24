@@ -7,7 +7,7 @@
 1. `go test -count=1 ./...`, `go test -race -count=1 ./...`, and `go vet ./...` must pass.
 2. Build with `CGO_ENABLED=0 go build -trimpath -o bin/tetik ./cmd/tetik`. Run `doctor --config-only`, `prompts-check`, and `shadow --scenario same-candle`. The last command must show zero signed endpoints, two paper fills, and no open position.
 3. Use copies of the reference ledger, an archive, and a Zstandard recording, never writable shared files. Compare replay hash, counts, net outcome, migrated schema, and coverage against the Rust fixtures.
-4. `core` and `watchdog` without demo flags must reject. `watchdog --demo` and `core --demo-reconcile` must reject `BINANCE_ENV=live`. `radar-exec --execute` must reject before touching state.
+4. `core` and `watchdog` without demo flags must reject. `watchdog --demo`, `core --demo-reconcile`, and `core --demo-protect` must reject `BINANCE_ENV=live`. `radar-exec --execute` must reject before touching state.
 5. Exercise local HTTP fixture failure cases: ambiguous maker POST without resend, wrong-side/stale/missing data, mismatched fills and position with unchanged cursor, lock contention, halt followed by resume in the same process, and independent stop installation before cancellation.
 
 ## Before signed demo acceptance
@@ -18,6 +18,6 @@
 
 ## Before production acceptance
 
-- Compare the complete Trader tool and dossier behavior, memory/reviewer workflows, operational APIs, directives, data and report formats, and production watchdog ownership with the reference. The current Go dossier has no order flow, market structure, open interest, liquidations, or volume profile. Owner-reviewed lesson evidence is supported for isolated paper, but reviewer automation is not. Full Kasa parity and radar execution remain absent.
+- Compare the complete Trader tool and dossier behavior, memory/reviewer workflows, operational APIs, directives, data and report formats, and production watchdog ownership with the reference. The current Go dossier includes confirmed swings and unfilled five-minute gaps, but not liquidity pools, sweeps, order flow, open interest, liquidations, or volume profile. Owner-reviewed lesson evidence is supported for isolated paper, but reviewer automation is not. Full Kasa parity and radar execution remain absent.
 - Review the owner risk envelope and every venue write with the owner. Do not add production routes as a side effect of enabling demo. Document exclusive ownership, the deployment artifact and configuration, the runbook for outages, and a rehearsed rollback using a verified backup.
 - Obtain explicit operator sign-off for a separate cutover. Require zero unmanaged positions and orders, one writer per account, confirmed exchange-side protection, monitored alarms, and a rollback that never opens exposure or cancels the only protective stop. Keep the legacy service available for the approved rollback, never acting concurrently on the same account.

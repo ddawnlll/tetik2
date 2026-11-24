@@ -32,3 +32,36 @@ func TestDossierUsesClosedContiguousBars(t *testing.T) {
 		t.Fatal("stale frame counted fresh")
 	}
 }
+
+func TestDossierStructureConfirmationAndGapMidpoint(t *testing.T) {
+	for _, bearish := range []bool{false, true} {
+		ranges := [][3]int64{{100, 110, 105}, {99, 112, 110}, {120, 130, 125}, {111, 119, 116}, {110, 120, 117}, {109, 118, 115}}
+		var bars []Candle
+		for i, r := range ranges {
+			if bearish {
+				r = [3]int64{300 - r[1], 300 - r[0], 300 - r[2]}
+			}
+			bars = append(bars, Candle{Open: r[2], Low: r[0], High: r[1], Close: r[2], Closed: true, CloseMS: int64(i+1) * 300_000})
+		}
+		series := map[string][]Candle{"5m": bars}
+		build := func(i int) Dossier { return BuildDossier(bars[i].CloseMS, series) }
+		if early := build(3); early.Structure != nil {
+			t.Fatal("unconfirmed swing published")
+		}
+		current := build(4)
+		if current.Structure == nil {
+			t.Fatal("missing current structure")
+		}
+		swing, gap := current.Structure.High, current.Structure.BullGap
+		if bearish {
+			swing, gap = current.Structure.Low, current.Structure.BearGap
+		}
+		if swing == "" || gap == nil || current.Levels[swing].At != bars[4].CloseMS || current.Levels[gap.Top].At != bars[2].CloseMS {
+			t.Fatalf("bad structure: %+v, %+v", current.Structure, current.Levels)
+		}
+		filled := build(5).Structure
+		if !bearish && filled.BullGap != nil || bearish && filled.BearGap != nil {
+			t.Fatal("gap remained after close at its midpoint")
+		}
+	}
+}
