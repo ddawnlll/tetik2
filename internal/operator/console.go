@@ -190,7 +190,7 @@ func consoleWithLedger(token, path string, clock func() time.Time, db, reader *l
 			_ = json.NewEncoder(w).Encode(map[string]string{"message": i18n.Console("directive_saved")})
 			return
 		}
-		if reader != nil && serveLedgerPanel(w, r, reader.SQL()) {
+		if reader != nil && serveLedgerPanel(w, r, reader, path, clock()) {
 			return
 		}
 		if r.URL.Path != "/api/shadow" {

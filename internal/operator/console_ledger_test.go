@@ -24,8 +24,12 @@ func TestKasaReferenceLedgerPanels(t *testing.T) {
 		INSERT INTO board(id,desk_id,ts_ms,author,type,body_json) VALUES(1,42,700,'fixture','Decision','{"ok":true}');
 		INSERT INTO verdicts(id,desk_id,role,p_win) VALUES(1,42,'analyst',0.5);
 		INSERT INTO source_cards(source,calls) VALUES('fixture-source',4);
-		INSERT INTO lessons VALUES(1,'hypothesis text',NULL,'hypothesis',0,0);`)
+		INSERT INTO lessons VALUES(1,'hypothesis text',NULL,'hypothesis',0,0);
+		INSERT INTO daily_balances(day,close_micro_usd) VALUES('2026-01-01',19000000);`)
 	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.AppendEvent(ctx, 900, "human", []byte(`{"human":{"halt":{"at":900,"reason":"fixture"}}}`)); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {
@@ -51,7 +55,15 @@ func TestKasaReferenceLedgerPanels(t *testing.T) {
 		{"GET", "/api/desk/43", true, 404, ""},
 		{"GET", "/api/sources", true, 200, `"source":"fixture-source"`},
 		{"GET", "/api/learn", true, 200, `"arms":[],"experiments":[],"lessons":[`},
+		{"GET", "/api/state", true, 200, `"balance_micro_usdt":19000000`},
+		{"GET", "/api/state", true, 200, `"halted":true`},
+		{"GET", "/api/state", true, 200, `"mode":"paper"`},
+		{"GET", "/api/state", true, 200, `"open_episodes":1`},
+		{"GET", "/api/system", true, 200, `"event_count":1`},
+		{"GET", "/api/system", true, 200, `"feed":"missing"`},
+		{"GET", "/api/system", true, 200, `"last_event":"human"`},
 		{"POST", "/api/episodes", true, 405, ""},
+		{"POST", "/api/state", true, 405, ""},
 		{"POST", "/api/halt", true, 404, ""},
 	} {
 		r := httptest.NewRequest(tc.method, tc.url, http.NoBody)

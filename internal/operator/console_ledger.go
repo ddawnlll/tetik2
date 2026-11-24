@@ -9,16 +9,19 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"tetik/internal/ledger"
 )
 
 const boardColumns = `id,desk_id,ts_ms AS at,author,type AS kind,round,CASE WHEN length(CAST(body_json AS BLOB)) <= 8192 THEN body_json END AS body`
 
-func serveLedgerPanel(w http.ResponseWriter, r *http.Request, db *sql.DB) bool {
+func serveLedgerPanel(w http.ResponseWriter, r *http.Request, read *ledger.DB, shadowPath string, now time.Time) bool {
 	path := r.URL.Path
 	desk := strings.HasPrefix(path, "/api/desk/")
-	if !desk && path != "/api/episodes" && path != "/api/board" && path != "/api/sources" && path != "/api/learn" {
+	if !desk && path != "/api/episodes" && path != "/api/board" && path != "/api/sources" && path != "/api/learn" && path != "/api/state" && path != "/api/system" {
 		return false
 	}
+	db := read.SQL()
 	if r.Method != http.MethodGet {
 		w.Header().Set("Allow", "GET")
 		w.WriteHeader(http.StatusMethodNotAllowed)
@@ -46,6 +49,10 @@ func serveLedgerPanel(w http.ResponseWriter, r *http.Request, db *sql.DB) bool {
 		result, err = panelRows(ctx, db, `SELECT source,mode,calls,timely_r_mean,followable_r_mean,followable_r_lcb,halflife_s,deleted_or_edited,updated_ms AS updated_at FROM source_cards ORDER BY source LIMIT 500`)
 	case "/api/learn":
 		result, err = learningPanel(ctx, db)
+	case "/api/state":
+		result, err = statePanel(ctx, read, shadowFor(shadowPath, now))
+	case "/api/system":
+		result, err = systemPanel(ctx, read, shadowFor(shadowPath, now))
 	default:
 		id, parseErr := strconv.ParseInt(strings.TrimPrefix(path, "/api/desk/"), 10, 64)
 		if parseErr != nil || id <= 0 {
