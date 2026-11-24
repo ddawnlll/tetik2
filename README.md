@@ -19,6 +19,10 @@ go test -race ./...
 
 `bin/tetik radar live --once --paper --paper-db var/radar/paper-go.sqlite --json` scans public candles and advances a separate simulated book. Pending orders, open positions and risk state survive restarts. Use a Go-owned database, keep its `.lock` file in place, and do not run it against a writable Rust state directory. This command never signs or places exchange orders.
 
+`bin/tetik console --paper-controls var/shadow-tools-go` adds authenticated halt, restart-only resume, and `max_size` to the loopback JSON console. `bin/tetik telegram --paper-controls var/shadow-tools-go` provides the same paper controls plus status and realized paper PnL for one private owner chat. It needs a dedicated `TELEGRAM_BOT_TOKEN` and `TELEGRAM_OWNER_CHAT_ID`. Never share the bot with an existing poller. Without `--paper-controls`, the console stays read-only.
+
+`bin/tetik lessons --db path/to/ledger-backup.sqlite` reads existing Rust or Go lesson rows without changing them. It reports the stored status alongside the status recomputed from evidence. `shadow --paper-tools` publishes a versioned closed-candle dossier and permits current level references in preflight. The dossier marks unavailable inputs rather than reporting them as zero. Model or usage failure stops new paper exposure and leaves candle-based position management running.
+
 ## Layout and safety
 
 | Package | Responsibility |
@@ -30,9 +34,9 @@ go test -race ./...
 | `internal/fixed`, `internal/guard` | Exact money units, admission, rolling UTC loss latch and one-use preflight |
 | `internal/signals` | Pure indicators, regime classification and stop-noise checks |
 | `internal/execution`, `internal/protection` | Exchange-injected execution and independent protection state machines |
-| `internal/binance` | Demo-only REST adapter exposing reduce-risk operations, not position opening |
+| `internal/binance` | Demo-only REST, independent protection, and an internal maker adapter with durable intent/fill reconciliation |
 | `internal/llm`, `internal/runtime` | Bounded chat transport, durable model accounting, shadow observations and offline paper scenarios |
-| `internal/operator` | Offline config and prompt checks, migration, opening balance administration, X inbox and the read-only shadow status endpoint |
+| `internal/operator`, `internal/learning` | Config checks, maintenance, inbox, paper owner controls and read-only lesson recall |
 
 The checked-in owner envelope is unchanged. Prices are ticks, quantities are lots, and balances are micro-USDT. The guard denies missing, stale or future observations, persists breaker trips, and does not let a halt block a valid reduction. Protection tests enforce acknowledge-before-cancel and reduce-only fallback. Neither this library nor an offline test establishes exchange behavior.
 
@@ -42,4 +46,4 @@ Use an isolated SQLite backup, not an active database, for migration and interop
 
 The Go replay matched the Rust-generated fixture in both runs of `replay --twice`: 5 events, 5 decisions, net −367 micro-USD and ledger hash `19d84d57752522c699868b76776c714bedfcd173e46cd534dcc71c644ac3749d`. A separate SQLite backup made from the reference ledger validated as schema `0005` and retained all 77 events after the idempotent migration. A year-window coverage report over a read-only backup of the reference archive matched the Rust report after normalizing JSON key order and the invocation timestamp (1,900 recorded cycles, 235 symbols). These checks cover those formats and fixtures, not general runtime parity.
 
-Parity is not complete. Missing or incomplete areas include signed execution and reconciliation, production watchdog wiring, the full Trader tool set and dossier parity, memory and learning, full Kasa controls, and Telegram. `doctor --config-only` is not exchange readiness. `doctor --demo-readiness` checks the clock, BTCUSDT filters, position and open-order protection with read-only requests to the demo environment. It does not validate credentials for production, permissions, margin assumptions, or signed writes and never reports production readiness. Do not use the original live acceptance result as evidence for this rebuild.
+Parity is not complete. `doctor --demo-readiness` checks clock, BTCUSDT filters, position and open-order protection using read-only demo requests. `core --demo-reconcile --dir DIR` uses a separate credential-bound local journal and makes signed **GETs only**; it can update the local journal after reconciliation. Use it only with a dedicated demo account and a separate Go directory. The maker adapter is exercised by local fixtures and is not registered with the CLI or model. Neither diagnostic verifies a signed write or authorizes production use. See [the cutover checklist](docs/cutover.md).
