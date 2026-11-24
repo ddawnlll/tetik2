@@ -34,6 +34,7 @@ type shadow struct {
 	halted                                      bool
 	paperActions                                bool
 	preflight                                   guard.Preflight
+	dossierCache                                map[string][]candle
 }
 
 func (s *shadow) status(ctx context.Context) map[string]any {
@@ -80,7 +81,7 @@ func (s *shadow) wake(ctx context.Context, rows []candle) error {
 	s.wakes++
 	now := s.now()
 	latest := rows[len(rows)-1]
-	observation := map[string]any{"observe_only": !s.paperActions, "symbol": "BTCUSDT", "state": s.status(ctx), "candles_1m": rows, "indicators_1m": observationIndicators(rows)}
+	observation := map[string]any{"observe_only": !s.paperActions, "symbol": "BTCUSDT", "state": s.status(ctx), "candles_1m": rows, "indicators_1m": observationIndicators(rows), "dossier": s.marketDossier(ctx, rows)}
 	if s.paperActions {
 		if q, err := s.feed.quote(ctx); err == nil {
 			observation["quote"] = q
@@ -199,6 +200,40 @@ func (s *shadow) wake(ctx context.Context, rows []candle) error {
 		return nil
 	}
 	return nil
+}
+
+func (s *shadow) marketDossier(ctx context.Context, rows []candle) signals.Dossier {
+	convert := func(rows []candle) []signals.Candle {
+		out := make([]signals.Candle, 0, len(rows))
+		for _, c := range rows {
+			out = append(out, signals.Candle{CloseMS: c.At, Open: c.Open, High: c.High, Low: c.Low, Close: c.Close, Closed: true})
+		}
+		return out
+	}
+	asOf := rows[len(rows)-1].At
+	series := map[string][]signals.Candle{"1m": convert(rows)}
+	// Observation-only mode retains its original one-query public market feed.
+	if s.paperActions {
+		if s.dossierCache == nil {
+			s.dossierCache = make(map[string][]candle)
+		}
+		limited, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		for _, frame := range []struct {
+			name string
+			ms   int64
+		}{{"15m", 900_000}, {"5m", 300_000}, {"1h", 3_600_000}, {"4h", 14_400_000}} {
+			cached := s.dossierCache[frame.name]
+			if len(cached) == 0 || asOf-cached[len(cached)-1].At >= frame.ms {
+				if next, err := s.feed.klines(limited, frame.name, time.UnixMilli(asOf)); err == nil {
+					s.dossierCache[frame.name] = next
+					cached = next
+				}
+			}
+			series[frame.name] = convert(cached)
+		}
+	}
+	return signals.BuildDossier(asOf, series)
 }
 
 // Recompute over the contiguous closed suffix so startup and restart produce
