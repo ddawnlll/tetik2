@@ -116,6 +116,9 @@ func (s *shadow) wake(ctx context.Context, rows []candle) error {
 		prompt := s.trader
 		if s.paperActions {
 			prompt += "\n\nGo paper session only. Use the supplied tool schemas. Every order is simulated. Use exact ticks or an ID from the current versioned dossier. Missing dossier sections are unknown, not zero. If a required price or state version is missing or stale, do not enter."
+			if recall := s.recallBlock(ctx); recall != "" {
+				prompt += "\n\n" + recall
+			}
 		}
 		s.thread = []llm.Message{{Role: "system", Content: prompt}}
 	}
