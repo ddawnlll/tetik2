@@ -14,6 +14,7 @@ import (
 
 	"github.com/pelletier/go-toml/v2"
 	"golang.org/x/sys/unix"
+	"tetik/internal/binance"
 	"tetik/internal/guard"
 	"tetik/internal/ledger"
 	"tetik/internal/llm"
@@ -25,8 +26,11 @@ func Run(ctx context.Context, command string, args []string, out io.Writer) erro
 	case "watchdog":
 		return runWatchdog(ctx, args, out)
 	case "core":
+		if len(args) > 0 && args[0] == "--demo-reconcile" {
+			return runDemoReconcile(ctx, args[1:], out)
+		}
 		if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
-			_, err := fmt.Fprintf(out, "tetik %s: signed exchange mode is not enabled in the Go build\n", command)
+			_, err := fmt.Fprintln(out, "Production signed mode is disabled. Demo read-only diagnostics: tetik core --demo-reconcile --dir DIR")
 			return err
 		}
 		return fmt.Errorf("%s: signed exchange mode is not enabled in the Go build", command)
@@ -35,6 +39,27 @@ func Run(ctx context.Context, command string, args []string, out io.Writer) erro
 	default:
 		return errors.New("unknown runtime mode")
 	}
+}
+
+func runDemoReconcile(ctx context.Context, args []string, out io.Writer) error {
+	flags := flag.NewFlagSet("core --demo-reconcile", flag.ContinueOnError)
+	flags.SetOutput(out)
+	dir := flags.String("dir", "", "dedicated demo journal directory, updated locally after reconciliation")
+	if err := flags.Parse(args); errors.Is(err, flag.ErrHelp) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	if *dir == "" || flags.NArg() != 0 {
+		return errors.New("demo reconciliation requires --dir")
+	}
+	x, err := binance.OpenDemoExecution(ctx, *dir, time.Now)
+	if err != nil {
+		return err
+	}
+	defer x.CloseJournal()
+	result, checkErr := x.Recover(ctx)
+	return errors.Join(checkErr, json.NewEncoder(out).Encode(map[string]any{"mode": "demo", "exchange_writes": 0, "reconciled": checkErr == nil, "snapshot": result}))
 }
 
 func atomicJSON(path string, v any) error {

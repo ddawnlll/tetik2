@@ -52,7 +52,7 @@ func decodeEntry(w entryWire, id string) (execution.EntryState, error) {
 	if e1 != nil || e2 != nil || e3 != nil || price <= 0 || original <= 0 || qty < 0 || qty > original {
 		return empty, invalid
 	}
-	s := execution.EntryState{FilledLots: qty}
+	s := execution.EntryState{FilledLots: qty, ExchangeID: w.ID}
 	switch w.Status {
 	case "NEW":
 		s.Resting = true
@@ -90,6 +90,13 @@ func (d *DemoExecution) SubmitPostOnly(ctx context.Context, id string, o guard.O
 	}
 	if !validEntryID(id) || o.Entry <= 0 || o.Lots <= 0 || wireSide(o.Direction) == "" || o.Kind != "post_only" && o.Kind != "limit" || o.Leverage == 0 || o.Leverage > guard.MaxLeverage {
 		return empty, errors.New("invalid demo post-only order")
+	}
+	recovered, err := d.recover(ctx)
+	if err != nil {
+		return empty, err
+	}
+	if recovered.ID != "" {
+		return empty, errors.New("demo journal requires a clean reconciliation before entry")
 	}
 	var positions []struct {
 		Symbol   string `json:"symbol"`

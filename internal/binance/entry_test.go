@@ -22,7 +22,7 @@ func TestDemoRestartsWithUncertainEntry(t *testing.T) {
 		switch r.URL.Path {
 		case "/fapi/v2/positionRisk":
 			fmt.Fprint(w, `[{"symbol":"BTCUSDT","positionSide":"BOTH","positionAmt":"0","marginType":"isolated","leverage":"2"}]`)
-		case "/fapi/v1/openOrders", "/fapi/v1/openAlgoOrders":
+		case "/fapi/v1/openOrders", "/fapi/v1/openAlgoOrders", "/fapi/v1/userTrades":
 			fmt.Fprint(w, `[]`)
 		case "/fapi/v1/order":
 			if r.Method == http.MethodPost {

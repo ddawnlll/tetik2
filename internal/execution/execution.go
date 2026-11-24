@@ -18,6 +18,7 @@ import (
 type EntryState struct {
 	Resting    bool
 	FilledLots int64
+	ExchangeID int64
 }
 
 // Exchange implements atomic exchange-side post-only submission and idempotent
