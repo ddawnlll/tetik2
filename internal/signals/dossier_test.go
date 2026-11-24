@@ -3,6 +3,7 @@ package signals
 import (
 	"bytes"
 	"encoding/json"
+	"slices"
 	"testing"
 )
 
@@ -63,5 +64,90 @@ func TestDossierStructureConfirmationAndGapMidpoint(t *testing.T) {
 		if !bearish && filled.BullGap != nil || bearish && filled.BearGap != nil {
 			t.Fatal("gap remained after close at its midpoint")
 		}
+	}
+}
+
+func TestDossierVolumeProfileUsesClosedVolume(t *testing.T) {
+	prices := []int64{700000, 700010, 700020}
+	volumes := []int64{100, 500, 200}
+	var bars []Candle
+	for i := 0; i < 40; i++ {
+		p := prices[i%3]
+		bars = append(bars, Candle{CloseMS: int64(i+1) * 900_000, Open: p, High: p, Low: p, Close: p, Volume: volumes[i%3], Closed: true})
+	}
+	last := bars[len(bars)-1].CloseMS
+	d := BuildDossier(last, map[string][]Candle{"15m": bars})
+	if d.Profile == nil || d.Profile.Bucket != 3 || d.Levels[d.Profile.POC].Ticks != 700010 || d.Levels[d.Profile.VAH].Ticks != 700020 || d.Levels[d.Profile.VAL].Ticks != 700010 {
+		t.Fatalf("bad profile: %+v %+v", d.Profile, d.Levels)
+	}
+	if d.Profile.POC != "POC" || d.Profile.VAH != "VAH" || d.Profile.VAL != "VAL" {
+		t.Fatalf("unstable profile ids: %+v", d.Profile)
+	}
+	zero := append([]Candle(nil), bars...)
+	for i := range zero {
+		zero[i].Volume = 0
+	}
+	none := BuildDossier(last, map[string][]Candle{"15m": zero})
+	if none.Profile != nil || !slices.Contains(none.Missing, "volume_profile") {
+		t.Fatalf("zero volume produced a profile: %+v", none)
+	}
+}
+
+func TestDossierLiquidityPoolsMergeAndSweep(t *testing.T) {
+	build := func(rows [][3]int64) Dossier {
+		var bars []Candle
+		for i, lhc := range rows {
+			lo, hi, close := lhc[0], lhc[1], lhc[2]
+			bars = append(bars, Candle{Open: lo + (hi-lo)/2, Low: lo, High: hi, Close: close, Closed: true, CloseMS: int64(i+1) * 300_000})
+		}
+		return BuildDossier(bars[len(bars)-1].CloseMS, map[string][]Candle{"5m": bars})
+	}
+	merged := build([][3]int64{{90, 100, 95}, {95, 105, 100}, {110, 120, 115}, {94, 104, 99}, {90, 100, 95}, {100, 110, 105}, {112, 122, 117}, {98, 108, 103}, {92, 102, 97}})
+	if merged.Structure == nil {
+		t.Fatal("missing structure")
+	}
+	var shorts []Pool
+	for _, p := range merged.Structure.Liquidity {
+		if p.Side == "short" {
+			shorts = append(shorts, p)
+		}
+	}
+	if len(shorts) != 1 || shorts[0].Level != "L1" || shorts[0].Swept || merged.Levels["L1"].Ticks != 122 {
+		t.Fatalf("near-equal highs did not merge: %+v", merged)
+	}
+	swept := build([][3]int64{{90, 100, 95}, {100, 110, 105}, {110, 120, 115}, {100, 110, 105}, {95, 105, 100}, {108, 118, 113}, {119, 125, 124}, {117, 128, 119}})
+	if swept.Structure == nil {
+		t.Fatal("missing swept structure")
+	}
+	if len(swept.Structure.Liquidity) != 2 || swept.Levels["L1"].Ticks != 120 || swept.Levels["L2"].Ticks != 95 {
+		t.Fatalf("missing pools: %+v", swept)
+	}
+	if high, low := swept.Structure.Liquidity[0], swept.Structure.Liquidity[1]; high.Level != "L1" || high.Side != "short" || !high.Swept || low.Level != "L2" || low.Side != "long" || low.Swept {
+		t.Fatalf("bad pool sweep state: %+v", swept.Structure.Liquidity)
+	}
+}
+
+func TestDossierCandleBodyFlow(t *testing.T) {
+	var bars []Candle
+	for i := 0; i < 30; i++ {
+		close := int64(700000)
+		if i%3 == 0 {
+			close++
+		} else if i%3 == 1 {
+			close--
+		}
+		bars = append(bars, Candle{Open: 700000, High: 700002, Low: 699998, Close: close, Volume: 100, Closed: true, CloseMS: int64(i+1) * 60_000})
+	}
+	last := bars[len(bars)-1].CloseMS
+	d := BuildDossier(last, map[string][]Candle{"1m": bars})
+	if d.Flow == nil || d.Flow.Bars != 30 || d.Flow.CVDLots != 0 {
+		t.Fatalf("bad balanced flow: %+v", d.Flow)
+	}
+	zero := append([]Candle(nil), bars...)
+	for i := range zero {
+		zero[i].Volume = 0
+	}
+	if none := BuildDossier(last, map[string][]Candle{"1m": zero}); none.Flow != nil || !slices.Contains(none.Missing, "order_flow") {
+		t.Fatalf("zero volume produced flow: %+v", none)
 	}
 }

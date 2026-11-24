@@ -17,11 +17,12 @@ import (
 )
 
 type candle struct {
-	Open  int64 `json:"open_ticks"`
-	High  int64 `json:"high_ticks"`
-	Low   int64 `json:"low_ticks"`
-	Close int64 `json:"close_ticks"`
-	At    int64 `json:"closed_at_ms"`
+	Open   int64 `json:"open_ticks"`
+	High   int64 `json:"high_ticks"`
+	Low    int64 `json:"low_ticks"`
+	Close  int64 `json:"close_ticks"`
+	Volume int64 `json:"volume_1e8"`
+	At     int64 `json:"closed_at_ms"`
 }
 
 type publicFeed struct {
@@ -81,6 +82,11 @@ func (f publicFeed) klines(ctx context.Context, interval string, now time.Time) 
 			}
 			*p = n
 		}
+		volume, err := candleVolume(row[5])
+		if err != nil {
+			return nil, err
+		}
+		c.Volume = volume
 		if c.High < max(c.Open, c.Close) || c.Low > min(c.Open, c.Close) || len(result) > 0 && result[len(result)-1].At >= c.At {
 			return nil, errors.New("invalid candle series")
 		}
@@ -90,6 +96,24 @@ func (f publicFeed) klines(ctx context.Context, interval string, now time.Time) 
 		return nil, errors.New("no closed market candles")
 	}
 	return result, nil
+}
+
+// candleVolume accepts the exchange's decimal string and the numeric zero used
+// by offline fixtures. Weights stay exact and non-negative.
+func candleVolume(raw json.RawMessage) (int64, error) {
+	var text string
+	if json.Unmarshal(raw, &text) == nil {
+		n, err := fixed.Parse(text, 8)
+		if err != nil || n < 0 {
+			return 0, errors.New("invalid candle volume")
+		}
+		return n, nil
+	}
+	var n int64
+	if json.Unmarshal(raw, &n) != nil || n < 0 {
+		return 0, errors.New("invalid candle volume")
+	}
+	return n, nil
 }
 
 func (f publicFeed) quote(ctx context.Context) (guard.Market, error) {

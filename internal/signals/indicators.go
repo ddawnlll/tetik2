@@ -15,7 +15,9 @@ type Candle struct {
 	High    int64
 	Low     int64
 	Close   int64
-	Closed  bool
+	// Volume is base-asset volume in 1e-8 units, used only as a weight.
+	Volume int64
+	Closed bool
 }
 
 // TicksPerUSDT is the BTCUSDT price scale used by the reference indicators.

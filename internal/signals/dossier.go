@@ -22,6 +22,8 @@ type Dossier struct {
 	ATR15Ticks *int64                  `json:"atr15_ticks"`
 	Regime     *Regime                 `json:"regime"`
 	Structure  *Structure              `json:"structure"`
+	Profile    *Profile                `json:"volume_profile"`
+	Flow       *Flow                   `json:"order_flow"`
 	Funding    *Funding                `json:"settled_funding"`
 	Interest   *Interest               `json:"open_interest"`
 	Missing    []string                `json:"limitations"`
@@ -59,7 +61,7 @@ var dossierFrames = [...]struct {
 // Unavailable sections remain visibly absent, never zero-valued signals.
 func BuildDossier(asOf int64, series map[string][]Candle) Dossier {
 	d := Dossier{AsOf: asOf, Levels: map[string]DossierLevel{}, Timeframes: map[string]TrendCell{}}
-	for _, section := range []string{"order_flow", "liquidations", "volume_profile", "liquidity_pools_and_sweeps"} {
+	for _, section := range []string{"liquidations"} {
 		d.Missing = append(d.Missing, section)
 	}
 	for _, frame := range dossierFrames {
@@ -114,6 +116,7 @@ func BuildDossier(asOf int64, series map[string][]Candle) Dossier {
 			d.Structure = addStructure(bars, d.Levels)
 		}
 		if frame.name == "15m" {
+			d.Profile = addVolumeProfile(bars, d.Levels)
 			if ticks := tickEstimate(atrValue); ticks > 0 {
 				d.ATR15Ticks = &ticks
 				if len(bars) >= 40 {
@@ -124,6 +127,9 @@ func BuildDossier(asOf int64, series map[string][]Candle) Dossier {
 				}
 			}
 		}
+		if frame.name == "1m" {
+			d.Flow = addFlow(bars)
+		}
 	}
 	if d.ATR15Ticks == nil {
 		d.Missing = append(d.Missing, "atr15")
@@ -133,6 +139,16 @@ func BuildDossier(asOf int64, series map[string][]Candle) Dossier {
 	}
 	if d.Structure == nil {
 		d.Missing = append(d.Missing, "market_structure")
+	} else if len(d.Structure.Liquidity) == 0 {
+		d.Missing = append(d.Missing, "liquidity_pools")
+	}
+	if d.Profile == nil {
+		d.Missing = append(d.Missing, "volume_profile")
+	}
+	if d.Flow == nil {
+		d.Missing = append(d.Missing, "order_flow")
+	} else {
+		d.Missing = append(d.Missing, "cvd_divergence")
 	}
 	return d
 }
