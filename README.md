@@ -2,6 +2,10 @@
 
 This repository is a Go rebuild in progress of the Rust Tetik checkout, starting at reference commit `5a5428293081c7f8fe1c827316926e8d243c513a`. Do not replace an existing trading process with this binary. The production signed core, production watchdog and radar execution are disabled. `watchdog --demo` is an experimental reduce-risk path restricted to the Binance demo host and requires `BINANCE_ENV=demo` plus demo credentials. It has been tested against local HTTP fixtures only. By default `shadow` observes public BTCUSDT data and can request Trader commentary. Explicit `shadow --paper-tools` enables the guarded paper-only tool subset in `var/shadow-tools-go`. It accepts integer ticks and lots, requires versioned preflight for entries, and never sends a signed exchange request.
 
+## Start here
+
+Read [`AGENTS.md`](AGENTS.md), [`docs/REBUILD.md`](docs/REBUILD.md), and [`docs/SOURCES.md`](docs/SOURCES.md) before changing behavior. Versioned legacy design notes and ADRs live under [`docs/legacy/`](docs/legacy/); they define requirements and historical evidence, not an approved live configuration. Current cutover gates are in [`docs/cutover.md`](docs/cutover.md).
+
 ## Build and try it offline
 
 ```sh

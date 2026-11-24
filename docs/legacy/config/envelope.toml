@@ -1,0 +1,9 @@
+# config/envelope.toml — owner-set, read-only for the agent
+symbol = "BTCUSDT"
+margin_mode = "isolated"
+position_mode = "one_way"
+max_leverage = 20
+crash_stop_fraction_of_liq = 0.85
+daily_loss_breaker_pct = 25.0      # vs. 00:00 UTC opening balance
+max_price_age_ms = 3000
+policy_change_requires_flat = true

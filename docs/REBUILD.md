@@ -1,0 +1,48 @@
+# Tetik2 — Go-native rebuild plan
+
+Status: **phase 0 / foundation**, 2026-11-23. Goal: faster builds and less disk pressure than the old Rust workspace, with safe concurrent execution and a single Go deployment binary.
+
+## Scope and acceptance
+
+- Rebuild behavior from the Tetik documentation and tests; it is **not** a syntax translation.
+- Do not assume the 2026-11-13 design matches the 2026-11-18 implementation. Reconcile with ADRs, STATUS and tests.
+- Keep all runtime modes disabled until reviewed separately. In particular, no real-money trading as a migration shortcut.
+- Preserve external data formats, risk denial reasons, precision boundaries, fixed-point accounting, SQLite integrity, prompt cache semantics, replay reproducibility and resource limits.
+- Deploy one Go binary with independent supervised commands for core, watchdog, shadow, archive, dataset and radar.
+- The old `tetik` repo remains available for reference; do not modify its safety code to simplify the rebuild.
+
+## Implement in vertical milestones
+
+| Milestone | Scope | Gate |
+| --- | --- | --- |
+| G00 | Source snapshots, contract inventory, ADR reconciliation, baseline metrics | Document versioned source and unresolved design decisions |
+| G01 | Go module, CLI fail-closed routing, CI, fixed-point value types | Tests and race checker green; no trading paths |
+| G02 | Clock, events, deterministic canonical JSON, TOML configuration | Golden JSON and error/rounding vectors |
+| G03 | Ledger/SQLite and replay storage; read-only migration validation | Backup, crash/restart and compatibility tests |
+| G04 | Market feed, history, indicators, radar scoring | Replay fixtures and bounded concurrent I/O |
+| G05 | Model APIs, agent, memory, prompts, desk and console | Contract, budget, prompt-injection and outage tests |
+| G06 | Guard policy, simulated exchange, protected demo execution | Owner-reviewed deny matrices, stop/halt and idempotency fault tests |
+| G07 | Shadow and paper trading, watchdog isolation, systemd units | Soak tests and independent incident drills |
+| G08 | Build/deploy tuning, documented cutover and rollback | Explicit operator go/no-go |
+
+## Known unresolved issues from legacy
+
+The original implementation has important P1 issues (#110 maintenance-margin distance, #114 late chase, #122 profit-lock trailing stop and #127 tilt/condition integration). Treat these as required regression scenarios; do not silently copy the older unsafe/unfinished semantics.
+
+Historical radar performance was negative out of sample in the documented 2026-11-17 snapshot. No profitable trading edge is assumed, and paper evidence is required for strategy promotion.
+
+## Initial performance evaluation
+
+Measure warm/cold builds separately on a named host; record CPU/RAM, Go version and build cache footprint.
+
+```sh
+/usr/bin/time -v go build -o bin/tetik ./cmd/tetik
+/usr/bin/time -v go test ./...
+du -sh "$(go env GOCACHE)" ./bin
+```
+
+Warm incremental build under 3 seconds is a **target**, not an accepted fact. Capture comparable Rust baseline before claiming an improvement.
+
+## Next coding task
+
+Finish G00 source inventory, record goldens from Rust, and add Clock/serialization + config parsing as independent tested Go packages. Do not start exchange order submission before the guard and demo safety review.
