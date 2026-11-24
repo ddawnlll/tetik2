@@ -251,7 +251,7 @@ func (s *shadow) paperTool(ctx context.Context, call llm.ToolCall) (any, error) 
 			view := guard.PreflightView{Version: next.Version, ATR15Ticks: atr15(bars)}
 			fifteen := make([]signals.Candle, 0, len(bars))
 			for _, c := range bars {
-				fifteen = append(fifteen, signals.Candle{CloseMS: c.At, Open: c.Open, High: c.High, Low: c.Low, Close: c.Close, Closed: true})
+				fifteen = append(fifteen, signals.Candle{CloseMS: c.At, Open: c.Open, High: c.High, Low: c.Low, Close: c.Close, Volume: c.Volume, Closed: true})
 			}
 			regime := signals.BuildDossier(now.UnixMilli(), map[string][]signals.Candle{"15m": fifteen}).Regime
 			if regime != nil && regime.Kind == signals.Range {

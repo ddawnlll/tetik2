@@ -19,7 +19,7 @@ func (s *shadow) recallBlock(ctx context.Context) string {
 	if s.db == nil {
 		return ""
 	}
-	lessons, err := learning.Recall(ctx, s.db, "", 60)
+	lessons, err := learning.Recall(ctx, s.db, "", 100)
 	if err != nil {
 		return ""
 	}

@@ -404,3 +404,27 @@ func TestLedgerPathCharactersAreNotQuerySyntax(t *testing.T) {
 		t.Fatalf("read events: %v", err)
 	}
 }
+
+func TestDurableLedgerUsesFullSynchronization(t *testing.T) {
+	ctx := context.Background()
+	check := func(open func(context.Context, string) (*DB, error), wantSync int) {
+		t.Helper()
+		db, err := open(ctx, filepath.Join(t.TempDir(), "ledger.sqlite"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		var sync, foreignKeys int
+		if err := db.SQL().QueryRowContext(ctx, `PRAGMA synchronous`).Scan(&sync); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.SQL().QueryRowContext(ctx, `PRAGMA foreign_keys`).Scan(&foreignKeys); err != nil {
+			t.Fatal(err)
+		}
+		if sync != wantSync || foreignKeys != 1 {
+			t.Fatalf("synchronous=%d foreign_keys=%d, want %d and 1", sync, foreignKeys, wantSync)
+		}
+	}
+	check(Open, 1)
+	check(OpenDurable, 2)
+}

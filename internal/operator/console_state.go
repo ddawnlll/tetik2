@@ -95,6 +95,9 @@ func statePanel(ctx context.Context, read *ledger.DB, shadow shadowView) (ledger
 			entry := fixed.Format(p.EntryTicks, 1)
 			out.Position = &positionView{Side: &side, Lots: p.Lots, Entry: &entry, UnrealizedMicroUSDT: p.Unrealized}
 		}
+		if !shadow.Fresh {
+			out.Unavailable = append(out.Unavailable, "shadow_state_stale")
+		}
 	} else {
 		var balance sql.NullInt64
 		if err := read.SQL().QueryRowContext(ctx, `SELECT close_micro_usd FROM daily_balances ORDER BY day DESC LIMIT 1`).Scan(&balance); err != nil && !errors.Is(err, sql.ErrNoRows) {

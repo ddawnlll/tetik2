@@ -247,7 +247,7 @@ func (s *shadow) marketDossier(ctx context.Context, rows []candle) signals.Dossi
 	convert := func(rows []candle) []signals.Candle {
 		out := make([]signals.Candle, 0, len(rows))
 		for _, c := range rows {
-			out = append(out, signals.Candle{CloseMS: c.At, Open: c.Open, High: c.High, Low: c.Low, Close: c.Close, Closed: true})
+			out = append(out, signals.Candle{CloseMS: c.At, Open: c.Open, High: c.High, Low: c.Low, Close: c.Close, Volume: c.Volume, Closed: true})
 		}
 		return out
 	}
