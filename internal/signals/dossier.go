@@ -22,7 +22,30 @@ type Dossier struct {
 	ATR15Ticks *int64                  `json:"atr15_ticks"`
 	Regime     *Regime                 `json:"regime"`
 	Structure  *Structure              `json:"structure"`
+	Funding    *Funding                `json:"settled_funding"`
+	Interest   *Interest               `json:"open_interest"`
 	Missing    []string                `json:"limitations"`
+}
+
+type Funding struct {
+	RateE8 int64 `json:"fraction_1e8"`
+	At     int64 `json:"at_ms"`
+}
+
+type Interest struct {
+	At          int64 `json:"at_ms"`
+	Lots        int64 `json:"lots"`
+	Delta5mLots int64 `json:"delta_5m_lots"`
+}
+
+func (d *Dossier) AddDerivatives(f *Funding, oi *Interest) {
+	d.Funding, d.Interest = f, oi
+	if f == nil {
+		d.Missing = append(d.Missing, "settled_funding")
+	}
+	if oi == nil {
+		d.Missing = append(d.Missing, "open_interest")
+	}
 }
 
 var dossierFrames = [...]struct {
@@ -36,7 +59,7 @@ var dossierFrames = [...]struct {
 // Unavailable sections remain visibly absent, never zero-valued signals.
 func BuildDossier(asOf int64, series map[string][]Candle) Dossier {
 	d := Dossier{AsOf: asOf, Levels: map[string]DossierLevel{}, Timeframes: map[string]TrendCell{}}
-	for _, section := range []string{"order_flow", "liquidations", "open_interest", "volume_profile", "liquidity_pools_and_sweeps"} {
+	for _, section := range []string{"order_flow", "liquidations", "volume_profile", "liquidity_pools_and_sweeps"} {
 		d.Missing = append(d.Missing, section)
 	}
 	for _, frame := range dossierFrames {

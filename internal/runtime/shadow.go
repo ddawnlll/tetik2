@@ -271,7 +271,16 @@ func (s *shadow) marketDossier(ctx context.Context, rows []candle) signals.Dossi
 			series[frame.name] = convert(cached)
 		}
 	}
-	return signals.BuildDossier(asOf, series)
+	d := signals.BuildDossier(asOf, series)
+	var funding *signals.Funding
+	var interest *signals.Interest
+	if s.paperActions {
+		limited, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
+		funding, interest = s.feed.derivatives(limited, asOf)
+	}
+	d.AddDerivatives(funding, interest)
+	return d
 }
 
 // Recompute over the contiguous closed suffix so startup and restart produce

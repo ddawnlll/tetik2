@@ -13,6 +13,7 @@ import (
 
 	"tetik/internal/fixed"
 	"tetik/internal/guard"
+	"tetik/internal/signals"
 )
 
 type candle struct {
@@ -108,6 +109,51 @@ func (f publicFeed) quote(ctx context.Context) (guard.Market, error) {
 	}
 	midpoint := bid + (ask-bid)/2
 	return guard.Market{Last: midpoint, Mark: midpoint, Bid: bid, Ask: ask, At: time.UnixMilli(wire.Time)}, nil
+}
+
+func (f publicFeed) derivatives(ctx context.Context, at int64) (*signals.Funding, *signals.Interest) {
+	var funding *signals.Funding
+	var interest *signals.Interest
+	const fundingWindow = int64(9 * time.Hour / time.Millisecond)
+	if at <= fundingWindow {
+		return nil, nil
+	}
+	end := strconv.FormatInt(at, 10)
+	start := strconv.FormatInt(at-fundingWindow, 10)
+	var settled []struct {
+		Symbol string `json:"symbol"`
+		Rate   string `json:"fundingRate"`
+		At     int64  `json:"fundingTime"`
+	}
+	if err := f.get(ctx, "/fapi/v1/fundingRate?symbol=BTCUSDT&limit=16&startTime="+start+"&endTime="+end, &settled); err == nil && len(settled) < 16 {
+		var previous int64
+		for _, x := range settled {
+			rate, err := fixed.Parse(x.Rate, 8)
+			if err != nil || x.Symbol != guard.Symbol || x.At <= previous || x.At > at || x.At < at-fundingWindow || rate < -100_000_000 || rate > 100_000_000 {
+				funding = nil
+				break
+			}
+			previous = x.At
+			funding = &signals.Funding{RateE8: rate, At: x.At}
+		}
+	}
+	var oi []struct {
+		Symbol string `json:"symbol"`
+		Total  string `json:"sumOpenInterest"`
+		At     int64  `json:"timestamp"`
+	}
+	if err := f.get(ctx, "/futures/data/openInterestHist?symbol=BTCUSDT&period=5m&limit=2&endTime="+end, &oi); err == nil && len(oi) == 2 {
+		prev, last := oi[0], oi[1]
+		if prev.At > last.At {
+			prev, last = last, prev
+		}
+		old, e1 := fixed.Parse(prev.Total, 3)
+		cur, e2 := fixed.Parse(last.Total, 3)
+		if e1 == nil && e2 == nil && old > 0 && cur > 0 && prev.Symbol == guard.Symbol && last.Symbol == guard.Symbol && prev.At > 0 && last.At-prev.At == 300_000 && last.At <= at && at-last.At < 600_000 {
+			interest = &signals.Interest{At: last.At, Lots: cur, Delta5mLots: cur - old}
+		}
+	}
+	return funding, interest
 }
 
 func atr15(c []candle) int64 {
