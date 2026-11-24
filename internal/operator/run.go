@@ -20,6 +20,7 @@ import (
 	"github.com/pelletier/go-toml/v2"
 	"tetik/internal/binance"
 	"tetik/internal/fixed"
+	"tetik/internal/learning"
 	"tetik/internal/ledger"
 )
 
@@ -142,6 +143,26 @@ func Run(ctx context.Context, command string, args []string, out io.Writer) erro
 		return checkPrompts(*dir, out)
 	case "console":
 		return serve(ctx, args, out)
+	case "lessons":
+		path := flags.String("db", "", "existing ledger path, opened read-only")
+		scope := flags.String("scope", "", "optional exact lesson scope")
+		limit := flags.Int("limit", 20, "maximum lesson rows (1-100)")
+		if err := parse(); err != nil {
+			return help(err)
+		}
+		if *path == "" || flags.NArg() != 0 {
+			return errors.New("lessons: --db is required")
+		}
+		db, err := ledger.OpenReadOnly(ctx, *path)
+		if err != nil {
+			return err
+		}
+		defer db.Close()
+		rows, err := learning.Recall(ctx, db, *scope, *limit)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(out).Encode(rows)
 	case "sources-sync", "x-inbox":
 		return runSources(ctx, command, args, out)
 	default:

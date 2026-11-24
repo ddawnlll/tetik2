@@ -23,6 +23,7 @@ const usage = `Usage: tetik COMMAND [ARGS]
   replay, backtest, gym       Deterministic recording and research tools
   radar, radar-exec           Opportunity research and execution intents
   doctor, migrate, guard      Operator checks and ledger administration
+  console, lessons            Status/owner controls and lesson evidence
   prompts-check, sources-sync, x-inbox
   shadow                      Public observation and offline paper scenarios
   core                        Production signed mode (disabled)
@@ -57,7 +58,7 @@ func run(ctx context.Context, prog string, args []string, out io.Writer) error {
 		return replay.Run(ctx, cmd, rest, out)
 	case "core", "shadow", "watchdog":
 		return runtime.Run(ctx, cmd, rest, out)
-	case "doctor", "migrate", "guard", "prompts-check", "sources-sync", "x-inbox", "console":
+	case "doctor", "migrate", "guard", "prompts-check", "sources-sync", "x-inbox", "console", "lessons":
 		return operator.Run(ctx, cmd, rest, out)
 	default:
 		return errors.New("unknown tetik command: " + cmd)
