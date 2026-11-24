@@ -119,7 +119,7 @@ func openPaperControls(ctx context.Context, root string) (*ledger.DB, string, er
 	if _, err := ledger.Validate(ctx, controlPath); err != nil {
 		return nil, "", err
 	}
-	db, err := ledger.Open(ctx, controlPath)
+	db, err := ledger.OpenDurable(ctx, controlPath)
 	return db, filepath.Join(root, "state.json"), err
 }
 

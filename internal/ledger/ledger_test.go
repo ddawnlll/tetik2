@@ -381,3 +381,26 @@ func TestAppendBatch(t *testing.T) {
 		t.Fatalf("events = %d err=%v", len(events), err)
 	}
 }
+
+func TestLedgerPathCharactersAreNotQuerySyntax(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "ledger?mode=ro#frag.sqlite")
+	db, err := OpenDurable(ctx, path)
+	if err != nil {
+		t.Fatalf("open special path: %v", err)
+	}
+	if _, err := db.AppendEvent(ctx, 1, "human", []byte(`{"human":{"halt":{}}}`)); err != nil {
+		t.Fatalf("write to special path: %v", err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	read, err := OpenReadOnly(ctx, path)
+	if err != nil {
+		t.Fatalf("read special path: %v", err)
+	}
+	defer read.Close()
+	if _, err := read.EventCount(ctx); err != nil {
+		t.Fatalf("read events: %v", err)
+	}
+}

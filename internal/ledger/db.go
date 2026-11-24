@@ -13,6 +13,7 @@ import (
 	"embed"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -88,52 +89,61 @@ func ensureParent(path string) error {
 	return os.MkdirAll(parent, 0o755)
 }
 
-func writablePragmas(ctx context.Context, db *sql.DB) error {
-	_, err := db.ExecContext(ctx, `
-PRAGMA journal_mode=WAL;
-PRAGMA synchronous=NORMAL;
-PRAGMA busy_timeout=5000;
-PRAGMA foreign_keys=ON;`)
-	return err
+func fileDSN(path, mode string, durable bool) (string, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	params := url.Values{"mode": {mode}, "_pragma": {"busy_timeout(5000)"}}
+	if mode != "ro" {
+		sync := "synchronous(NORMAL)"
+		if durable {
+			sync = "synchronous(FULL)"
+		}
+		params["_pragma"] = append(params["_pragma"], sync, "foreign_keys(ON)")
+	}
+	u := url.URL{Scheme: "file", Path: filepath.ToSlash(abs), RawQuery: params.Encode()}
+	return u.String(), nil
 }
 
 // Migrate creates or upgrades the database at path and returns its version.
 func Migrate(ctx context.Context, path string) (string, error) {
-	if path == "" {
-		return "", errors.New("ledger path is empty")
-	}
-	if err := ensureParent(path); err != nil {
-		return "", err
-	}
-	db, err := sql.Open("sqlite", path)
+	db, err := Open(ctx, path)
 	if err != nil {
 		return "", err
 	}
 	defer db.Close()
-	db.SetMaxOpenConns(1)
-	if err := writablePragmas(ctx, db); err != nil {
-		return "", fmt.Errorf("ledger pragmas: %w", err)
-	}
-	if err := applyMigrations(ctx, db); err != nil {
-		return "", err
-	}
 	return LatestVersion, nil
 }
 
 // Open opens a writable ledger, applies pending migrations and returns it.
 func Open(ctx context.Context, path string) (*DB, error) {
+	return openWritable(ctx, path, false)
+}
+
+// OpenDurable uses full SQLite synchronization for owner controls and state
+// that must outlast a separately fsynced checkpoint.
+func OpenDurable(ctx context.Context, path string) (*DB, error) {
+	return openWritable(ctx, path, true)
+}
+
+func openWritable(ctx context.Context, path string, durable bool) (*DB, error) {
 	if path == "" {
 		return nil, errors.New("ledger path is empty")
 	}
 	if err := ensureParent(path); err != nil {
 		return nil, err
 	}
-	db, err := sql.Open("sqlite", path)
+	dsn, err := fileDSN(path, "rwc", durable)
+	if err != nil {
+		return nil, err
+	}
+	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	if err := writablePragmas(ctx, db); err != nil {
+	if _, err := db.ExecContext(ctx, `PRAGMA journal_mode=WAL`); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("ledger pragmas: %w", err)
 	}
@@ -230,10 +240,15 @@ func openReadOnly(ctx context.Context, path string) (*sql.DB, error) {
 	if path == "" {
 		return nil, errors.New("ledger path is empty")
 	}
-	if _, err := os.Stat(path); err != nil {
+	if info, err := os.Stat(path); err != nil {
+		return nil, err
+	} else if !info.Mode().IsRegular() {
+		return nil, errors.New("ledger path must be a regular file")
+	}
+	dsn, err := fileDSN(path, "ro", false)
+	if err != nil {
 		return nil, err
 	}
-	dsn := "file:" + path + "?mode=ro&_pragma=busy_timeout(5000)"
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, err

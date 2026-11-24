@@ -147,11 +147,14 @@ func runShadow(ctx context.Context, args []string, out io.Writer) error {
 	if err = os.MkdirAll(*root, 0700); err != nil {
 		return err
 	}
-	lock, err := os.OpenFile(filepath.Join(*root, ".shadow.lock"), os.O_CREATE|os.O_WRONLY, 0600)
+	lock, err := os.OpenFile(filepath.Join(*root, ".shadow.lock"), os.O_CREATE|os.O_WRONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0600)
 	if err != nil {
 		return fmt.Errorf("open shadow lock: %w", err)
 	}
 	defer lock.Close()
+	if info, err := lock.Stat(); err != nil || !info.Mode().IsRegular() {
+		return errors.New("shadow lock must be a regular file")
+	}
 	if err = unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
 		return fmt.Errorf("claim shadow directory: %w", err)
 	}
@@ -167,7 +170,7 @@ func runShadow(ctx context.Context, args []string, out io.Writer) error {
 	p := paper{Wallet: 20_000_000, ToolsMode: *paperActions}
 	checkpoint := filepath.Join(*root, "go-paper-state.json")
 	checkpointFound := false
-	if data, err := os.ReadFile(checkpoint); err == nil {
+	if data, err := readCheckpoint(checkpoint); err == nil {
 		checkpointFound = true
 		p = paper{}
 		if json.Unmarshal(data, &p) != nil || !p.validCheckpoint(started) || p.ToolsMode != *paperActions {
@@ -181,7 +184,11 @@ func runShadow(ctx context.Context, args []string, out io.Writer) error {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	db, err := ledger.Open(ctx, filepath.Join(*root, "ledger.sqlite"))
+	openLedger := ledger.Open
+	if *paperActions {
+		openLedger = ledger.OpenDurable
+	}
+	db, err := openLedger(ctx, filepath.Join(*root, "ledger.sqlite"))
 	if err != nil {
 		return err
 	}
@@ -203,6 +210,23 @@ func runShadow(ctx context.Context, args []string, out io.Writer) error {
 		db:           db, paper: &p, gate: gate, started: started, now: now, client: client, model: model, trader: string(trader), root: *root, checkpoint: checkpoint, statusPath: statePath,
 		feed: publicFeed{base: "https://fapi.binance.com", http: &http.Client{Timeout: 8 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}},
 	})
+}
+
+func readCheckpoint(path string) ([]byte, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	const limit = 256 << 10
+	if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() || info.Size() > limit {
+		return nil, errors.New("invalid Go paper checkpoint file")
+	}
+	data, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if len(data) > limit {
+		return nil, errors.New("Go paper checkpoint exceeds size limit")
+	}
+	return data, err
 }
 
 func modelFromConfig(dir string) (string, *llm.Client, error) {
