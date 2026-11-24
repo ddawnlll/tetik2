@@ -81,21 +81,45 @@ func consoleHandler(token, path string, clock func() time.Time) http.Handler {
 	return controlledConsole(token, path, clock, nil)
 }
 
-func recordPaperCommand(ctx context.Context, db *ledger.DB, at int64, command, reason string) error {
+func paperCommand(at int64, command, reason string) ([]byte, error) {
 	body := map[string]any{"at": at}
 	switch command {
 	case "halt":
 		body["reason"] = reason
 	case "resume":
 	default:
-		return errors.New("invalid paper owner command")
+		return nil, errors.New("invalid paper owner command")
 	}
-	payload, err := json.Marshal(map[string]any{"human": map[string]any{command: body}})
+	return json.Marshal(map[string]any{"human": map[string]any{command: body}})
+}
+
+func recordPaperCommand(ctx context.Context, db *ledger.DB, at int64, command, reason string) error {
+	payload, err := paperCommand(at, command, reason)
 	if err != nil {
 		return err
 	}
 	_, err = db.AppendEvent(ctx, at, "human", payload)
 	return err
+}
+
+func openPaperControls(ctx context.Context, root string) (*ledger.DB, string, error) {
+	root = filepath.Clean(root)
+	checkpoint, _ := shadowStatus(filepath.Join(root, "go-paper-state.json"), time.Now().UnixMilli())
+	var marker struct {
+		ToolsMode bool `json:"tools_mode"`
+	}
+	if !checkpoint.Available || json.Unmarshal(checkpoint.State, &marker) != nil || !marker.ToolsMode {
+		return nil, "", errors.New("operator controls require a Go paper-tools checkpoint")
+	}
+	controlPath := filepath.Join(root, "ledger.sqlite")
+	if info, err := os.Lstat(controlPath); err != nil || !info.Mode().IsRegular() {
+		return nil, "", errors.New("operator controls require a regular Go ledger file")
+	}
+	if _, err := ledger.Validate(ctx, controlPath); err != nil {
+		return nil, "", err
+	}
+	db, err := ledger.Open(ctx, controlPath)
+	return db, filepath.Join(root, "state.json"), err
 }
 
 func controlledConsole(token, path string, clock func() time.Time, db *ledger.DB) http.Handler {
@@ -176,27 +200,11 @@ func serve(ctx context.Context, args []string, out io.Writer) error {
 	}
 	var db *ledger.DB
 	if *controls != "" {
-		root := filepath.Clean(*controls)
-		checkpoint, _ := shadowStatus(filepath.Join(root, "go-paper-state.json"), time.Now().UnixMilli())
-		var marker struct {
-			ToolsMode bool `json:"tools_mode"`
-		}
-		if !checkpoint.Available || json.Unmarshal(checkpoint.State, &marker) != nil || !marker.ToolsMode {
-			return errors.New("console controls require a Go paper-tools checkpoint")
-		}
-		controlPath := filepath.Join(root, "ledger.sqlite")
-		if info, err := os.Lstat(controlPath); err != nil || !info.Mode().IsRegular() {
-			return errors.New("console controls require a regular Go ledger file")
-		}
-		if _, err := ledger.Validate(ctx, controlPath); err != nil {
-			return err
-		}
-		db, err = ledger.Open(ctx, controlPath)
+		db, *path, err = openPaperControls(ctx, *controls)
 		if err != nil {
 			return err
 		}
 		defer db.Close()
-		*path = filepath.Join(root, "state.json")
 	}
 	listener, err := net.Listen("tcp", *bind)
 	if err != nil {

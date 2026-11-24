@@ -143,6 +143,8 @@ func Run(ctx context.Context, command string, args []string, out io.Writer) erro
 		return checkPrompts(*dir, out)
 	case "console":
 		return serve(ctx, args, out)
+	case "telegram":
+		return runTelegram(ctx, args, out)
 	case "lessons":
 		path := flags.String("db", "", "existing ledger path, opened read-only")
 		scope := flags.String("scope", "", "optional exact lesson scope")

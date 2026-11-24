@@ -24,6 +24,10 @@ status_running = "Sistem çalışıyor"
 pnl_line = "Bakiye: {value} mikro-USDT"
 telegram_denied = "Bu sohbet sahibi değil"
 telegram_help = "Komutlar: /status /pnl /halt /resume /directive"
+telegram_paper_help = "Simülasyon komutları: /status /pnl /halt /resume"
+telegram_resume_stale = "Geçersiz veya eski devam isteği"
+telegram_state_stale = "Güncel simülasyon durumu yok"
+telegram_paper_pnl = "Gerçekleşen simülasyon K/Z: {value} mikro-USDT"
 
 # T21: the live gate the owner reads before flipping BINANCE_ENV=live.
 [doctor]
