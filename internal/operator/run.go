@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/pelletier/go-toml/v2"
+	"tetik/internal/binance"
 	"tetik/internal/fixed"
 	"tetik/internal/ledger"
 )
@@ -67,7 +68,7 @@ func validateConfig(root string) (runtimeConfig, error) {
 	return cfg, nil
 }
 
-// Run dispatches one operator command. Signed readiness never reports success.
+// Run dispatches one operator command. Production readiness remains disabled.
 func Run(ctx context.Context, command string, args []string, out io.Writer) error {
 	if command == "guard" {
 		if len(args) == 0 || args[0] != "set-opening" {
@@ -81,20 +82,35 @@ func Run(ctx context.Context, command string, args []string, out io.Writer) erro
 	switch command {
 	case "doctor":
 		only := flags.Bool("config-only", false, "check six shipped configuration files offline")
+		demo := flags.Bool("demo-readiness", false, "read-only demo clock, filters, position and protection check")
 		dir := flags.String("config-dir", "config", "configuration directory")
 		if err := parse(); err != nil {
 			return help(err)
 		}
-		if flags.NArg() != 0 {
+		if flags.NArg() != 0 || *only && *demo {
 			return errors.New("unexpected doctor argument")
 		}
-		if _, err := validateConfig(*dir); err != nil {
+		cfg, err := validateConfig(*dir)
+		if err != nil {
 			return err
+		}
+		if *demo {
+			if cfg.Runtime.Env != "demo" {
+				return errors.New("demo readiness requires runtime.env=demo")
+			}
+			x, err := binance.NewDemo(time.Now)
+			if err != nil {
+				return err
+			}
+			report, checkErr := x.CheckReadiness(ctx)
+			enc := json.NewEncoder(out)
+			enc.SetIndent("", "  ")
+			return errors.Join(checkErr, enc.Encode(report))
 		}
 		if !*only {
 			return errors.New("signed exchange readiness checks are not enabled in the Go build")
 		}
-		_, err := fmt.Fprintf(out, "config OK (%d files)\n", len(shipped))
+		_, err = fmt.Fprintf(out, "config OK (%d files)\n", len(shipped))
 		return err
 	case "migrate":
 		path := flags.String("db", "", "ledger SQLite path")
