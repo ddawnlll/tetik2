@@ -124,6 +124,10 @@ func openPaperControls(ctx context.Context, root string) (*ledger.DB, string, er
 }
 
 func controlledConsole(token, path string, clock func() time.Time, db *ledger.DB) http.Handler {
+	return consoleWithLedger(token, path, clock, db, nil)
+}
+
+func consoleWithLedger(token, path string, clock func() time.Time, db, reader *ledger.DB) http.Handler {
 	expected := sha256.Sum256([]byte(token))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -186,6 +190,9 @@ func controlledConsole(token, path string, clock func() time.Time, db *ledger.DB
 			_ = json.NewEncoder(w).Encode(map[string]string{"message": i18n.Console("directive_saved")})
 			return
 		}
+		if reader != nil && serveLedgerPanel(w, r, reader.SQL()) {
+			return
+		}
 		if r.URL.Path != "/api/shadow" {
 			w.WriteHeader(http.StatusNotFound)
 			_ = json.NewEncoder(w).Encode(map[string]string{"error": i18n.Console("not_found")})
@@ -213,11 +220,15 @@ func serve(ctx context.Context, args []string, out io.Writer) error {
 	bind := flags.String("bind", "127.0.0.1:8080", "loopback listen address")
 	path := flags.String("state", os.Getenv("TETIK_SHADOW_STATE"), "shadow status JSON")
 	controls := flags.String("paper-controls", "", "existing isolated Go paper-tools directory for owner halt/resume")
+	readPath := flags.String("db", "", "existing Rust or Go ledger for read-only panels")
 	if err := flags.Parse(args); err != nil {
 		return help(err)
 	}
 	if flags.NArg() != 0 {
 		return errors.New("unexpected console argument")
+	}
+	if *controls != "" && *readPath != "" {
+		return errors.New("--db and --paper-controls are mutually exclusive")
 	}
 	if *path == "" {
 		*path = "var/shadow-go/state.json"
@@ -237,13 +248,22 @@ func serve(ctx context.Context, args []string, out io.Writer) error {
 			return err
 		}
 		defer db.Close()
+		*readPath = filepath.Join(*controls, "ledger.sqlite")
+	}
+	var reader *ledger.DB
+	if *readPath != "" {
+		reader, err = ledger.OpenReadOnly(ctx, *readPath)
+		if err != nil {
+			return err
+		}
+		defer reader.Close()
 	}
 	listener, err := net.Listen("tcp", *bind)
 	if err != nil {
 		return err
 	}
 	defer listener.Close()
-	srv := &http.Server{Handler: controlledConsole(token, *path, time.Now, db), ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 5 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10}
+	srv := &http.Server{Handler: consoleWithLedger(token, *path, time.Now, db, reader), ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 5 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10}
 	stop := context.AfterFunc(ctx, func() {
 		shutdown, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()

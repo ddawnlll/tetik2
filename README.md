@@ -25,6 +25,8 @@ go test -race ./...
 
 Paper-tools exits record fee-inclusive measured outcomes in their isolated ledger. Local operators can create a hypothesis with `lessons create --paper-controls DIR --scope S --text TEXT` and record a reviewed outcome with `lessons reinforce --paper-controls DIR --lesson N --episode N --verdict support|contradict`. Traders have recall access only. No lesson automatically changes strategy or limits.
 
+`console --db path/to/ledger.sqlite` exposes authenticated, read-only episode, desk, board, source and learning panels, including episode IDs for owner review. `console --paper-controls DIR` reads those panels from the same isolated ledger that receives owner controls.
+
 ## Layout and safety
 
 | Package | Responsibility |
