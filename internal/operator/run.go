@@ -84,24 +84,34 @@ func Run(ctx context.Context, command string, args []string, out io.Writer) erro
 	case "doctor":
 		only := flags.Bool("config-only", false, "check six shipped configuration files offline")
 		demo := flags.Bool("demo-readiness", false, "read-only demo clock, filters, position and protection check")
+		risk := flags.Bool("demo-risk", false, "read-only demo opening equity reconstruction")
 		dir := flags.String("config-dir", "config", "configuration directory")
 		if err := parse(); err != nil {
 			return help(err)
 		}
-		if flags.NArg() != 0 || *only && *demo {
+		if flags.NArg() != 0 || *only && (*demo || *risk) || *demo && *risk {
 			return errors.New("unexpected doctor argument")
 		}
 		cfg, err := validateConfig(*dir)
 		if err != nil {
 			return err
 		}
-		if *demo {
+		if *demo || *risk {
 			if cfg.Runtime.Env != "demo" {
 				return errors.New("demo readiness requires runtime.env=demo")
 			}
 			x, err := binance.NewDemo(time.Now)
 			if err != nil {
 				return err
+			}
+			if *risk {
+				probe, cancel := context.WithTimeout(ctx, 20*time.Second)
+				defer cancel()
+				opening, err := x.Reconstruct(probe)
+				if err != nil {
+					return err
+				}
+				return json.NewEncoder(out).Encode(map[string]any{"mode": "demo", "exchange_writes": 0, "opening_micro_usdt": opening})
 			}
 			report, checkErr := x.CheckReadiness(ctx)
 			enc := json.NewEncoder(out)

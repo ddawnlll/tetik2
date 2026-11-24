@@ -50,26 +50,34 @@ func (d *Demo) public(ctx context.Context, path string, dst any) error {
 	return nil
 }
 
-// CheckReadiness issues GET requests only. Missing permission or margin evidence
-// cannot be interpreted as proof of production readiness.
-func (d *Demo) CheckReadiness(ctx context.Context) (Readiness, error) {
-	var out Readiness
+func (d *Demo) clockSkew(ctx context.Context) (int64, error) {
 	var server struct {
 		Millis int64 `json:"serverTime"`
 	}
 	before := d.now()
 	if err := d.public(ctx, "/fapi/v1/time", &server); err != nil {
-		return out, err
+		return 0, err
 	}
 	after := d.now()
 	if server.Millis <= 0 || after.Before(before) {
-		return out, errors.New("invalid demo clock evidence")
+		return 0, errors.New("invalid demo clock evidence")
 	}
 	midpoint := before.Add(after.Sub(before) / 2).UnixMilli()
-	out.ClockSkewMS = server.Millis - midpoint
-	out.ClockOK = out.ClockSkewMS >= -1_000 && out.ClockSkewMS <= 1_000 && after.Sub(before) <= time.Second
-	if !out.ClockOK {
-		return out, errors.New("demo clock check failed")
+	skew := server.Millis - midpoint
+	if skew < -1_000 || skew > 1_000 || after.Sub(before) > time.Second {
+		return skew, errors.New("demo clock check failed")
+	}
+	return skew, nil
+}
+
+// CheckReadiness issues GET requests only. Missing permission or margin evidence
+// cannot be interpreted as proof of production readiness.
+func (d *Demo) CheckReadiness(ctx context.Context) (Readiness, error) {
+	var out Readiness
+	skew, err := d.clockSkew(ctx)
+	out.ClockSkewMS, out.ClockOK = skew, err == nil
+	if err != nil {
+		return out, err
 	}
 	var exchange struct {
 		Symbols []struct {

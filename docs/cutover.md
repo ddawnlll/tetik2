@@ -13,6 +13,7 @@
 ## Before signed demo acceptance
 
 - Implement and review a full guarded demo supervisor. It must use authoritative permissions, isolated one-way mode, leverage and margin/account evidence, verifiable opening balance and strict market freshness at dispatch, and block on ambiguity even across crashes. Never adopt an unknown order or infer a confirmed flat state from a missing response.
+- `doctor --demo-risk` independently reconstructs UTC opening equity using read-only signed demo requests. It rejects incomplete history, unsupported precision, changing account evidence and unprovable midnight positions. It neither writes a baseline nor authorizes entry.
 - On a dedicated flat demo account, verify instrument filters, the exact post-only response, partial and asynchronous fills, protection installation, cancellation/close responses, duplicate fills, reconnect, and ambiguous write recovery. Verify that conditional-order child fills can be linked to their reduce-only orders. Do not run these write tests against the production URL.
 - Rehearse an independent watchdog takeover with a killed core and stale heartbeat, including network timeouts, persistence errors, an exchange stop rejection and emergency close. A loopback fixture or `doctor` output is not exchange acceptance.
 
