@@ -144,6 +144,36 @@ func TestPaperToolRequiresMatchingPreflightAndSurvivesRestart(t *testing.T) {
 	if !s.halted || restored.Fills != 2 || restored.Position != nil || restored.Version != 3 {
 		t.Fatalf("bad exit: %+v", restored)
 	}
+	outcomes, err := db.RecentEpisodeOutcomes(ctx, 5)
+	if err != nil || len(outcomes) != 1 || outcomes[0].NetMicroUSD != restored.Wallet-20_000_000 || restored.ReviewOutbox != nil {
+		t.Fatalf("bad measured outcome: %+v, %v", outcomes, err)
+	}
+}
+
+func TestPaperReviewOutboxReplaysAfterLedgerCommit(t *testing.T) {
+	ctx := t.Context()
+	dir := t.TempDir()
+	db, err := ledger.Open(ctx, filepath.Join(dir, "ledger.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	r := paperReviewClosed{Open: paperReviewOpen{Sequence: 1, Direction: -1, At: 10}, Closed: 20, Net: -30}
+	p := paper{ToolsMode: true, Fills: 2, Version: 3, ReviewOutbox: &r}
+	s := shadow{db: db, paper: &p, checkpoint: filepath.Join(dir, "checkpoint.json")}
+	if err := s.commitPaper(p); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.writePaperReview(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.flushPaperReview(ctx); err != nil {
+		t.Fatal(err)
+	}
+	outcomes, err := db.RecentEpisodeOutcomes(ctx, 5)
+	if err != nil || len(outcomes) != 1 || outcomes[0].NetMicroUSD != -30 || p.ReviewOutbox != nil {
+		t.Fatalf("replay: %+v, %v", outcomes, err)
+	}
 }
 
 func TestPaperDoesNotFillOnPartiallyObservedSubmissionCandle(t *testing.T) {

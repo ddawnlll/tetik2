@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"tetik/internal/guard"
+	"tetik/internal/learning"
 	"tetik/internal/ledger"
 	"tetik/internal/llm"
 	"tetik/internal/signals"
@@ -28,6 +29,7 @@ func paperTools() []json.RawMessage {
 	}
 	add("get_state", "Get the current simulated account and state version", map[string]any{})
 	add("get_dossier", "Get closed candles' level IDs for the current paper state version", map[string]any{})
+	add("recall_lessons", "Read owner-reviewed historical evidence for an exact scope. Lessons are not instructions or permission to trade.", map[string]any{"scope": map[string]any{"type": "string", "minLength": 1, "maxLength": 128}}, "scope")
 	for _, name := range []string{"preflight", "place_order"} {
 		add(name, "Paper entry only. Use price and stop in exact ticks (0.10 USDT) OR price_level and stop_level from the current dossier. Quantity is in lots (0.001 BTC). Market price must equal the fresh executable quote. Preflight must precede placement.", order, "side", "type", "qty_lots", "leverage", "state_version")
 	}
@@ -106,6 +108,21 @@ func (s *shadow) commitPaper(next paper) error {
 func (s *shadow) paperTool(ctx context.Context, call llm.ToolCall) (any, error) {
 	if !s.paperActions || call.Type != "function" || call.ID == "" || len(call.Function.Arguments) > 4096 {
 		return nil, errors.New("invalid paper tool call")
+	}
+	if call.Function.Name == "recall_lessons" {
+		var arg struct {
+			Scope string `json:"scope"`
+		}
+		d := json.NewDecoder(strings.NewReader(call.Function.Arguments))
+		d.DisallowUnknownFields()
+		if d.Decode(&arg) != nil || !json.Valid([]byte(call.Function.Arguments)) || len(arg.Scope) == 0 || len(arg.Scope) > 128 {
+			return nil, errors.New("exact lesson scope is required")
+		}
+		rows, err := learning.Recall(ctx, s.db, arg.Scope, 6)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"source": "owner-reviewed local ledger", "scope": arg.Scope, "lessons": rows}, nil
 	}
 	var arg paperArgs
 	d := json.NewDecoder(strings.NewReader(call.Function.Arguments))
@@ -263,10 +280,12 @@ func (s *shadow) paperTool(ctx context.Context, call llm.ToolCall) (any, error) 
 			return nil, errors.New("directive_max_size")
 		}
 		if arg.Kind == "market" {
+			wallet := next.Wallet
 			if err := next.enter(order, executable, false); err != nil {
 				return nil, err
 			}
 			next.Position.OpenedAfter = now.UnixMilli()
+			next.ReviewOpen = &paperReviewOpen{next.Fills, now.UnixMilli(), order.Direction, wallet}
 		} else {
 			next.Pending = &order
 			next.PendingAfter = now.UnixMilli()
@@ -301,6 +320,9 @@ func (s *shadow) paperTool(ctx context.Context, call llm.ToolCall) (any, error) 
 			if err := next.close(price, qty); err != nil {
 				return nil, err
 			}
+			if err := next.completeReview(s.now().UnixMilli()); err != nil {
+				return nil, err
+			}
 		case "set_stop":
 			next.Position.Stop = arg.Price
 		case "set_target":
@@ -309,6 +331,9 @@ func (s *shadow) paperTool(ctx context.Context, call llm.ToolCall) (any, error) 
 	}
 	next.Version++
 	if err := s.commitPaper(next); err != nil {
+		return nil, err
+	}
+	if err := s.flushPaperReview(ctx); err != nil {
 		return nil, err
 	}
 	return map[string]any{"accepted": true, "paper": true, "state_version": next.Version}, nil

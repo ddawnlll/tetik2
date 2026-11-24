@@ -72,6 +72,9 @@ func (s *shadow) persist(ctx context.Context) error {
 		s.gate.Halt()
 		return err
 	}
+	if err := s.flushPaperReview(ctx); err != nil {
+		return err
+	}
 	if err := atomicJSON(s.statusPath, s.status(ctx)); err != nil {
 		s.halted = true
 		s.gate.Halt()
@@ -299,6 +302,17 @@ func observationIndicators(rows []candle) map[string]float64 {
 }
 
 func (s *shadow) poll(ctx context.Context) error {
+	if s.paperActions {
+		wasHalted := s.halted
+		if err := s.ownerBrake(ctx); err != nil {
+			return err
+		}
+		if s.halted != wasHalted {
+			if err := s.persist(ctx); err != nil {
+				return err
+			}
+		}
+	}
 	rows, err := s.feed.klines(ctx, "1m", s.now())
 	if err != nil {
 		return err
@@ -360,6 +374,14 @@ func (s *shadow) poll(ctx context.Context) error {
 		}
 		if s.paperActions {
 			s.paper.Version++
+			if s.paper.ReviewOutbox != nil {
+				if err := s.commitPaper(*s.paper); err != nil {
+					return err
+				}
+				if err := s.flushPaperReview(ctx); err != nil {
+					return err
+				}
+			}
 		}
 		s.klines++
 	}

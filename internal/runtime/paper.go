@@ -16,18 +16,48 @@ type position struct {
 	OpenedAfter               int64
 }
 type paper struct {
-	Wallet       int64        `json:"wallet_micro_usdt"`
-	Realized     int64        `json:"realized_pnl_micro_usdt"`
-	Fees         int64        `json:"fees_paid_micro_usdt"`
-	Position     *position    `json:"position"`
-	Pending      *guard.Order `json:"pending"`
-	LastCandle   int64        `json:"last_kline_ms"`
-	Fills        uint64       `json:"fills"`
-	Mark         int64        `json:"mark_ticks"`
-	Observed     time.Time    `json:"observed_at"`
-	Version      uint64       `json:"state_version"`
-	PendingAfter int64        `json:"pending_after_ms"`
-	ToolsMode    bool         `json:"tools_mode,omitempty"`
+	Wallet       int64              `json:"wallet_micro_usdt"`
+	Realized     int64              `json:"realized_pnl_micro_usdt"`
+	Fees         int64              `json:"fees_paid_micro_usdt"`
+	Position     *position          `json:"position"`
+	Pending      *guard.Order       `json:"pending"`
+	LastCandle   int64              `json:"last_kline_ms"`
+	Fills        uint64             `json:"fills"`
+	Mark         int64              `json:"mark_ticks"`
+	Observed     time.Time          `json:"observed_at"`
+	Version      uint64             `json:"state_version"`
+	PendingAfter int64              `json:"pending_after_ms"`
+	ToolsMode    bool               `json:"tools_mode,omitempty"`
+	ReviewOpen   *paperReviewOpen   `json:"review_open,omitempty"`
+	ReviewOutbox *paperReviewClosed `json:"review_outbox,omitempty"`
+}
+
+type paperReviewOpen struct {
+	Sequence              uint64
+	At, Direction, Wallet int64
+}
+type paperReviewClosed struct {
+	Open        paperReviewOpen
+	Closed, Net int64
+}
+
+func (p *paper) completeReview(at int64) error {
+	if p.ReviewOpen == nil || p.Position != nil {
+		return nil
+	}
+	if p.ReviewOutbox != nil {
+		return errors.New("paper episode outbox not flushed")
+	}
+	if p.ReviewOpen.Wallet < 0 {
+		return errors.New("invalid paper episode opening wallet")
+	}
+	net, err := sum(p.Wallet, -p.ReviewOpen.Wallet)
+	if err != nil {
+		return err
+	}
+	p.ReviewOutbox = &paperReviewClosed{*p.ReviewOpen, max(at, p.ReviewOpen.At), net}
+	p.ReviewOpen = nil
+	return nil
 }
 
 func (p paper) validCheckpoint(now time.Time) bool {
@@ -38,6 +68,15 @@ func (p paper) validCheckpoint(now time.Time) bool {
 		return false
 	}
 	if x := p.Pending; x != nil && (x.Kind != "post_only" || x.Direction != -1 && x.Direction != 1 || x.Lots <= 0 || x.Entry <= 0 || x.Stop <= 0 || x.Target < 0 || x.Leverage == 0 || x.Leverage > guard.MaxLeverage || p.PendingAfter <= 0 || p.PendingAfter > now.UnixMilli()) {
+		return false
+	}
+	validReview := func(x paperReviewOpen) bool {
+		return x.Sequence > 0 && x.Sequence <= p.Fills && x.At > 0 && x.At <= now.UnixMilli() && (x.Direction == 1 || x.Direction == -1) && x.Wallet >= 0
+	}
+	if x := p.ReviewOpen; x != nil && (!p.ToolsMode || p.Position == nil || !validReview(*x) || p.ReviewOutbox != nil) {
+		return false
+	}
+	if x := p.ReviewOutbox; x != nil && (!p.ToolsMode || p.Position != nil || !validReview(x.Open) || x.Closed < x.Open.At || x.Closed > now.UnixMilli()) {
 		return false
 	}
 	return true
@@ -162,8 +201,12 @@ func (p *paper) apply(c candle) error {
 	next := *p
 	next.Mark = c.Close
 	if o := next.Pending; o != nil && c.At-59_999 >= next.PendingAfter && (o.Direction > 0 && c.Low < o.Entry || o.Direction < 0 && c.High > o.Entry) {
+		wallet := next.Wallet
 		if err := next.enter(*o, o.Entry, true); err != nil {
 			return err
+		}
+		if next.ToolsMode {
+			next.ReviewOpen = &paperReviewOpen{next.Fills, c.At, o.Direction, wallet}
 		}
 		next.Pending = nil
 		next.PendingAfter = 0
@@ -184,6 +227,9 @@ func (p *paper) apply(c candle) error {
 		}
 		if price > 0 {
 			if err := next.close(price, max(x.Lots, -x.Lots)); err != nil {
+				return err
+			}
+			if err := next.completeReview(c.At); err != nil {
 				return err
 			}
 		}

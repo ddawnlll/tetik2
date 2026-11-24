@@ -23,6 +23,8 @@ go test -race ./...
 
 `bin/tetik lessons --db path/to/ledger-backup.sqlite` reads existing Rust or Go lesson rows without changing them. It reports the stored status alongside the status recomputed from evidence. `shadow --paper-tools` publishes a versioned closed-candle dossier and permits current level references in preflight. The dossier marks unavailable inputs rather than reporting them as zero. Model or usage failure stops new paper exposure and leaves candle-based position management running.
 
+Paper-tools exits record fee-inclusive measured outcomes in their isolated ledger. Local operators can create a hypothesis with `lessons create --paper-controls DIR --scope S --text TEXT` and record a reviewed outcome with `lessons reinforce --paper-controls DIR --lesson N --episode N --verdict support|contradict`. Traders have recall access only. No lesson automatically changes strategy or limits.
+
 ## Layout and safety
 
 | Package | Responsibility |
@@ -36,7 +38,7 @@ go test -race ./...
 | `internal/execution`, `internal/protection` | Exchange-injected execution and independent protection state machines |
 | `internal/binance` | Demo-only REST, independent protection, and an internal maker adapter with durable intent/fill reconciliation |
 | `internal/llm`, `internal/runtime` | Bounded chat transport, durable model accounting, shadow observations and offline paper scenarios |
-| `internal/operator`, `internal/learning` | Config checks, maintenance, inbox, paper owner controls and read-only lesson recall |
+| `internal/operator`, `internal/learning` | Config checks, maintenance, inbox, paper owner controls, lesson recall and reviewed evidence |
 
 The checked-in owner envelope is unchanged. Prices are ticks, quantities are lots, and balances are micro-USDT. The guard denies missing, stale or future observations, persists breaker trips, and does not let a halt block a valid reduction. Protection tests enforce acknowledge-before-cancel and reduce-only fallback. Neither this library nor an offline test establishes exchange behavior.
 

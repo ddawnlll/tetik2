@@ -18,6 +18,6 @@
 
 ## Before production acceptance
 
-- Compare the complete Trader tool and dossier behavior, memory/reviewer workflows, operational APIs, directives, data and report formats, and production watchdog ownership with the reference. The current Go dossier has no order flow, market structure, open interest, liquidations, or volume profile; lesson recall is read-only. Full Kasa parity and radar execution remain absent.
+- Compare the complete Trader tool and dossier behavior, memory/reviewer workflows, operational APIs, directives, data and report formats, and production watchdog ownership with the reference. The current Go dossier has no order flow, market structure, open interest, liquidations, or volume profile. Owner-reviewed lesson evidence is supported for isolated paper, but reviewer automation is not. Full Kasa parity and radar execution remain absent.
 - Review the owner risk envelope and every venue write with the owner. Do not add production routes as a side effect of enabling demo. Document exclusive ownership, the deployment artifact and configuration, the runbook for outages, and a rehearsed rollback using a verified backup.
 - Obtain explicit operator sign-off for a separate cutover. Require zero unmanaged positions and orders, one writer per account, confirmed exchange-side protection, monitored alarms, and a rollback that never opens exposure or cancels the only protective stop. Keep the legacy service available for the approved rollback, never acting concurrently on the same account.

@@ -146,6 +146,9 @@ func Run(ctx context.Context, command string, args []string, out io.Writer) erro
 	case "telegram":
 		return runTelegram(ctx, args, out)
 	case "lessons":
+		if len(args) > 0 && (args[0] == "create" || args[0] == "reinforce") {
+			return editLessons(ctx, args[0], args[1:], out)
+		}
 		path := flags.String("db", "", "existing ledger path, opened read-only")
 		scope := flags.String("scope", "", "optional exact lesson scope")
 		limit := flags.Int("limit", 20, "maximum lesson rows (1-100)")

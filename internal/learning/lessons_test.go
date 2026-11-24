@@ -8,6 +8,37 @@ import (
 	"tetik/internal/ledger"
 )
 
+func TestReinforceRequiresMeasuredEpisodeAndDeduplicates(t *testing.T) {
+	ctx := t.Context()
+	db, err := ledger.Open(ctx, filepath.Join(t.TempDir(), "ledger.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	id, err := Create(ctx, db, "Support held despite fees", "range")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.SQL().ExecContext(ctx, `INSERT INTO episodes(id,mode,opened_ms,closed_ms,pnl_micro_usd) VALUES(1,'paper',1,NULL,NULL),(2,'paper',1,2,-50)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := Reinforce(ctx, db, id, 1, true); err == nil {
+		t.Fatal("accepted an open episode")
+	}
+	for range 2 {
+		if err := Reinforce(ctx, db, id, 2, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := Reinforce(ctx, db, id, 2, false); err == nil {
+		t.Fatal("accepted contradictory duplicate")
+	}
+	got, err := Recall(ctx, db, "range", 1)
+	if err != nil || len(got) != 1 || got[0].Support != 1 || got[0].Contradict != 0 {
+		t.Fatalf("%+v %v", got, err)
+	}
+}
+
 func TestLessonLifecycleAndExactScope(t *testing.T) {
 	for _, tc := range []struct {
 		s, c   uint32
