@@ -1,0 +1,740 @@
+{
+  "generator": "tetik@5a54282:crates/replay/tests/dump_goldens.rs",
+  "notional_micro_usdt": [
+    {
+      "notional_micro_usdt": 365000000,
+      "price_ticks": 730000,
+      "qty_lots": 5
+    },
+    {
+      "notional_micro_usdt": 0,
+      "price_ticks": 0,
+      "qty_lots": 100
+    },
+    {
+      "notional_micro_usdt": 10000000000000000,
+      "price_ticks": 100000000,
+      "qty_lots": 1000000
+    },
+    {
+      "notional_micro_usdt": -365000000,
+      "price_ticks": -730000,
+      "qty_lots": 5
+    },
+    {
+      "notional_micro_usdt": -365000000,
+      "price_ticks": 730000,
+      "qty_lots": -5
+    },
+    {
+      "notional_micro_usdt": 9223372036854775807,
+      "price_ticks": 9223372036854775807,
+      "qty_lots": 1
+    },
+    {
+      "notional_micro_usdt": 9223372036854775807,
+      "price_ticks": 9223372036854775807,
+      "qty_lots": 2
+    },
+    {
+      "notional_micro_usdt": -9223372036854775808,
+      "price_ticks": 9223372036854775807,
+      "qty_lots": -2
+    },
+    {
+      "notional_micro_usdt": 9223372036854775807,
+      "price_ticks": -9223372036854775808,
+      "qty_lots": -1
+    },
+    {
+      "notional_micro_usdt": 9223372036854775807,
+      "price_ticks": 92233720368547758,
+      "qty_lots": 2
+    }
+  ],
+  "price_arith": [
+    {
+      "a": 734501,
+      "b": 1,
+      "checked_add": 734502,
+      "checked_sub": 734500,
+      "diff_ticks": 734500
+    },
+    {
+      "a": 734501,
+      "b": -734501,
+      "checked_add": 0,
+      "checked_sub": 1469002,
+      "diff_ticks": 1469002
+    },
+    {
+      "a": -10,
+      "b": -20,
+      "checked_add": -30,
+      "checked_sub": 10,
+      "diff_ticks": 10
+    },
+    {
+      "a": 9223372036854775807,
+      "b": 0,
+      "checked_add": 9223372036854775807,
+      "checked_sub": 9223372036854775807,
+      "diff_ticks": 9223372036854775807
+    },
+    {
+      "a": 9223372036854775807,
+      "b": 1,
+      "checked_add": null,
+      "checked_sub": 9223372036854775806,
+      "diff_ticks": 9223372036854775806
+    },
+    {
+      "a": 9223372036854775807,
+      "b": -1,
+      "checked_add": 9223372036854775806,
+      "checked_sub": null,
+      "diff_ticks": 9223372036854775807
+    },
+    {
+      "a": -9223372036854775808,
+      "b": 0,
+      "checked_add": -9223372036854775808,
+      "checked_sub": -9223372036854775808,
+      "diff_ticks": -9223372036854775808
+    },
+    {
+      "a": -9223372036854775808,
+      "b": -1,
+      "checked_add": null,
+      "checked_sub": -9223372036854775807,
+      "diff_ticks": -9223372036854775807
+    },
+    {
+      "a": -9223372036854775808,
+      "b": 1,
+      "checked_add": -9223372036854775807,
+      "checked_sub": null,
+      "diff_ticks": -9223372036854775808
+    },
+    {
+      "a": 9223372036854775807,
+      "b": -9223372036854775808,
+      "checked_add": -1,
+      "checked_sub": null,
+      "diff_ticks": 9223372036854775807
+    },
+    {
+      "a": -9223372036854775808,
+      "b": 9223372036854775807,
+      "checked_add": -1,
+      "checked_sub": null,
+      "diff_ticks": -9223372036854775808
+    }
+  ],
+  "price_format": [
+    {
+      "formatted": "0.0",
+      "json": "\"0.0\"",
+      "ticks": 0
+    },
+    {
+      "formatted": "0.1",
+      "json": "\"0.1\"",
+      "ticks": 1
+    },
+    {
+      "formatted": "-0.1",
+      "json": "\"-0.1\"",
+      "ticks": -1
+    },
+    {
+      "formatted": "1.0",
+      "json": "\"1.0\"",
+      "ticks": 10
+    },
+    {
+      "formatted": "-1.0",
+      "json": "\"-1.0\"",
+      "ticks": -10
+    },
+    {
+      "formatted": "73450.1",
+      "json": "\"73450.1\"",
+      "ticks": 734501
+    },
+    {
+      "formatted": "-73450.1",
+      "json": "\"-73450.1\"",
+      "ticks": -734501
+    },
+    {
+      "formatted": "922337203685477580.7",
+      "json": "\"922337203685477580.7\"",
+      "ticks": 9223372036854775807
+    },
+    {
+      "formatted": "-922337203685477580.8",
+      "json": "\"-922337203685477580.8\"",
+      "ticks": -9223372036854775808
+    }
+  ],
+  "price_parse": [
+    {
+      "formatted": "73450.1",
+      "input": "73450.1",
+      "json": "\"73450.1\"",
+      "ok": true,
+      "ticks": 734501
+    },
+    {
+      "formatted": "73450.0",
+      "input": "73450",
+      "json": "\"73450.0\"",
+      "ok": true,
+      "ticks": 734500
+    },
+    {
+      "formatted": "73450.1",
+      "input": "73450.10",
+      "json": "\"73450.1\"",
+      "ok": true,
+      "ticks": 734501
+    },
+    {
+      "formatted": "73450.1",
+      "input": "73450.1000",
+      "json": "\"73450.1\"",
+      "ok": true,
+      "ticks": 734501
+    },
+    {
+      "formatted": "0.0",
+      "input": "0.0",
+      "json": "\"0.0\"",
+      "ok": true,
+      "ticks": 0
+    },
+    {
+      "formatted": "0.0",
+      "input": "0",
+      "json": "\"0.0\"",
+      "ok": true,
+      "ticks": 0
+    },
+    {
+      "formatted": "0.0",
+      "input": "-0.0",
+      "json": "\"0.0\"",
+      "ok": true,
+      "ticks": 0
+    },
+    {
+      "formatted": "-0.1",
+      "input": "-0.1",
+      "json": "\"-0.1\"",
+      "ok": true,
+      "ticks": -1
+    },
+    {
+      "formatted": "0.1",
+      "input": "0.10",
+      "json": "\"0.1\"",
+      "ok": true,
+      "ticks": 1
+    },
+    {
+      "formatted": "-12345.6",
+      "input": "-12345.6",
+      "json": "\"-12345.6\"",
+      "ok": true,
+      "ticks": -123456
+    },
+    {
+      "formatted": "922337203685477580.7",
+      "input": "922337203685477580.7",
+      "json": "\"922337203685477580.7\"",
+      "ok": true,
+      "ticks": 9223372036854775807
+    },
+    {
+      "formatted": "-922337203685477580.8",
+      "input": "-922337203685477580.8",
+      "json": "\"-922337203685477580.8\"",
+      "ok": true,
+      "ticks": -9223372036854775808
+    },
+    {
+      "error": "decimal literal is out of range",
+      "input": "922337203685477580.8",
+      "ok": false
+    },
+    {
+      "error": "decimal literal is out of range",
+      "input": "-922337203685477580.9",
+      "ok": false
+    },
+    {
+      "error": "decimal literal is out of range",
+      "input": "99999999999999999999.0",
+      "ok": false
+    },
+    {
+      "error": "malformed decimal literal: the integer part must be one or more digits",
+      "input": "",
+      "ok": false
+    },
+    {
+      "error": "malformed decimal literal: the integer part must be one or more digits",
+      "input": "-",
+      "ok": false
+    },
+    {
+      "error": "malformed decimal literal: the integer part must be one or more digits",
+      "input": "+1.0",
+      "ok": false
+    },
+    {
+      "error": "malformed decimal literal: more fractional digits than the tick or lot size allows",
+      "input": "73450.15",
+      "ok": false
+    },
+    {
+      "error": "malformed decimal literal: more fractional digits than the tick or lot size allows",
+      "input": "0.01",
+      "ok": false
+    },
+    {
+      "error": "malformed decimal literal: the integer part must be one or more digits",
+      "input": "1e5",
+      "ok": false
+    },
+    {
+      "error": "malformed decimal literal: a decimal point must be followed by at least one digit",
+      "input": "1.",
+      "ok": false
+    },
+    {
+      "error": "malformed decimal literal: the integer part must be one or more digits",
+      "input": ".5",
+      "ok": false
+    },
+    {
+      "error": "malformed decimal literal: the integer part must be one or more digits",
+      "input": "abc",
+      "ok": false
+    },
+    {
+      "error": "malformed decimal literal: the integer part must be one or more digits",
+      "input": " 1.0",
+      "ok": false
+    },
+    {
+      "error": "malformed decimal literal: the fraction part must be digits only",
+      "input": "1.0 ",
+      "ok": false
+    },
+    {
+      "error": "malformed decimal literal: the integer part must be one or more digits",
+      "input": "1,0",
+      "ok": false
+    },
+    {
+      "error": "malformed decimal literal: the fraction part must be digits only",
+      "input": "1.2.3",
+      "ok": false
+    }
+  ],
+  "price_round_to_tick": [
+    {
+      "down": 0,
+      "nearest": 0,
+      "raw": "0.0",
+      "up": 0
+    },
+    {
+      "down": 0,
+      "nearest": 0,
+      "raw": "-0.0",
+      "up": 0
+    },
+    {
+      "down": 1000,
+      "nearest": 1000,
+      "raw": "100.0",
+      "up": 1000
+    },
+    {
+      "down": 1000,
+      "nearest": 1000,
+      "raw": "100.04",
+      "up": 1001
+    },
+    {
+      "down": 1000,
+      "nearest": 1000,
+      "raw": "100.049",
+      "up": 1001
+    },
+    {
+      "down": 1000,
+      "nearest": 1001,
+      "raw": "100.05",
+      "up": 1001
+    },
+    {
+      "down": 1000,
+      "nearest": 1001,
+      "raw": "100.051",
+      "up": 1001
+    },
+    {
+      "down": 1001,
+      "nearest": 1001,
+      "raw": "100.1",
+      "up": 1001
+    },
+    {
+      "down": -1001,
+      "nearest": -1000,
+      "raw": "-100.04",
+      "up": -1000
+    },
+    {
+      "down": -1001,
+      "nearest": -1001,
+      "raw": "-100.05",
+      "up": -1000
+    },
+    {
+      "down": -1001,
+      "nearest": -1001,
+      "raw": "-100.051",
+      "up": -1000
+    },
+    {
+      "down": 0,
+      "nearest": 1,
+      "raw": "0.05",
+      "up": 1
+    },
+    {
+      "down": -1,
+      "nearest": -1,
+      "raw": "-0.05",
+      "up": 0
+    },
+    {
+      "down": 0,
+      "nearest": 0,
+      "raw": "NaN",
+      "up": 0
+    },
+    {
+      "down": 9223372036854775807,
+      "nearest": 9223372036854775807,
+      "raw": "Inf",
+      "up": 9223372036854775807
+    },
+    {
+      "down": -9223372036854775808,
+      "nearest": -9223372036854775808,
+      "raw": "-Inf",
+      "up": -9223372036854775808
+    },
+    {
+      "down": 9223372036854775807,
+      "nearest": 9223372036854775807,
+      "raw": "1e20",
+      "up": 9223372036854775807
+    },
+    {
+      "down": -9223372036854775808,
+      "nearest": -9223372036854775808,
+      "raw": "-1e20",
+      "up": -9223372036854775808
+    }
+  ],
+  "qty_arith": [
+    {
+      "a": 5,
+      "b": 3,
+      "checked_add": 8,
+      "checked_sub": 2
+    },
+    {
+      "a": 5,
+      "b": -5,
+      "checked_add": 0,
+      "checked_sub": 10
+    },
+    {
+      "a": 9223372036854775807,
+      "b": 1,
+      "checked_add": null,
+      "checked_sub": 9223372036854775806
+    },
+    {
+      "a": -9223372036854775808,
+      "b": -1,
+      "checked_add": null,
+      "checked_sub": -9223372036854775807
+    },
+    {
+      "a": 9223372036854775807,
+      "b": -1,
+      "checked_add": 9223372036854775806,
+      "checked_sub": null
+    },
+    {
+      "a": -9223372036854775808,
+      "b": 1,
+      "checked_add": -9223372036854775807,
+      "checked_sub": null
+    }
+  ],
+  "qty_floor_from_btc": [
+    {
+      "btc": "0.0",
+      "lots": 0
+    },
+    {
+      "btc": "-0.0",
+      "lots": 0
+    },
+    {
+      "btc": "-1.0",
+      "lots": 0
+    },
+    {
+      "btc": "NaN",
+      "lots": 0
+    },
+    {
+      "btc": "Inf",
+      "lots": 0
+    },
+    {
+      "btc": "-Inf",
+      "lots": 0
+    },
+    {
+      "btc": "0.0009",
+      "lots": 0
+    },
+    {
+      "btc": "0.000999999",
+      "lots": 0
+    },
+    {
+      "btc": "0.001",
+      "lots": 1
+    },
+    {
+      "btc": "0.0019",
+      "lots": 1
+    },
+    {
+      "btc": "0.0059",
+      "lots": 5
+    },
+    {
+      "btc": "0.007",
+      "lots": 7
+    },
+    {
+      "btc": "0.029",
+      "lots": 29
+    },
+    {
+      "btc": "0.057",
+      "lots": 57
+    },
+    {
+      "btc": "1.0",
+      "lots": 1000
+    },
+    {
+      "btc": "1e20",
+      "lots": 9223372036854775807
+    }
+  ],
+  "qty_format": [
+    {
+      "formatted": "0.000",
+      "json": "\"0.000\"",
+      "lots": 0
+    },
+    {
+      "formatted": "0.001",
+      "json": "\"0.001\"",
+      "lots": 1
+    },
+    {
+      "formatted": "-0.001",
+      "json": "\"-0.001\"",
+      "lots": -1
+    },
+    {
+      "formatted": "0.005",
+      "json": "\"0.005\"",
+      "lots": 5
+    },
+    {
+      "formatted": "-0.005",
+      "json": "\"-0.005\"",
+      "lots": -5
+    },
+    {
+      "formatted": "1.000",
+      "json": "\"1.000\"",
+      "lots": 1000
+    },
+    {
+      "formatted": "-1.000",
+      "json": "\"-1.000\"",
+      "lots": -1000
+    },
+    {
+      "formatted": "9223372036854775.807",
+      "json": "\"9223372036854775.807\"",
+      "lots": 9223372036854775807
+    },
+    {
+      "formatted": "-9223372036854775.808",
+      "json": "\"-9223372036854775.808\"",
+      "lots": -9223372036854775808
+    }
+  ],
+  "qty_parse": [
+    {
+      "formatted": "0.005",
+      "input": "0.005",
+      "json": "\"0.005\"",
+      "lots": 5,
+      "ok": true
+    },
+    {
+      "formatted": "1.000",
+      "input": "1",
+      "json": "\"1.000\"",
+      "lots": 1000,
+      "ok": true
+    },
+    {
+      "formatted": "0.001",
+      "input": "0.001",
+      "json": "\"0.001\"",
+      "lots": 1,
+      "ok": true
+    },
+    {
+      "formatted": "0.001",
+      "input": "0.00100",
+      "json": "\"0.001\"",
+      "lots": 1,
+      "ok": true
+    },
+    {
+      "formatted": "0.000",
+      "input": "0.000",
+      "json": "\"0.000\"",
+      "lots": 0,
+      "ok": true
+    },
+    {
+      "formatted": "0.000",
+      "input": "0",
+      "json": "\"0.000\"",
+      "lots": 0,
+      "ok": true
+    },
+    {
+      "formatted": "0.000",
+      "input": "-0.000",
+      "json": "\"0.000\"",
+      "lots": 0,
+      "ok": true
+    },
+    {
+      "formatted": "-0.005",
+      "input": "-0.005",
+      "json": "\"-0.005\"",
+      "lots": -5,
+      "ok": true
+    },
+    {
+      "formatted": "9223372036854775.807",
+      "input": "9223372036854775.807",
+      "json": "\"9223372036854775.807\"",
+      "lots": 9223372036854775807,
+      "ok": true
+    },
+    {
+      "formatted": "-9223372036854775.808",
+      "input": "-9223372036854775.808",
+      "json": "\"-9223372036854775.808\"",
+      "lots": -9223372036854775808,
+      "ok": true
+    },
+    {
+      "error": "decimal literal is out of range",
+      "input": "9223372036854775.808",
+      "ok": false
+    },
+    {
+      "error": "decimal literal is out of range",
+      "input": "-9223372036854775.809",
+      "ok": false
+    },
+    {
+      "error": "malformed decimal literal: the integer part must be one or more digits",
+      "input": "",
+      "ok": false
+    },
+    {
+      "error": "malformed decimal literal: the integer part must be one or more digits",
+      "input": "-",
+      "ok": false
+    },
+    {
+      "error": "malformed decimal literal: the integer part must be one or more digits",
+      "input": "+0.001",
+      "ok": false
+    },
+    {
+      "error": "malformed decimal literal: more fractional digits than the tick or lot size allows",
+      "input": "0.0005",
+      "ok": false
+    },
+    {
+      "error": "malformed decimal literal: the integer part must be one or more digits",
+      "input": "0,005",
+      "ok": false
+    },
+    {
+      "error": "malformed decimal literal: the integer part must be one or more digits",
+      "input": "1e-3",
+      "ok": false
+    },
+    {
+      "error": "malformed decimal literal: a decimal point must be followed by at least one digit",
+      "input": "0.",
+      "ok": false
+    },
+    {
+      "error": "malformed decimal literal: the integer part must be one or more digits",
+      "input": ".001",
+      "ok": false
+    },
+    {
+      "error": "malformed decimal literal: the integer part must be one or more digits",
+      "input": "abc",
+      "ok": false
+    },
+    {
+      "error": "malformed decimal literal: the integer part must be one or more digits",
+      "input": " 0.001",
+      "ok": false
+    }
+  ]
+}

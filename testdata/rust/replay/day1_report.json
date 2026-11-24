@@ -1,0 +1,10 @@
+{
+  "decisions": 5,
+  "duration_ms": 270001,
+  "events": 5,
+  "generator": "tetik@5a54282:crates/replay/tests/dump_goldens.rs",
+  "ledger_hash": "19d84d57752522c699868b76776c714bedfcd173e46cd534dcc71c644ac3749d",
+  "net_micro_usdt": -367,
+  "skipped_bytes": 0,
+  "stopped_at": null
+}
