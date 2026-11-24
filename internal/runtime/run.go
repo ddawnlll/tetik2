@@ -27,10 +27,13 @@ func Run(ctx context.Context, command string, args []string, out io.Writer) erro
 		return runWatchdog(ctx, args, out)
 	case "core":
 		if len(args) > 0 && args[0] == "--demo-reconcile" {
-			return runDemoReconcile(ctx, args[1:], out)
+			return runDemoRecovery(ctx, args[1:], out, false)
+		}
+		if len(args) > 0 && args[0] == "--demo-protect" {
+			return runDemoRecovery(ctx, args[1:], out, true)
 		}
 		if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
-			_, err := fmt.Fprintln(out, "Production signed mode is disabled. Demo read-only diagnostics: tetik core --demo-reconcile --dir DIR")
+			_, err := fmt.Fprintln(out, "Production signed mode is disabled. Demo: tetik core --demo-reconcile|--demo-protect --dir DIR")
 			return err
 		}
 		return fmt.Errorf("%s: signed exchange mode is not enabled in the Go build", command)
@@ -41,8 +44,12 @@ func Run(ctx context.Context, command string, args []string, out io.Writer) erro
 	}
 }
 
-func runDemoReconcile(ctx context.Context, args []string, out io.Writer) error {
-	flags := flag.NewFlagSet("core --demo-reconcile", flag.ContinueOnError)
+func runDemoRecovery(ctx context.Context, args []string, out io.Writer, protect bool) error {
+	name := "reconcile"
+	if protect {
+		name = "protect"
+	}
+	flags := flag.NewFlagSet("core --demo-"+name, flag.ContinueOnError)
 	flags.SetOutput(out)
 	dir := flags.String("dir", "", "dedicated demo journal directory, updated locally after reconciliation")
 	if err := flags.Parse(args); errors.Is(err, flag.ErrHelp) {
@@ -58,6 +65,10 @@ func runDemoReconcile(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 	defer x.CloseJournal()
+	if protect {
+		result, checkErr := x.ProtectRecovered(ctx)
+		return errors.Join(checkErr, json.NewEncoder(out).Encode(map[string]any{"mode": "demo", "operation": "recover_and_protect", "ok": checkErr == nil, "snapshot": result}))
+	}
 	result, checkErr := x.Recover(ctx)
 	return errors.Join(checkErr, json.NewEncoder(out).Encode(map[string]any{"mode": "demo", "exchange_writes": 0, "reconciled": checkErr == nil, "snapshot": result}))
 }

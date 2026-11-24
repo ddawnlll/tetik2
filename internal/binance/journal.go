@@ -177,7 +177,7 @@ func (d *DemoExecution) ProtectRecovered(ctx context.Context) (DemoRecovery, err
 		return DemoRecovery{}, errors.New("demo recovery requires a durable journal")
 	}
 	r, err := d.recover(ctx)
-	if err != nil || r.Snapshot.Position.Lots == 0 {
+	if err != nil || !r.Entry.Resting && r.Snapshot.Position.Lots == 0 {
 		return r, err
 	}
 	bounded, cancel := context.WithTimeout(context.WithoutCancel(ctx), 8*time.Second)

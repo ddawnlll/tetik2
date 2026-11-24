@@ -17,6 +17,7 @@ func TestProductionCommandsFailClosed(t *testing.T) {
 	}{
 		{[]string{"core"}, "not enabled"},
 		{[]string{"core", "--demo-reconcile", "--dir", filepath.Join(t.TempDir(), "must-not-create")}, "requires BINANCE_ENV=demo"},
+		{[]string{"core", "--demo-protect", "--dir", filepath.Join(t.TempDir(), "must-not-create")}, "requires BINANCE_ENV=demo"},
 		{[]string{"watchdog"}, "production watchdog is not enabled"},
 		{[]string{"watchdog", "--demo"}, "requires BINANCE_ENV=demo"},
 		{[]string{"radar-exec", "--execute"}, "disabled"},

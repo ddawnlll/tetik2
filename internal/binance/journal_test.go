@@ -13,6 +13,58 @@ import (
 	"tetik/internal/protection"
 )
 
+func TestProtectRecoveredCancelsFlatRestingMaker(t *testing.T) {
+	ctx := t.Context()
+	var canceled atomic.Bool
+	const id = "ent-flat"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.Path {
+		case "GET /fapi/v1/order":
+			status := "NEW"
+			if canceled.Load() {
+				status = "CANCELED"
+			}
+			fmt.Fprintf(w, `{"orderId":7,"symbol":"BTCUSDT","clientOrderId":%q,"status":%q,"timeInForce":"GTX","type":"LIMIT","side":"BUY","positionSide":"BOTH","executedQty":"0","origQty":"0.001","price":"70000","reduceOnly":false}`, id, status)
+		case "GET /fapi/v2/positionRisk":
+			fmt.Fprint(w, `[{"symbol":"BTCUSDT","positionSide":"BOTH","marginType":"isolated","positionAmt":"0","entryPrice":"0","leverage":"2"}]`)
+		case "GET /fapi/v1/openOrders":
+			if !canceled.Load() {
+				fmt.Fprintf(w, `[{"symbol":"BTCUSDT","clientOrderId":%q}]`, id)
+				return
+			}
+			fmt.Fprint(w, `[]`)
+		case "GET /fapi/v1/openAlgoOrders", "GET /fapi/v1/userTrades":
+			fmt.Fprint(w, `[]`)
+		case "DELETE /fapi/v1/order":
+			if r.URL.Query().Get("origClientOrderId") != id || !canceled.CompareAndSwap(false, true) {
+				t.Error("unexpected maker cancellation")
+			}
+			fmt.Fprintf(w, `{"clientOrderId":%q,"status":"CANCELED"}`, id)
+		default:
+			t.Errorf("unexpected exchange operation: %s %s", r.Method, r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	j, err := openEntryJournal(ctx, t.TempDir(), "fixture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := DemoExecution{journal: j, demoAdapter: &Demo{endpoint: server.URL, client: server.Client(), now: time.Now, key: "fixture", secret: "fixture"}}
+	defer d.CloseJournal()
+	if err := j.stage(ctx, id, guard.Order{Direction: 1, Lots: 1, Entry: 700000, Stop: 695000, Leverage: 2, Kind: "post_only"}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := d.ProtectRecovered(ctx)
+	if err != nil || !canceled.Load() || got.Entry.Resting || got.Snapshot.Position.Lots != 0 {
+		t.Fatalf("unexpected recovery: %+v %v", got, err)
+	}
+	got, err = d.Recover(ctx)
+	if err != nil || got.ID != "" {
+		t.Fatalf("journal still active: %+v %v", got, err)
+	}
+}
+
 func TestDemoCursorDoesNotAdvanceOnPositionMismatch(t *testing.T) {
 	ctx := t.Context()
 	var stage atomic.Int32
