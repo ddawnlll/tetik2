@@ -22,6 +22,8 @@ type shadow struct {
 	paper                                       *paper
 	gate                                        *guard.Gate
 	started                                     time.Time
+	brakeBaseline                               int64
+	brakeReady                                  bool
 	now                                         func() time.Time
 	client                                      *llm.Client
 	model, trader, root, checkpoint, statusPath string
@@ -303,6 +305,17 @@ func runLoop(ctx context.Context, duration time.Duration, out io.Writer, s *shad
 		s.halted = true
 	} else if err := s.ownerBrake(ctx); err != nil {
 		return err
+	}
+	if s.paperActions && s.paper.Pending != nil {
+		next := *s.paper
+		if next.Version == ^uint64(0) {
+			return errors.New("paper state version exhausted")
+		}
+		next.Pending, next.PendingAfter = nil, 0
+		next.Version++
+		if err := s.commitPaper(next); err != nil {
+			return err
+		}
 	}
 	if err := s.persist(ctx); err != nil {
 		return err

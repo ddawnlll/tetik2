@@ -2,12 +2,58 @@ package operator
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"golang.org/x/sys/unix"
+	"tetik/internal/ledger"
 )
+
+func TestPaperConsoleControls(t *testing.T) {
+	ctx := t.Context()
+	db, err := ledger.Open(ctx, filepath.Join(t.TempDir(), "ledger.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	clock := func() time.Time { return time.UnixMilli(101) }
+	handler := controlledConsole("fixture-token", "", clock, db)
+	call := func(h http.Handler, method, action, token string, want int) {
+		t.Helper()
+		r := httptest.NewRequest(method, "/api/"+action, nil)
+		r.Header.Set("Authorization", "Bearer "+token)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Fatalf("%s %s: got %d, want %d", method, action, w.Code, want)
+		}
+	}
+	call(handler, "POST", "halt", "other", 401)
+	call(handler, "GET", "halt", "fixture-token", 405)
+	call(consoleHandler("fixture-token", "", clock), "POST", "halt", "fixture-token", 404)
+	if n, err := db.EventCount(ctx); err != nil || n != 0 {
+		t.Fatalf("unexpected events: %d %v", n, err)
+	}
+	call(handler, "POST", "halt", "fixture-token", 202)
+	call(handler, "POST", "resume", "fixture-token", 202)
+	if state, id, err := db.OwnerBrake(ctx, 0); err != nil || state != ledger.OwnerHaltHalted || id != 1 {
+		t.Fatalf("running: %d %d %v", state, id, err)
+	}
+	if state, id, err := db.OwnerBrake(ctx, -1); err != nil || state != ledger.OwnerHaltResumed || id != 2 {
+		t.Fatalf("restarted: %d %d %v", state, id, err)
+	}
+	rows, err := db.Events(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range rows {
+		if at, ok, err := ledger.EventTime(row.JSON); err != nil || !ok || at != 101 {
+			t.Fatalf("noncanonical owner event: %q", row.JSON)
+		}
+	}
+}
 
 func TestShadowStatusRejectsFIFO(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "shadow.json")

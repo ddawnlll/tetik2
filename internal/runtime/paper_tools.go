@@ -50,7 +50,14 @@ type paperArgs struct {
 }
 
 func (s *shadow) ownerBrake(ctx context.Context) error {
-	brake, err := s.db.OwnerHalt(ctx)
+	baseline := int64(-1)
+	if s.brakeReady {
+		baseline = s.brakeBaseline
+	}
+	brake, row, err := s.db.OwnerBrake(ctx, baseline)
+	if err == nil && !s.brakeReady {
+		s.brakeBaseline, s.brakeReady = row, true
+	}
 	if err != nil || brake == ledger.OwnerHaltHalted {
 		s.gate.Halt()
 		s.halted = true

@@ -13,11 +13,13 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"golang.org/x/sys/unix"
 	"tetik/i18n"
+	"tetik/internal/ledger"
 )
 
 type shadowView struct {
@@ -76,6 +78,27 @@ func shadowStatus(path string, now int64) (shadowView, int) {
 }
 
 func consoleHandler(token, path string, clock func() time.Time) http.Handler {
+	return controlledConsole(token, path, clock, nil)
+}
+
+func recordPaperCommand(ctx context.Context, db *ledger.DB, at int64, command, reason string) error {
+	body := map[string]any{"at": at}
+	switch command {
+	case "halt":
+		body["reason"] = reason
+	case "resume":
+	default:
+		return errors.New("invalid paper owner command")
+	}
+	payload, err := json.Marshal(map[string]any{"human": map[string]any{command: body}})
+	if err != nil {
+		return err
+	}
+	_, err = db.AppendEvent(ctx, at, "human", payload)
+	return err
+}
+
+func controlledConsole(token, path string, clock func() time.Time, db *ledger.DB) http.Handler {
 	expected := sha256.Sum256([]byte(token))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -87,6 +110,29 @@ func consoleHandler(token, path string, clock func() time.Time) http.Handler {
 			w.Header().Set("WWW-Authenticate", `Bearer realm="Kasa"`)
 			w.WriteHeader(http.StatusUnauthorized)
 			_ = json.NewEncoder(w).Encode(map[string]string{"error": i18n.Console("unauthorized")})
+			return
+		}
+		if db != nil && (r.URL.Path == "/api/halt" || r.URL.Path == "/api/resume") {
+			if r.Method != http.MethodPost {
+				w.Header().Set("Allow", "POST")
+				w.WriteHeader(http.StatusMethodNotAllowed)
+				return
+			}
+			if r.ContentLength != 0 {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			command := strings.TrimPrefix(r.URL.Path, "/api/")
+			if err := recordPaperCommand(r.Context(), db, clock().UnixMilli(), command, "kasa"); err != nil {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			w.WriteHeader(http.StatusAccepted)
+			message := i18n.Console("halt_queued")
+			if command == "resume" {
+				message = i18n.Console("resume_restart_required")
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"command": command, "message": message, "restart_required": command == "resume"})
 			return
 		}
 		if r.URL.Path != "/api/shadow" {
@@ -110,6 +156,7 @@ func serve(ctx context.Context, args []string, out io.Writer) error {
 	flags.SetOutput(out)
 	bind := flags.String("bind", "127.0.0.1:8080", "loopback listen address")
 	path := flags.String("state", os.Getenv("TETIK_SHADOW_STATE"), "shadow status JSON")
+	controls := flags.String("paper-controls", "", "existing isolated Go paper-tools directory for owner halt/resume")
 	if err := flags.Parse(args); err != nil {
 		return help(err)
 	}
@@ -127,12 +174,36 @@ func serve(ctx context.Context, args []string, out io.Writer) error {
 	if token == "" {
 		return errors.New("KASA_TOKEN is required")
 	}
+	var db *ledger.DB
+	if *controls != "" {
+		root := filepath.Clean(*controls)
+		checkpoint, _ := shadowStatus(filepath.Join(root, "go-paper-state.json"), time.Now().UnixMilli())
+		var marker struct {
+			ToolsMode bool `json:"tools_mode"`
+		}
+		if !checkpoint.Available || json.Unmarshal(checkpoint.State, &marker) != nil || !marker.ToolsMode {
+			return errors.New("console controls require a Go paper-tools checkpoint")
+		}
+		controlPath := filepath.Join(root, "ledger.sqlite")
+		if info, err := os.Lstat(controlPath); err != nil || !info.Mode().IsRegular() {
+			return errors.New("console controls require a regular Go ledger file")
+		}
+		if _, err := ledger.Validate(ctx, controlPath); err != nil {
+			return err
+		}
+		db, err = ledger.Open(ctx, controlPath)
+		if err != nil {
+			return err
+		}
+		defer db.Close()
+		*path = filepath.Join(root, "state.json")
+	}
 	listener, err := net.Listen("tcp", *bind)
 	if err != nil {
 		return err
 	}
 	defer listener.Close()
-	srv := &http.Server{Handler: consoleHandler(token, *path, time.Now), ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 5 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10}
+	srv := &http.Server{Handler: controlledConsole(token, *path, time.Now, db), ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 5 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10}
 	stop := context.AfterFunc(ctx, func() {
 		shutdown, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()

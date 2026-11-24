@@ -194,33 +194,54 @@ const (
 
 // OwnerHalt returns the newest owner halt or resume decision, ignoring chat.
 func (db *DB) OwnerHalt(ctx context.Context) (OwnerHalt, error) {
+	decision, _, err := db.OwnerBrake(ctx, -1)
+	return decision, err
+}
+
+// OwnerBrake returns the newest decision and its row ID, except that a halt
+// after a running process's baseline wins even if followed by a resume.
+// Use baseline -1 at boot to accept the newest decision.
+func (db *DB) OwnerBrake(ctx context.Context, baseline int64) (OwnerHalt, int64, error) {
 	rows, err := db.sql.QueryContext(ctx,
-		`SELECT payload FROM events WHERE kind = 'human' ORDER BY id DESC`)
+		`SELECT id, payload FROM events WHERE kind = 'human' ORDER BY id DESC`)
 	if err != nil {
-		return OwnerHaltNever, err
+		return OwnerHaltNever, 0, err
 	}
 	defer rows.Close()
+	var latestID int64
 	for rows.Next() {
+		var id int64
 		var payload []byte
-		if err := rows.Scan(&payload); err != nil {
-			return OwnerHaltNever, err
+		if err := rows.Scan(&id, &payload); err != nil {
+			return OwnerHaltNever, 0, err
+		}
+		if latestID != 0 && id <= baseline {
+			break
 		}
 		jsonBytes, err := DecodePayload(payload)
 		if err != nil {
-			return OwnerHaltNever, err
+			return OwnerHaltNever, 0, err
 		}
 		command, err := humanCommand(jsonBytes)
 		if err != nil {
-			return OwnerHaltNever, err
+			return OwnerHaltNever, 0, err
 		}
 		switch command {
 		case "halt":
-			return OwnerHaltHalted, nil
+			return OwnerHaltHalted, id, nil
 		case "resume":
-			return OwnerHaltResumed, nil
+			if baseline < 0 || id <= baseline {
+				return OwnerHaltResumed, id, nil
+			}
+			if latestID == 0 {
+				latestID = id
+			}
 		}
 	}
-	return OwnerHaltNever, rows.Err()
+	if latestID != 0 {
+		return OwnerHaltResumed, latestID, rows.Err()
+	}
+	return OwnerHaltNever, 0, rows.Err()
 }
 
 func humanCommand(jsonBytes []byte) (string, error) {
