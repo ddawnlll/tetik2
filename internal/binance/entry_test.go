@@ -17,6 +17,8 @@ func TestDemoRestartsWithUncertainEntry(t *testing.T) {
 	dir := t.TempDir()
 	var posted atomic.Int32
 	var phase atomic.Int32
+	var canTrade atomic.Bool
+	var staleQuote atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		switch r.URL.Path {
@@ -24,6 +26,14 @@ func TestDemoRestartsWithUncertainEntry(t *testing.T) {
 			fmt.Fprint(w, `[{"symbol":"BTCUSDT","positionSide":"BOTH","positionAmt":"0","marginType":"isolated","leverage":"2"}]`)
 		case "/fapi/v1/openOrders", "/fapi/v1/openAlgoOrders", "/fapi/v1/userTrades":
 			fmt.Fprint(w, `[]`)
+		case "/fapi/v2/account":
+			fmt.Fprintf(w, `{"canTrade":%t,"multiAssetsMargin":false,"assets":[{"asset":"USDT","availableBalance":"500"}],"positions":[]}`, canTrade.Load())
+		case "/fapi/v1/ticker/bookTicker":
+			at := time.Now()
+			if staleQuote.Load() {
+				at = at.Add(-time.Minute)
+			}
+			fmt.Fprintf(w, `{"symbol":"BTCUSDT","bidPrice":"70000.0","askPrice":"70000.1","time":%d}`, at.UnixMilli())
 		case "/fapi/v1/order":
 			if r.Method == http.MethodPost {
 				posted.Add(1)
@@ -64,8 +74,17 @@ func TestDemoRestartsWithUncertainEntry(t *testing.T) {
 		t.Fatal("second writer acquired journal")
 	}
 	o := guard.Order{Direction: 1, Lots: 3, Entry: 700000, Stop: 690000, Leverage: 2, Kind: "post_only"}
-	if _, err := d.SubmitPostOnly(ctx, "ent-one", o); err == nil {
-		t.Fatal("ambiguous POST reported success")
+	if _, err := d.SubmitPostOnly(ctx, "ent-denied", o); err == nil || posted.Load() != 0 {
+		t.Fatalf("missing permission allowed: %v", err)
+	}
+	canTrade.Store(true)
+	staleQuote.Store(true)
+	if _, err := d.SubmitPostOnly(ctx, "ent-stale", o); err == nil || posted.Load() != 0 {
+		t.Fatalf("stale quote allowed: %v", err)
+	}
+	staleQuote.Store(false)
+	if _, err := d.SubmitPostOnly(ctx, "ent-one", o); err == nil || posted.Load() != 1 {
+		t.Fatalf("did not exercise ambiguous POST: %v, writes=%d", err, posted.Load())
 	}
 	if err := d.CloseJournal(); err != nil {
 		t.Fatal(err)

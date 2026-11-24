@@ -179,7 +179,7 @@ func (e *Executor) Enter(ctx context.Context, id string, o guard.Order, version 
 // ProtectFill handles an asynchronous fill on a previously admitted maker order.
 // The caller must supply the durable original admitted order, never model input.
 func (e *Executor) ProtectFill(ctx context.Context, id string, o guard.Order, entry EntryState) error {
-	if !validID(id) || entry.FilledLots <= 0 || entry.FilledLots > o.Lots {
+	if !validID(id) || entry.FilledLots <= 0 || entry.FilledLots > o.Lots || o.Direction != 1 && o.Direction != -1 || o.Leverage == 0 || o.Leverage > guard.MaxLeverage {
 		return errors.New("invalid fill report")
 	}
 	e.mu.Lock()
@@ -188,6 +188,10 @@ func (e *Executor) ProtectFill(ctx context.Context, id string, o guard.Order, en
 }
 
 func (e *Executor) protectFill(ctx context.Context, id string, o guard.Order, entry EntryState) error {
+	// Critical protection must finish under its own short deadline if the
+	// controller was canceled just after the exchange reported the fill.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
 	var cancelErr error
 	if entry.Resting {
 		cancelErr = e.x.Cancel(ctx, id)
@@ -202,11 +206,16 @@ func (e *Executor) protectFill(ctx context.Context, id string, o guard.Order, en
 	}
 	p := snap.Position
 	if p.Lots == 0 {
-		return errors.Join(cancelErr, errors.New("fill missing from snapshot"))
+		e.gate.Halt()
+		return errors.Join(cancelErr, errors.New("fill missing from snapshot; gate halted"))
 	}
 	if p.Lots > 0 && o.Direction != 1 || p.Lots < 0 && o.Direction != -1 {
 		e.gate.Halt()
 		return errors.Join(cancelErr, errors.New("unexpected fill direction"))
+	}
+	if p.Lots < -o.Lots || p.Lots > o.Lots || p.Leverage != o.Leverage {
+		e.gate.Halt()
+		return errors.Join(cancelErr, errors.New("unexpected fill size or leverage; gate halted"))
 	}
 	stop := o.Stop
 	if stop == 0 || o.Direction > 0 && stop >= p.Entry || o.Direction < 0 && stop <= p.Entry {

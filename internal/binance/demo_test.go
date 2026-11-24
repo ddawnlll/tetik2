@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -22,6 +23,7 @@ func TestBinanceReferenceSignature(t *testing.T) {
 func TestDemoProtectiveWireContract(t *testing.T) {
 	t.Setenv("BINANCE_API_KEY", "fixture-key")
 	t.Setenv("BINANCE_API_SECRET", "fixture-secret")
+	var placed atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fields := r.URL.Query()
 		payload, sig, ok := strings.Cut(r.URL.RawQuery, "&signature=")
@@ -34,12 +36,17 @@ func TestDemoProtectiveWireContract(t *testing.T) {
 		case "GET /fapi/v1/openOrders":
 			fmt.Fprint(w, `[{"symbol":"BTCUSDT","clientOrderId":"ent-example"}]`)
 		case "GET /fapi/v1/openAlgoOrders":
+			if placed.Load() {
+				fmt.Fprint(w, `[{"symbol":"BTCUSDT","clientAlgoId":"sl-new","side":"SELL","orderType":"STOP_MARKET","quantity":"0.001","triggerPrice":"68500.0","reduceOnly":true,"workingType":"MARK_PRICE"}]`)
+				return
+			}
 			fmt.Fprint(w, `[{"symbol":"BTCUSDT","clientAlgoId":"sl-example","side":"SELL","orderType":"STOP_MARKET","quantity":"0.001","triggerPrice":"68000.0","reduceOnly":true,"workingType":"MARK_PRICE"}]`)
 		case "POST /fapi/v1/algoOrder":
 			if fields.Get("reduceOnly") != "true" || fields.Get("side") != "SELL" || fields.Get("triggerPrice") != "68500.0" || fields.Get("type") != "STOP_MARKET" || fields.Get("quantity") != "0.001" || fields.Get("workingType") != "MARK_PRICE" {
 				t.Error("invalid trigger fields")
 			}
 			fmt.Fprint(w, `{"algoId":123,"clientAlgoId":"sl-new"}`)
+			placed.Store(true)
 		case "POST /fapi/v1/order":
 			if fields.Get("reduceOnly") != "true" || fields.Get("side") != "SELL" || fields.Get("type") != "MARKET" || fields.Get("quantity") != "0.001" {
 				t.Error("invalid emergency close")

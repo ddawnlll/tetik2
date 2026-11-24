@@ -166,6 +166,48 @@ func (d *DemoExecution) Recover(ctx context.Context) (DemoRecovery, error) {
 	return d.recover(ctx)
 }
 
+// ProtectRecovered guarantees the recovery result is not based on caller
+// supplied intent. It first stops the remaining maker order, then rereads
+// the account so a cancel race cannot leave a larger position unprotected.
+// The independent watchdog is still required when exchange evidence is lost.
+func (d *DemoExecution) ProtectRecovered(ctx context.Context) (DemoRecovery, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.journal == nil {
+		return DemoRecovery{}, errors.New("demo recovery requires a durable journal")
+	}
+	r, err := d.recover(ctx)
+	if err != nil || r.Snapshot.Position.Lots == 0 {
+		return r, err
+	}
+	bounded, cancel := context.WithTimeout(context.WithoutCancel(ctx), 8*time.Second)
+	defer cancel()
+	if r.Entry.Resting {
+		if err := d.Cancel(bounded, r.ID); err != nil {
+			return r, err
+		}
+		if r, err = d.recover(bounded); err != nil {
+			return r, err
+		}
+		if r.Entry.Resting {
+			return r, errors.New("demo maker residual is still resting")
+		}
+	}
+	p := r.Snapshot.Position
+	if p.Lots == 0 {
+		return r, nil
+	}
+	stop := r.Original.Stop
+	crash := guard.CrashStop(r.Original.Direction, p.Entry, p.Leverage)
+	if stop <= 0 || r.Original.Direction == 1 && (stop >= p.Entry || stop < crash) || r.Original.Direction == -1 && (stop <= p.Entry || stop > crash) {
+		stop = crash
+	}
+	if err := protection.Ensure(bounded, d, p, stop, r.Original.Target); err != nil {
+		return r, err
+	}
+	return d.recover(bounded)
+}
+
 func (d *DemoExecution) recover(ctx context.Context) (r DemoRecovery, err error) {
 	err = d.journal.db.QueryRowContext(ctx, `SELECT id FROM demo_intent WHERE active=1`).Scan(&r.ID)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {

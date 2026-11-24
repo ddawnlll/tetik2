@@ -265,7 +265,16 @@ func (d *Demo) PlaceTrigger(ctx context.Context, t protection.Trigger) error {
 	if ack.ID <= 0 || ack.Client != t.ID {
 		return errors.New("demo trigger not acknowledged")
 	}
-	return nil
+	snap, err := d.Snapshot(ctx)
+	if err != nil {
+		return err
+	}
+	for _, live := range snap.Triggers {
+		if live == t {
+			return nil
+		}
+	}
+	return errors.New("demo trigger absent or different on readback")
 }
 
 // Cancel is restricted to Tetik-created entry or protection IDs.
@@ -285,8 +294,35 @@ func (d *Demo) Cancel(ctx context.Context, id string) error {
 	default:
 		return errors.New("refusing to cancel unowned demo order")
 	}
-	var ack map[string]json.RawMessage
-	return d.signed(ctx, http.MethodDelete, path, v, &ack)
+	var ack struct {
+		Client string `json:"clientOrderId"`
+		Algo   string `json:"clientAlgoId"`
+		Status string `json:"status"`
+		Code   int    `json:"code"`
+	}
+	if err := d.signed(ctx, http.MethodDelete, path, v, &ack); err != nil {
+		return err
+	}
+	if ack.Client == id && ack.Status == "CANCELED" || ack.Algo == id && ack.Code == 200 {
+		return nil
+	}
+	// Conditional cancellation formats differ. Absence in a fresh list is
+	// sufficient for cancel confirmation, never for a newly submitted entry.
+	snap, err := d.Snapshot(ctx)
+	if err != nil {
+		return err
+	}
+	for _, live := range snap.RegularIDs {
+		if live == id {
+			return errors.New("demo cancellation not acknowledged")
+		}
+	}
+	for _, live := range snap.Triggers {
+		if live.ID == id {
+			return errors.New("demo cancellation not acknowledged")
+		}
+	}
+	return nil
 }
 
 // Close places a reduce-only emergency market order without changing leverage.

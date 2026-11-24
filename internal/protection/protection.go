@@ -119,8 +119,14 @@ func Ensure(ctx context.Context, x Exchange, p Position, stop, target int64) err
 		return nil
 	}
 	if err := install(stopRequest, "sl"); err != nil {
+		check, stopCheck := context.WithTimeout(ctx, time.Second)
+		latest, readErr := x.Snapshot(check)
+		stopCheck()
+		if readErr == nil && (latest.Position.Lots == 0 || Protected(latest)) {
+			return errors.Join(errors.New("requested stop was not confirmed; position is already flat or protected"), err)
+		}
 		closeErr := x.Close(ctx, prefix("cl", p.Entry), side, lots)
-		return errors.Join(errors.New("protective stop placement failed"), err, closeErr)
+		return errors.Join(errors.New("protective stop placement failed"), err, readErr, closeErr)
 	}
 	if target > 0 && (p.Lots > 0 && target > p.Entry || p.Lots < 0 && target < p.Entry) {
 		_ = install(Trigger{ID: prefix("tp", target), Side: side, Lots: lots, Price: target, ReduceOnly: true}, "tp")

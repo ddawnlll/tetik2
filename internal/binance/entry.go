@@ -111,12 +111,14 @@ func (d *DemoExecution) SubmitPostOnly(ctx context.Context, id string, o guard.O
 	if len(positions) != 1 || positions[0].Symbol != guard.Symbol || positions[0].Side != "BOTH" || positions[0].Mode != "isolated" || !equalsUnits(positions[0].Amount, 3, 0) || positions[0].Leverage != strconv.FormatUint(uint64(o.Leverage), 10) {
 		return empty, errors.New("demo entry requires flat isolated one-way account at requested leverage")
 	}
-	snapshot, err := d.snapshot(ctx, true)
-	if err != nil {
+	if recovered.Snapshot.Position.Lots != 0 || len(recovered.Snapshot.RegularIDs) != 0 || len(recovered.Snapshot.Triggers) != 0 {
+		return empty, errors.New("demo entry requires a clean BTCUSDT account")
+	}
+	if err := d.checkEntryAccount(ctx, o); err != nil {
 		return empty, err
 	}
-	if snapshot.Position.Lots != 0 || len(snapshot.RegularIDs) != 0 || len(snapshot.Triggers) != 0 {
-		return empty, errors.New("demo entry requires a clean BTCUSDT account")
+	if err := d.checkMakerQuote(ctx, o); err != nil {
+		return empty, err
 	}
 	if err := d.journal.stage(ctx, id, o); err != nil {
 		return empty, err

@@ -48,6 +48,14 @@ func TestNewStopAcknowledgedBeforeCancel(t *testing.T) {
 	if err := Ensure(t.Context(), f, p, 690000, 725000); err == nil {
 		t.Fatal("failed stop reported success")
 	}
+	if want := []string{"place:sl", "place:sl"}; !reflect.DeepEqual(f.calls, want) {
+		t.Fatalf("already protected: %v, want %v", f.calls, want)
+	}
+	f.calls = nil
+	f.snap.Triggers = nil
+	if err := Ensure(t.Context(), f, p, 690000, 725000); err == nil {
+		t.Fatal("naked stop failure reported success")
+	}
 	if want := []string{"place:sl", "place:sl", "close"}; !reflect.DeepEqual(f.calls, want) {
 		t.Fatalf("calls %v, want %v", f.calls, want)
 	}
