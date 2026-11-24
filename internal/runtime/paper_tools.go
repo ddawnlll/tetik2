@@ -1,0 +1,253 @@
+package runtime
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"tetik/internal/guard"
+	"tetik/internal/ledger"
+	"tetik/internal/llm"
+)
+
+var errPaperPersistence = errors.New("paper checkpoint persistence failed")
+
+func paperTools() []json.RawMessage {
+	integer := map[string]any{"type": "integer", "minimum": 1}
+	version := map[string]any{"type": "integer", "minimum": 0}
+	order := map[string]any{"side": map[string]any{"enum": []string{"buy", "sell"}}, "type": map[string]any{"enum": []string{"market", "post_only"}}, "qty_lots": integer, "price": integer, "stop": integer, "target": integer, "leverage": integer, "state_version": version}
+	var tools []json.RawMessage
+	add := func(name, desc string, props map[string]any, required ...string) {
+		b, _ := json.Marshal(map[string]any{"type": "function", "function": map[string]any{"name": name, "description": desc, "parameters": map[string]any{"type": "object", "additionalProperties": false, "properties": props, "required": required}}})
+		tools = append(tools, b)
+	}
+	add("get_state", "Get the current simulated account and state version", map[string]any{})
+	for _, name := range []string{"preflight", "place_order"} {
+		add(name, "Paper entry only. Exact price ticks (0.10 USDT), quantity lots (0.001 BTC); market price must equal the fresh executable quote. Preflight must precede placement.", order, "side", "type", "qty_lots", "price", "stop", "leverage", "state_version")
+	}
+	add("reduce", "Reduce a simulated position at the public executable quote", map[string]any{"qty_lots": integer, "state_version": version}, "qty_lots", "state_version")
+	for _, name := range []string{"close", "cancel_order"} {
+		add(name, "Close simulated exposure or cancel the resting simulated entry", map[string]any{"state_version": version}, "state_version")
+	}
+	for _, name := range []string{"set_stop", "set_target"} {
+		add(name, "Set the exact trigger in 0.10 USDT ticks for the full simulated position", map[string]any{"price": integer, "state_version": version}, "price", "state_version")
+	}
+	return tools
+}
+
+type paperArgs struct {
+	Side     string  `json:"side"`
+	Kind     string  `json:"type"`
+	Lots     int64   `json:"qty_lots"`
+	Price    int64   `json:"price"`
+	Stop     int64   `json:"stop"`
+	Target   int64   `json:"target"`
+	Leverage uint32  `json:"leverage"`
+	Version  *uint64 `json:"state_version"`
+}
+
+func (s *shadow) ownerBrake(ctx context.Context) error {
+	brake, err := s.db.OwnerHalt(ctx)
+	if err != nil || brake == ledger.OwnerHaltHalted {
+		s.gate.Halt()
+		s.halted = true
+		if s.paper.Pending != nil {
+			next := *s.paper
+			next.Pending = nil
+			next.PendingAfter = 0
+			if next.Version != ^uint64(0) {
+				next.Version++
+			}
+			if e := s.commitPaper(next); e != nil {
+				return errors.Join(err, e)
+			}
+		}
+	}
+	return err
+}
+
+func (s *shadow) commitPaper(next paper) error {
+	if err := atomicJSON(s.checkpoint, &next); err != nil {
+		s.halted = true
+		s.gate.Halt()
+		return fmt.Errorf("%w: %w", errPaperPersistence, err)
+	}
+	*s.paper = next
+	return nil
+}
+
+func (s *shadow) paperTool(ctx context.Context, call llm.ToolCall) (any, error) {
+	if !s.paperActions || call.Type != "function" || call.ID == "" || len(call.Function.Arguments) > 4096 {
+		return nil, errors.New("invalid paper tool call")
+	}
+	var arg paperArgs
+	d := json.NewDecoder(strings.NewReader(call.Function.Arguments))
+	d.DisallowUnknownFields()
+	if d.Decode(&arg) != nil || !json.Valid([]byte(call.Function.Arguments)) || !strings.HasPrefix(strings.TrimSpace(call.Function.Arguments), "{") {
+		return nil, errors.New("invalid paper tool arguments")
+	}
+	name := call.Function.Name
+	if name == "get_state" {
+		return s.status(ctx), nil
+	}
+	if err := s.ownerBrake(ctx); err != nil {
+		return nil, err
+	}
+	if arg.Version == nil || *arg.Version != s.paper.Version || *arg.Version == ^uint64(0) {
+		return nil, errors.New("stale paper state version")
+	}
+	next := *s.paper
+	if next.Position != nil {
+		p := *next.Position
+		next.Position = &p
+	}
+	account := guard.Account{Balance: next.Wallet, Realized: next.Realized}
+	if next.Position != nil {
+		account.Position, account.Entry = next.Position.Lots, next.Position.Entry
+	}
+	var market guard.Market
+	if name != "cancel_order" {
+		var err error
+		market, err = s.feed.quote(ctx)
+		now := s.now()
+		if err != nil || market.At.After(now) || now.Sub(market.At) > guard.MaxAge || market.At.IsZero() {
+			return nil, errors.New("fresh paper quote unavailable")
+		}
+		s.paper.Observed = now
+		next.Observed = now
+	}
+	args := make(map[string]json.RawMessage)
+	set := func(k string, v any) { args[k], _ = json.Marshal(v) }
+	guardName := name
+	if name == "cancel_order" {
+		guardName = "cancel"
+	}
+	if name == "preflight" {
+		guardName = "place_order"
+	}
+	if guardName == "place_order" {
+		if next.Position != nil || next.Pending != nil || arg.Stop <= 0 {
+			return nil, errors.New("flat paper account and explicit stop required")
+		}
+		var direction int64
+		executable := market.Ask
+		switch arg.Side {
+		case "buy":
+			direction = 1
+		case "sell":
+			direction = -1
+			executable = market.Bid
+		default:
+			return nil, errors.New("side_invalid")
+		}
+		switch arg.Kind {
+		case "market":
+			if arg.Price != executable {
+				return nil, errors.New("entry quote changed")
+			}
+		case "post_only":
+			if direction > 0 && arg.Price >= market.Ask || direction < 0 && arg.Price <= market.Bid {
+				return nil, errors.New("would take liquidity")
+			}
+		default:
+			return nil, errors.New("order_type_invalid")
+		}
+		order := guard.Order{Direction: direction, Lots: arg.Lots, Entry: arg.Price, Stop: arg.Stop, Target: arg.Target, Leverage: arg.Leverage, Kind: arg.Kind}
+		crash := guard.CrashStop(direction, arg.Price, arg.Leverage)
+		if crash <= 0 || direction > 0 && arg.Stop < crash || direction < 0 && arg.Stop > crash {
+			return nil, errors.New("stop_beyond_crash")
+		}
+		set("side", arg.Side)
+		set("qty_lots", arg.Lots)
+		set("price", arg.Price)
+		set("stop", arg.Stop)
+		set("leverage", arg.Leverage)
+		if arg.Target != 0 {
+			set("target", arg.Target)
+		}
+		if v := s.gate.Admit(ctx, guard.Call{Tool: guardName, Args: args}, account, market, guard.DefaultPolicy()); !v.Allowed() {
+			return nil, errors.New(v.Clause)
+		}
+		now := s.now()
+		if name == "preflight" {
+			// Require actual 15-minute closed candles rather than relabeling 1m ATR.
+			bars, err := s.feed.klines(ctx, "15m", now)
+			if err != nil {
+				return nil, err
+			}
+			for i := 1; i < len(bars); i++ {
+				if bars[i].At-bars[i-1].At != int64(15*time.Minute/time.Millisecond) {
+					return nil, errors.New("15m candle gap")
+				}
+			}
+			if now.UnixMilli()-bars[len(bars)-1].At > int64(20*time.Minute/time.Millisecond) {
+				return nil, errors.New("15m candles stale")
+			}
+			if v := s.preflight.Grant(order, guard.PreflightView{Version: next.Version, ATR15Ticks: atr15(bars)}, now); !v.Allowed() {
+				return nil, errors.New(v.Clause)
+			}
+			return map[string]any{"allowed": true, "paper": true, "state_version": next.Version}, nil
+		}
+		if !s.preflight.Take(order, next.Version, now) {
+			return nil, errors.New("matching preflight required")
+		}
+		if err := s.ownerBrake(ctx); err != nil {
+			return nil, err
+		}
+		if s.halted {
+			return nil, errors.New("halted")
+		}
+		if arg.Kind == "market" {
+			if err := next.enter(order, executable, false); err != nil {
+				return nil, err
+			}
+			next.Position.OpenedAfter = now.UnixMilli()
+		} else {
+			next.Pending = &order
+			next.PendingAfter = now.UnixMilli()
+		}
+	} else {
+		set("price", arg.Price)
+		set("qty_lots", arg.Lots)
+		switch name {
+		case "cancel_order", "close", "reduce", "set_stop", "set_target":
+		default:
+			return nil, errors.New("unknown paper tool")
+		}
+		if v := s.gate.Admit(ctx, guard.Call{Tool: guardName, Args: args}, account, market, guard.DefaultPolicy()); !v.Allowed() {
+			return nil, errors.New(v.Clause)
+		}
+		switch name {
+		case "cancel_order":
+			next.Pending = nil
+			next.PendingAfter = 0
+		case "close", "reduce":
+			if next.Position == nil {
+				return nil, errors.New("position_required")
+			}
+			qty := arg.Lots
+			if name == "close" {
+				qty = max(-account.Position, account.Position)
+			}
+			price := market.Bid
+			if account.Position < 0 {
+				price = market.Ask
+			}
+			if err := next.close(price, qty); err != nil {
+				return nil, err
+			}
+		case "set_stop":
+			next.Position.Stop = arg.Price
+		case "set_target":
+			next.Position.Target = arg.Price
+		}
+	}
+	next.Version++
+	if err := s.commitPaper(next); err != nil {
+		return nil, err
+	}
+	return map[string]any{"accepted": true, "paper": true, "state_version": next.Version}, nil
+}

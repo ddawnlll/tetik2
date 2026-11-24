@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"errors"
+	"math"
 	"math/big"
 	"time"
 
@@ -12,17 +13,34 @@ import (
 type position struct {
 	Lots, Entry, Stop, Target int64
 	Leverage                  uint32
+	OpenedAfter               int64
 }
 type paper struct {
-	Wallet     int64        `json:"wallet_micro_usdt"`
-	Realized   int64        `json:"realized_pnl_micro_usdt"`
-	Fees       int64        `json:"fees_paid_micro_usdt"`
-	Position   *position    `json:"position"`
-	Pending    *guard.Order `json:"pending"`
-	LastCandle int64        `json:"last_kline_ms"`
-	Fills      uint64       `json:"fills"`
-	Mark       int64        `json:"mark_ticks"`
-	Observed   time.Time    `json:"observed_at"`
+	Wallet       int64        `json:"wallet_micro_usdt"`
+	Realized     int64        `json:"realized_pnl_micro_usdt"`
+	Fees         int64        `json:"fees_paid_micro_usdt"`
+	Position     *position    `json:"position"`
+	Pending      *guard.Order `json:"pending"`
+	LastCandle   int64        `json:"last_kline_ms"`
+	Fills        uint64       `json:"fills"`
+	Mark         int64        `json:"mark_ticks"`
+	Observed     time.Time    `json:"observed_at"`
+	Version      uint64       `json:"state_version"`
+	PendingAfter int64        `json:"pending_after_ms"`
+	ToolsMode    bool         `json:"tools_mode,omitempty"`
+}
+
+func (p paper) validCheckpoint(now time.Time) bool {
+	if p.Mark < 0 || p.Fees < 0 || p.LastCandle < 0 || p.LastCandle > now.UnixMilli() || p.Observed.After(now) || p.Pending != nil && p.Position != nil {
+		return false
+	}
+	if x := p.Position; x != nil && (x.Lots == 0 || x.Lots == math.MinInt64 || x.Entry <= 0 || x.Stop <= 0 || x.Target < 0 || x.Leverage == 0 || x.Leverage > guard.MaxLeverage || x.OpenedAfter < 0 || x.OpenedAfter > now.UnixMilli()) {
+		return false
+	}
+	if x := p.Pending; x != nil && (x.Kind != "post_only" || x.Direction != -1 && x.Direction != 1 || x.Lots <= 0 || x.Entry <= 0 || x.Stop <= 0 || x.Target < 0 || x.Leverage == 0 || x.Leverage > guard.MaxLeverage || p.PendingAfter <= 0 || p.PendingAfter > now.UnixMilli()) {
+		return false
+	}
+	return true
 }
 
 func amount(a, b, c int64) (int64, error) {
@@ -143,13 +161,14 @@ func (p *paper) apply(c candle) error {
 	}
 	next := *p
 	next.Mark = c.Close
-	if o := next.Pending; o != nil && (o.Direction > 0 && c.Low < o.Entry || o.Direction < 0 && c.High > o.Entry) {
+	if o := next.Pending; o != nil && c.At-59_999 >= next.PendingAfter && (o.Direction > 0 && c.Low < o.Entry || o.Direction < 0 && c.High > o.Entry) {
 		if err := next.enter(*o, o.Entry, true); err != nil {
 			return err
 		}
 		next.Pending = nil
+		next.PendingAfter = 0
 	}
-	if x := next.Position; x != nil {
+	if x := next.Position; x != nil && (x.OpenedAfter == 0 || c.At-59_999 >= x.OpenedAfter) {
 		stopHit := x.Lots > 0 && c.Low <= x.Stop || x.Lots < 0 && c.High >= x.Stop
 		targetHit := x.Target > 0 && (x.Lots > 0 && c.High >= x.Target || x.Lots < 0 && c.Low <= x.Target)
 		price := int64(0)

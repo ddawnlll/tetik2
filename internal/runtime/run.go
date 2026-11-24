@@ -72,9 +72,10 @@ func runShadow(ctx context.Context, args []string, out io.Writer) error {
 	fs.SetOutput(out)
 	minutes := fs.Int("minutes", 0, "stop after this many minutes (zero runs until interrupted)")
 	scenario := fs.String("scenario", "none", "none, entry-tp, entry-sl, or same-candle")
-	root := fs.String("dir", os.Getenv("TETIK_SHADOW_DIR"), "isolated shadow state directory")
+	root := fs.String("dir", "", "isolated shadow state directory")
 	config := fs.String("config-dir", "config", "configuration directory")
 	prompts := fs.String("prompts-dir", "prompts", "prompt directory")
+	paperActions := fs.Bool("paper-tools", false, "enable guarded simulated Trader actions only")
 	if err := fs.Parse(args); errors.Is(err, flag.ErrHelp) {
 		return nil
 	} else if err != nil {
@@ -98,7 +99,14 @@ func runShadow(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 	if *root == "" {
-		*root = "var/shadow-go"
+		if *paperActions {
+			*root = "var/shadow-tools-go"
+		} else {
+			*root = os.Getenv("TETIK_SHADOW_DIR")
+			if *root == "" {
+				*root = "var/shadow-go"
+			}
+		}
 	}
 	if err = os.MkdirAll(*root, 0700); err != nil {
 		return err
@@ -111,16 +119,22 @@ func runShadow(ctx context.Context, args []string, out io.Writer) error {
 	if err = unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
 		return fmt.Errorf("claim shadow directory: %w", err)
 	}
-	statePath := os.Getenv("TETIK_SHADOW_STATE")
+	statePath := ""
+	if !*paperActions {
+		statePath = os.Getenv("TETIK_SHADOW_STATE")
+	}
 	if statePath == "" {
 		statePath = filepath.Join(*root, "state.json")
 	}
 	now := time.Now
 	started := now()
-	p := paper{Wallet: 20_000_000}
+	p := paper{Wallet: 20_000_000, ToolsMode: *paperActions}
 	checkpoint := filepath.Join(*root, "go-paper-state.json")
+	checkpointFound := false
 	if data, err := os.ReadFile(checkpoint); err == nil {
-		if json.Unmarshal(data, &p) != nil || p.Mark < 0 || p.LastCandle > started.UnixMilli() {
+		checkpointFound = true
+		p = paper{}
+		if json.Unmarshal(data, &p) != nil || !p.validCheckpoint(started) || p.ToolsMode != *paperActions {
 			return errors.New("invalid Go paper checkpoint")
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -137,8 +151,20 @@ func runShadow(ctx context.Context, args []string, out io.Writer) error {
 	}
 	defer db.Close()
 	gate := guard.New(db.SQL(), &p, now)
-	return runLoop(ctx, time.Duration(*minutes)*time.Minute, out, shadow{
-		db: db, paper: &p, gate: gate, started: started, now: now, client: client, model: model, trader: string(trader), root: *root, checkpoint: checkpoint, statusPath: statePath,
+	if *paperActions && !checkpointFound {
+		// Only a new isolated account can bootstrap an opening from its seed.
+		result, err := db.SQL().ExecContext(ctx, `INSERT INTO guard_state(day_utc,opening_balance_micro_usdt,source,recorded_at_ms)
+			SELECT ?,?,'bootstrap',? WHERE NOT EXISTS(SELECT 1 FROM guard_state UNION ALL SELECT 1 FROM events UNION ALL SELECT 1 FROM fills UNION ALL SELECT 1 FROM orders LIMIT 1)`, started.Unix()/86400, p.Wallet, started.UnixMilli())
+		if err != nil {
+			return err
+		}
+		if n, err := result.RowsAffected(); err != nil || n != 1 {
+			return errors.New("paper checkpoint missing for an existing ledger")
+		}
+	}
+	return runLoop(ctx, time.Duration(*minutes)*time.Minute, out, &shadow{
+		paperActions: *paperActions,
+		db:           db, paper: &p, gate: gate, started: started, now: now, client: client, model: model, trader: string(trader), root: *root, checkpoint: checkpoint, statusPath: statePath,
 		feed: publicFeed{base: "https://fapi.binance.com", http: &http.Client{Timeout: 8 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}},
 	})
 }
