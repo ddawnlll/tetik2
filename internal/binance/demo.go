@@ -26,9 +26,10 @@ import (
 
 // Demo is deliberately pinned to a demo host. It has no opening-order method.
 type Demo struct {
-	endpoint string
-	client   *http.Client
-	now      func() time.Time
+	endpoint    string
+	client      *http.Client
+	now         func() time.Time
+	key, secret string
 }
 
 var _ protection.Exchange = (*Demo)(nil)
@@ -57,7 +58,10 @@ func (e apiError) Error() string {
 }
 
 func (d *Demo) signed(ctx context.Context, method, path string, fields url.Values, dst any) error {
-	key, secret := os.Getenv("BINANCE_API_KEY"), os.Getenv("BINANCE_API_SECRET")
+	key, secret := d.key, d.secret
+	if key == "" && secret == "" {
+		key, secret = os.Getenv("BINANCE_API_KEY"), os.Getenv("BINANCE_API_SECRET")
+	}
 	if key == "" || secret == "" {
 		return errors.New("demo exchange credentials missing")
 	}
@@ -132,6 +136,10 @@ func validateID(id string) bool {
 
 // Snapshot reads the demo position and its open orders for watchdog checks.
 func (d *Demo) Snapshot(ctx context.Context) (protection.Snapshot, error) {
+	return d.snapshot(ctx, false)
+}
+
+func (d *Demo) snapshot(ctx context.Context, strict bool) (protection.Snapshot, error) {
 	var out protection.Snapshot
 	var positions []struct {
 		Symbol   string `json:"symbol"`
@@ -165,6 +173,9 @@ func (d *Demo) Snapshot(ctx context.Context) (protection.Snapshot, error) {
 	}
 	if err := d.signed(ctx, http.MethodGet, "/fapi/v1/openOrders", symbolValues(), &orders); err != nil {
 		return out, err
+	}
+	if orders == nil {
+		return out, errors.New("invalid demo regular order list")
 	}
 	for _, o := range orders {
 		if o.Symbol != guard.Symbol || !validateID(o.ID) {
@@ -205,6 +216,9 @@ func (d *Demo) Snapshot(ctx context.Context) (protection.Snapshot, error) {
 		}
 		typ := o.Kind
 		if typ != "STOP_MARKET" && typ != "TAKE_PROFIT_MARKET" {
+			if strict {
+				return out, errors.New("unrecognized demo conditional order")
+			}
 			continue
 		}
 		price, e1 := fixed.Parse(o.Price, 1)
