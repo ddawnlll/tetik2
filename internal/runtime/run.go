@@ -33,8 +33,14 @@ func Run(ctx context.Context, command string, args []string, out io.Writer) erro
 		if len(args) > 0 && args[0] == "--demo-protect" {
 			return runDemoRecovery(ctx, args[1:], out, true)
 		}
+		if len(args) > 0 && args[0] == "--demo-rehearsal" {
+			return runDemoRehearsal(ctx, args[1:], os.Stdin, out)
+		}
+		if len(args) > 0 && args[0] == "--demo-entry" {
+			return runDemoEntry(ctx, args[1:], os.Stdin, out)
+		}
 		if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
-			_, err := fmt.Fprintln(out, "Production signed mode is disabled. Demo: tetik core --demo-reconcile|--demo-protect --dir DIR")
+			_, err := fmt.Fprintln(out, "Production signed mode is disabled. Demo: tetik core --demo-reconcile|--demo-protect|--demo-rehearsal|--demo-entry")
 			return err
 		}
 		return fmt.Errorf("%s: signed exchange mode is not enabled in the Go build", command)

@@ -37,11 +37,11 @@ type FakeExchange struct {
 	flattens    []string
 
 	// Scriptable test behaviors:
-	FillMode        string        // "full" (default), "partial", "resting"
-	PartialLots     int64         // lots filled immediately when FillMode == "partial"
-	RejectStop      bool          // return HTTP 400 on /fapi/v1/algoOrder
-	StopDelay       time.Duration // artificial delay on /fapi/v1/algoOrder to trigger protection timeout
-	DropStopReadback bool         // ack stop POST but omit from openAlgoOrders readback
+	FillMode         string        // "full" (default), "partial", "resting"
+	PartialLots      int64         // lots filled immediately when FillMode == "partial"
+	RejectStop       bool          // return HTTP 400 on /fapi/v1/algoOrder
+	StopDelay        time.Duration // artificial delay on /fapi/v1/algoOrder to trigger protection timeout
+	DropStopReadback bool          // ack stop POST but omit from openAlgoOrders readback
 }
 
 type fakeOrder struct {
