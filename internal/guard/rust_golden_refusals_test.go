@@ -1,6 +1,8 @@
 package guard
 
 import (
+	"context"
+	"database/sql"
 	"encoding/json"
 	"math"
 	"os"
@@ -9,6 +11,9 @@ import (
 	"strconv"
 	"testing"
 	"time"
+
+	_ "modernc.org/sqlite"
+	"tetik/internal/ledger"
 )
 
 type refusalsGoldenFile struct {
@@ -193,17 +198,6 @@ func TestRustGoldenCondition(t *testing.T) {
 			if !reflect.DeepEqual(gotReasons, wantReasons) {
 				t.Errorf("ScoreCondition reasons = %v, want %v", gotReasons, wantReasons)
 			}
-			if tc.Name == "condition_sleep_bad_scorecard_medium" {
-				// ADR 0001: Rust crates/guard/src/condition.rs:42 erroneously overwrites
-				// Condition::Bad with Condition::Medium; Go preserves Bad monotonically.
-				if tc.Expected.Bucket != "medium" {
-					t.Fatalf("unexpected Rust golden bucket %q for ADR 0001 case", tc.Expected.Bucket)
-				}
-				if gotBucket != Bad {
-					t.Errorf("ADR 0001: ScoreCondition bucket = %q, want %q", bucketName(gotBucket), "bad")
-				}
-				return
-			}
 			if bucketName(gotBucket) != tc.Expected.Bucket {
 				t.Errorf("ScoreCondition bucket = %q, want %q", bucketName(gotBucket), tc.Expected.Bucket)
 			}
@@ -240,6 +234,7 @@ func TestRustGoldenFeeGate(t *testing.T) {
 				PreflightView{
 					Version:    1,
 					ATR15Ticks: 1, // small ATR so stop_inside_noise does not mask fee gate
+					Fees:       FeeSchedule{MakerBPS: tc.EntryBPS, TakerBPS: tc.ExitBPS},
 				},
 				now,
 			)
@@ -255,10 +250,218 @@ func TestRustGoldenFeeGate(t *testing.T) {
 				}
 				return
 			}
+			notional := tc.QtyLots * tc.EntryTicks * 100
+			gotFee := RoundTripFeeMicroUSDT(notional, tc.EntryBPS, tc.ExitBPS)
+			if gotFee != tc.RoundTripFeeMicroUSDT {
+				t.Errorf("RoundTripFeeMicroUSDT = %d, want %d", gotFee, tc.RoundTripFeeMicroUSDT)
+			}
 			if verdict.Allowed() != tc.ExpectedOK || verdict.Clause != tc.ExpectedCode {
 				t.Errorf("Preflight.Grant = {ok:%v clause:%q}, want {ok:%v clause:%q}",
 					verdict.Allowed(), verdict.Clause, tc.ExpectedOK, tc.ExpectedCode)
 			}
 		})
 	}
+
+	t.Run("fees_unavailable_when_unconfigured", func(t *testing.T) {
+		var pf Preflight
+		v := pf.Grant(
+			Order{Direction: 1, Lots: 1, Entry: 700_000, Stop: 697_000, Leverage: 5, Kind: "limit"},
+			PreflightView{Version: 1, ATR15Ticks: 1},
+			now,
+		)
+		if v.Clause != "fees_unavailable" {
+			t.Fatalf("Preflight.Grant without fees = %+v, want fees_unavailable", v)
+		}
+	})
+}
+
+func openConditionGateDB(t *testing.T) *sql.DB {
+	t.Helper()
+	l, err := ledger.Open(context.Background(), filepath.Join(t.TempDir(), "ledger.db"))
+	if err != nil {
+		t.Fatalf("ledger.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+	return l.SQL()
+}
+
+func seedSleepMinutes(t *testing.T, db *sql.DB, nowMS int64, mins int64) {
+	t.Helper()
+	ended := nowMS - 60_000
+	started := ended - mins*60_000
+	if _, err := db.Exec(`INSERT INTO sessions (started_ms, ended_ms, reason) VALUES (?, ?, 'sleep')`, started, ended); err != nil {
+		t.Fatalf("seed sleep: %v", err)
+	}
+}
+
+type staticEvidence struct {
+	wallet int64
+	at     time.Time
+}
+
+func (e staticEvidence) Balance(context.Context) (Balance, error) {
+	return Balance{Wallet: e.wallet, Observed: e.at}, nil
+}
+func (e staticEvidence) Reconstruct(context.Context) (int64, error) { return e.wallet, nil }
+
+func validEntryCall(qtyLots int64) Call {
+	return Call{
+		Tool: "place_order",
+		Args: map[string]json.RawMessage{
+			"symbol":   json.RawMessage(`"BTCUSDT"`),
+			"side":     json.RawMessage(`"buy"`),
+			"qty_lots": json.RawMessage(strconv.FormatInt(qtyLots, 10)),
+			"price":    json.RawMessage(`700000`),
+			"stop":     json.RawMessage(`697000`),
+			"leverage": json.RawMessage(`5`),
+		},
+	}
+}
+
+func TestRustGoldenEntryGateConditionAndTilt(t *testing.T) {
+	g := loadRefusalsGolden(t)
+	ctx := context.Background()
+	policy := DefaultPolicy()
+
+	makeGate := func(db *sql.DB, now time.Time) *Gate {
+		return New(db, staticEvidence{wallet: 100_000_000, at: now}, func() time.Time { return now }).EnableConditionGate()
+	}
+	mktAt := func(now time.Time) Market {
+		return Market{Last: 700_000, Mark: 700_000, Bid: 699_999, Ask: 700_001, At: now}
+	}
+	acctFlat := Account{Balance: 100_000_000}
+
+	// 1. condition_unavailable: nil DB or missing ledger tables fail closed.
+	t.Run("condition_unavailable/nil_db", func(t *testing.T) {
+		now := time.UnixMilli(1_760_000_000_000)
+		gate := makeGate(nil, now)
+		v := gate.Admit(ctx, validEntryCall(1), acctFlat, mktAt(now), policy)
+		if v.Clause != "condition_unavailable" {
+			t.Fatalf("verdict = %+v, want condition_unavailable", v)
+		}
+	})
+	t.Run("condition_unavailable/missing_tables", func(t *testing.T) {
+		db, err := sql.Open("sqlite", ":memory:")
+		if err != nil {
+			t.Fatalf("open sqlite: %v", err)
+		}
+		defer db.Close()
+		now := time.UnixMilli(1_760_000_000_000)
+		gate := makeGate(db, now)
+		v := gate.Admit(ctx, validEntryCall(1), acctFlat, mktAt(now), policy)
+		if v.Clause != "condition_unavailable" {
+			t.Fatalf("verdict = %+v, want condition_unavailable", v)
+		}
+	})
+
+	// 2. condition_bad: unmeasured sleep (no sleep rows) and short sleep (<240m) deny entries.
+	t.Run("condition_bad/unmeasured_sleep", func(t *testing.T) {
+		db := openConditionGateDB(t)
+		now := time.UnixMilli(1_760_000_000_000)
+		gate := makeGate(db, now)
+		v := gate.Admit(ctx, validEntryCall(1), acctFlat, mktAt(now), policy)
+		if v.Clause != "condition_bad" {
+			t.Fatalf("verdict = %+v, want condition_bad", v)
+		}
+	})
+	t.Run("condition_bad/short_sleep", func(t *testing.T) {
+		db := openConditionGateDB(t)
+		now := time.UnixMilli(1_760_000_000_000)
+		seedSleepMinutes(t, db, now.UnixMilli(), 200)
+		gate := makeGate(db, now)
+		v := gate.Admit(ctx, validEntryCall(1), acctFlat, mktAt(now), policy)
+		if v.Clause != "condition_bad" {
+			t.Fatalf("verdict = %+v, want condition_bad", v)
+		}
+	})
+
+	// 3. Ledger-backed tilt & consecutive-loss entry gating across all tilt golden cases.
+	for _, tc := range g.TiltCases {
+		t.Run("tilt/"+tc.Name, func(t *testing.T) {
+			db := openConditionGateDB(t)
+			now := time.UnixMilli(tc.NowMS)
+			seedSleepMinutes(t, db, tc.NowMS, 360)
+			for _, o := range tc.Outcomes {
+				if _, err := db.Exec(`INSERT INTO episodes (closed_ms, pnl_micro_usd) VALUES (?, ?)`, o.ClosedMS, o.NetMicroUSDT); err != nil {
+					t.Fatalf("seed episode: %v", err)
+				}
+			}
+			cond, tilt, err := MeasureConditionAndTilt(ctx, db, now)
+			if err != nil {
+				t.Fatalf("MeasureConditionAndTilt: %v", err)
+			}
+			if (tc.Expected.EntryClause == "tilt_cooldown") != (!tilt.Until.IsZero()) {
+				t.Fatalf("ledger tilt cooldown = %v, want %v", !tilt.Until.IsZero(), tc.Expected.EntryClause == "tilt_cooldown")
+			}
+			gate := makeGate(db, now)
+			v := gate.Admit(ctx, validEntryCall(2), acctFlat, mktAt(now), policy)
+			switch {
+			case cond == Bad:
+				if v.Clause != "condition_bad" {
+					t.Fatalf("verdict = %+v, want condition_bad", v)
+				}
+			case !tilt.Until.IsZero():
+				if v.Clause != "tilt_cooldown" {
+					t.Fatalf("verdict = %+v, want tilt_cooldown", v)
+				}
+			default:
+				if !v.Allowed() {
+					t.Fatalf("verdict = %+v, want allow", v)
+				}
+			}
+		})
+	}
+
+	// 4. condition_medium_qty_too_small and qty halving (270m sleep -> Condition::Medium).
+	for _, tc := range g.ConditionMediumQtyCases {
+		t.Run("medium_qty/"+tc.Name, func(t *testing.T) {
+			db := openConditionGateDB(t)
+			now := time.UnixMilli(1_760_000_000_000)
+			seedSleepMinutes(t, db, now.UnixMilli(), 270)
+			gate := makeGate(db, now)
+			v := gate.Admit(ctx, validEntryCall(tc.RequestedLots), acctFlat, mktAt(now), policy)
+			if v.Allowed() != tc.ExpectedAllowed || v.Clause != tc.ExpectedClause {
+				t.Fatalf("verdict = %+v, want {allowed:%v clause:%q}", v, tc.ExpectedAllowed, tc.ExpectedClause)
+			}
+			if tc.ExpectedAllowed && v.Qty != tc.ExpectedScaledLots {
+				t.Fatalf("scaled qty = %d, want %d", v.Qty, tc.ExpectedScaledLots)
+			}
+		})
+	}
+
+	// 5. Exits, cancels, stop/target moves, and reducing orders are NEVER blocked
+	// even when Condition::Bad and Tilt::Cooldown are both active.
+	t.Run("exits_and_management_never_blocked", func(t *testing.T) {
+		db := openConditionGateDB(t)
+		now := time.UnixMilli(1_760_000_000_000)
+		// No sleep (Condition::Bad) + 3 recent losses (Tilt::Cooldown).
+		for i := int64(3); i >= 1; i-- {
+			if _, err := db.Exec(`INSERT INTO episodes (closed_ms, pnl_micro_usd) VALUES (?, ?)`, now.UnixMilli()-i*60_000, -100_000); err != nil {
+				t.Fatalf("seed loss: %v", err)
+			}
+		}
+		gate := makeGate(db, now)
+		acct := Account{Balance: 100_000_000, Position: 2, Entry: 700_000}
+		mkt := mktAt(now)
+
+		calls := []Call{
+			{Tool: "close"},
+			{Tool: "cancel"},
+			{Tool: "set_stop", Args: map[string]json.RawMessage{"price": json.RawMessage(`699000`)}},
+			{Tool: "set_target", Args: map[string]json.RawMessage{"price": json.RawMessage(`705000`)}},
+			{Tool: "reduce", Args: map[string]json.RawMessage{"qty_lots": json.RawMessage(`1`)}},
+			{Tool: "place_order", Args: map[string]json.RawMessage{
+				"symbol":      json.RawMessage(`"BTCUSDT"`),
+				"side":        json.RawMessage(`"sell"`),
+				"qty_lots":    json.RawMessage(`1`),
+				"price":       json.RawMessage(`700000`),
+				"reduce_only": json.RawMessage(`true`),
+			}},
+		}
+		for _, c := range calls {
+			if v := gate.Admit(ctx, c, acct, mkt, policy); !v.Allowed() {
+				t.Errorf("management/exit call %q was blocked under Bad+Tilt: %+v", c.Tool, v)
+			}
+		}
+	})
 }

@@ -69,7 +69,7 @@ func TestAmbiguousMakerFillIsCheckedNotRetried(t *testing.T) {
 		}
 		defer db.Close()
 		gate := guard.New(db.SQL(), src, now)
-		pv := guard.PreflightView{Version: 3, ATR15Ticks: 900}
+		pv := guard.PreflightView{Version: 3, ATR15Ticks: 900, Fees: guard.FeeSchedule{MakerBPS: 2, TakerBPS: 5}}
 		var flight guard.Preflight
 		o := guard.Order{Direction: 1, Lots: 2, Entry: 700000, Stop: 697100, Target: 710000, Leverage: 20, Kind: "post_only"}
 		if v := flight.Grant(o, pv, now()); !v.Allowed() {

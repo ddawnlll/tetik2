@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"tetik/internal/config"
 	"tetik/internal/guard"
 	"tetik/internal/learning"
 	"tetik/internal/ledger"
@@ -230,8 +231,12 @@ func (s *shadow) paperTool(ctx context.Context, call llm.ToolCall) (any, error) 
 		if arg.Target != 0 {
 			set("target", arg.Target)
 		}
-		if v := s.gate.Admit(ctx, guard.Call{Tool: guardName, Args: args}, account, market, guard.DefaultPolicy()); !v.Allowed() {
+		v := s.gate.Admit(ctx, guard.Call{Tool: guardName, Args: args}, account, market, guard.DefaultPolicy())
+		if !v.Allowed() {
 			return nil, errors.New(v.Clause)
+		}
+		if v.Qty > 0 {
+			order.Lots = v.Qty
 		}
 		now := s.now()
 		if name == "preflight" {
@@ -248,7 +253,11 @@ func (s *shadow) paperTool(ctx context.Context, call llm.ToolCall) (any, error) 
 			if now.UnixMilli()-bars[len(bars)-1].At > int64(20*time.Minute/time.Millisecond) {
 				return nil, errors.New("15m candles stale")
 			}
-			view := guard.PreflightView{Version: next.Version, ATR15Ticks: atr15(bars)}
+			fees := s.fees
+			if fees == (guard.FeeSchedule{}) {
+				fees = guard.FeeSchedule{MakerBPS: config.DefaultMakerBPS, TakerBPS: config.DefaultTakerBPS}
+			}
+			view := guard.PreflightView{Version: next.Version, ATR15Ticks: atr15(bars), Fees: fees}
 			fifteen := make([]signals.Candle, 0, len(bars))
 			for _, c := range bars {
 				fifteen = append(fifteen, signals.Candle{CloseMS: c.At, Open: c.Open, High: c.High, Low: c.Low, Close: c.Close, Volume: c.Volume, Closed: true})

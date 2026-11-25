@@ -109,7 +109,7 @@
     {
       "consecutive_losses": 0,
       "expected": {
-        "bucket": "medium",
+        "bucket": "bad",
         "reasons": [
           "sleep_deficit",
           "scorecard_weak"
@@ -336,6 +336,76 @@
       "risk_micro_usdt": 3500,
       "round_trip_fee_micro_usdt": 700,
       "stop_ticks": 9965
+    },
+    {
+      "entry_bps": 4,
+      "entry_ticks": 700000,
+      "exit_bps": 8,
+      "expected_code": "fee_to_risk_high",
+      "expected_ok": false,
+      "kind": "limit",
+      "measured": true,
+      "name": "measure_nondefault_fees_fails_where_default_passed",
+      "qty_lots": 5,
+      "risk_micro_usdt": 1225000,
+      "round_trip_fee_micro_usdt": 420000,
+      "stop_ticks": 697550
+    },
+    {
+      "entry_bps": 4,
+      "entry_ticks": 700000,
+      "exit_bps": 8,
+      "expected_code": "",
+      "expected_ok": true,
+      "kind": "limit",
+      "measured": true,
+      "name": "measure_nondefault_fees_limit_exact_ceiling",
+      "qty_lots": 5,
+      "risk_micro_usdt": 2100000,
+      "round_trip_fee_micro_usdt": 420000,
+      "stop_ticks": 695800
+    },
+    {
+      "entry_bps": 4,
+      "entry_ticks": 700000,
+      "exit_bps": 8,
+      "expected_code": "fee_to_risk_high",
+      "expected_ok": false,
+      "kind": "limit",
+      "measured": true,
+      "name": "measure_nondefault_fees_limit_one_tick_tighter",
+      "qty_lots": 5,
+      "risk_micro_usdt": 2099500,
+      "round_trip_fee_micro_usdt": 420000,
+      "stop_ticks": 695801
+    },
+    {
+      "entry_bps": 8,
+      "entry_ticks": 700000,
+      "exit_bps": 8,
+      "expected_code": "",
+      "expected_ok": true,
+      "kind": "market",
+      "measured": true,
+      "name": "measure_nondefault_fees_market_exact_ceiling",
+      "qty_lots": 5,
+      "risk_micro_usdt": 2800000,
+      "round_trip_fee_micro_usdt": 560000,
+      "stop_ticks": 694400
+    },
+    {
+      "entry_bps": 8,
+      "entry_ticks": 700000,
+      "exit_bps": 8,
+      "expected_code": "fee_to_risk_high",
+      "expected_ok": false,
+      "kind": "market",
+      "measured": true,
+      "name": "measure_nondefault_fees_market_one_tick_tighter",
+      "qty_lots": 5,
+      "risk_micro_usdt": 2799500,
+      "round_trip_fee_micro_usdt": 560000,
+      "stop_ticks": 694401
     }
   ],
   "generator": "tetik@5a54282:crates/replay/tests/dump_goldens.rs",

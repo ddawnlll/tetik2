@@ -15,6 +15,7 @@ import (
 	"github.com/pelletier/go-toml/v2"
 	"golang.org/x/sys/unix"
 	"tetik/internal/binance"
+	cfg "tetik/internal/config"
 	"tetik/internal/guard"
 	"tetik/internal/ledger"
 	"tetik/internal/llm"
@@ -205,8 +206,14 @@ func runShadow(ctx context.Context, args []string, out io.Writer) error {
 			return errors.New("paper checkpoint missing for an existing ledger")
 		}
 	}
+	fees, err := cfg.LoadFees(*config)
+	if err != nil {
+		return err
+	}
+	gate.EnableConditionGate()
 	return runLoop(ctx, time.Duration(*minutes)*time.Minute, out, &shadow{
 		paperActions: *paperActions,
+		fees:         fees,
 		db:           db, paper: &p, gate: gate, started: started, now: now, client: client, model: model, trader: string(trader), root: *root, checkpoint: checkpoint, statusPath: statePath,
 		feed: publicFeed{base: "https://fapi.binance.com", http: &http.Client{Timeout: 8 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}},
 	})
@@ -278,9 +285,13 @@ func runScenario(name string, out io.Writer) error {
 	}
 	p := paper{Wallet: 20_000_000}
 	order := guard.Order{Direction: 1, Lots: 1, Entry: 730000, Stop: 726000, Target: 738000, Leverage: 20, Kind: "market"}
+	fees, err := cfg.LoadFees("config")
+	if err != nil {
+		fees = guard.FeeSchedule{MakerBPS: cfg.DefaultMakerBPS, TakerBPS: cfg.DefaultTakerBPS}
+	}
 	var preflight guard.Preflight
 	at := time.UnixMilli(1)
-	if !preflight.Grant(order, guard.PreflightView{ATR15Ticks: 1000}, at).Allowed() || !preflight.Take(order, 0, at) {
+	if !preflight.Grant(order, guard.PreflightView{ATR15Ticks: 1000, Fees: fees}, at).Allowed() || !preflight.Take(order, 0, at) {
 		return errors.New("scenario preflight failed")
 	}
 	if err := p.enter(order, order.Entry, false); err != nil {
