@@ -1,10 +1,12 @@
 package operator
 
 import (
+	"bytes"
 	"io"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -20,6 +22,76 @@ func TestOfflineChecks(t *testing.T) {
 			t.Fatalf("%s: %v", tt.command, err)
 		}
 	}
+}
+
+func TestDoctorConditionStatus(t *testing.T) {
+	now := time.Now().UTC()
+	endMS := now.UnixMilli() - 60_000
+	startMS := endMS - 300*60_000
+
+	t.Run("good_with_sleep", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "sleep.sqlite")
+		db, err := ledger.Open(t.Context(), path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.SQL().Exec(`INSERT INTO sessions (started_ms, ended_ms, reason) VALUES (?, ?, 'sleep')`, startMS, endMS); err != nil {
+			t.Fatal(err)
+		}
+		db.Close()
+
+		var buf bytes.Buffer
+		if err := Run(t.Context(), "doctor", []string{"--config-only", "--config-dir", "../../config", "--ledger", path}, &buf); err != nil {
+			t.Fatalf("doctor: %v", err)
+		}
+		got := buf.String()
+		if !strings.Contains(got, "condition: good reasons=[scorecard_not_measured] next_entry_min=0") {
+			t.Fatalf("unexpected doctor output:\n%s", got)
+		}
+	})
+
+	t.Run("bad_without_sleep", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "nosleep.sqlite")
+		db, err := ledger.Open(t.Context(), path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		db.Close()
+
+		var buf bytes.Buffer
+		if err := Run(t.Context(), "doctor", []string{"--config-only", "--config-dir", "../../config", "--ledger", path}, &buf); err != nil {
+			t.Fatalf("doctor: %v", err)
+		}
+		got := buf.String()
+		if !strings.Contains(got, "condition: bad reasons=[sleep_not_measured,scorecard_not_measured] next_entry_min=blocked (condition_bad)") {
+			t.Fatalf("unexpected doctor output:\n%s", got)
+		}
+	})
+
+	t.Run("tilt_cooldown_wait_minutes", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "tilt.sqlite")
+		db, err := ledger.Open(t.Context(), path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.SQL().Exec(`INSERT INTO sessions (started_ms, ended_ms, reason) VALUES (?, ?, 'sleep')`, startMS, endMS); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.SQL().Exec(`INSERT INTO episodes (closed_ms, pnl_micro_usd) VALUES (?, ?), (?, ?)`,
+			now.UnixMilli()-120_000, -100_000, now.UnixMilli()-60_000, -100_000); err != nil {
+			t.Fatal(err)
+		}
+		db.Close()
+
+		var buf bytes.Buffer
+		if err := Run(t.Context(), "doctor", []string{"--config-only", "--config-dir", "../../config", "--ledger", path}, &buf); err != nil {
+			t.Fatalf("doctor: %v", err)
+		}
+		got := buf.String()
+		if !strings.Contains(got, "condition: good reasons=[scorecard_not_measured] next_entry_min=") || !strings.Contains(got, "(tilt_cooldown)") {
+			t.Fatalf("unexpected doctor output:\n%s", got)
+		}
+	})
 }
 
 func TestOwnerOpeningNeverClearsBreaker(t *testing.T) {

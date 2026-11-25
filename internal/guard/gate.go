@@ -23,13 +23,27 @@ type Evidence interface {
 // Gate serializes admission and rollover and persists the daily circuit breaker.
 // An execution host must separately serialize approval with dispatch and position changes.
 type Gate struct {
-	mu     sync.Mutex
-	db     *sql.DB
-	source Evidence
-	now    func() time.Time
-	day    int64
-	halted bool
-	fault  bool
+	mu            sync.Mutex
+	db            *sql.DB
+	source        Evidence
+	now           func() time.Time
+	day           int64
+	halted        bool
+	fault         bool
+	conditionGate bool
+	condCfg       ConditionConfig
+	tiltCfg       TiltConfig
+}
+
+// EnableConditionGate enforces ledger-backed condition and tilt checks on new
+// risk entries using config-supplied thresholds, matching Rust ActionHost::entry_gate (tetik#127).
+func (g *Gate) EnableConditionGate(cCfg ConditionConfig, tCfg TiltConfig) *Gate {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.conditionGate = true
+	g.condCfg = cCfg
+	g.tiltCfg = tCfg
+	return g
 }
 
 // New attaches to a ledger with the reference guard_state migration installed.
@@ -98,9 +112,26 @@ func (g *Gate) Admit(ctx context.Context, c Call, a Account, m Market, p Policy)
 		return deny("halted")
 	}
 	if g.db == nil {
+		if g.conditionGate && isNewRiskEntry(c, a.Position) {
+			return deny("condition_unavailable")
+		}
 		return deny("opening_balance_unavailable")
 	}
 	now := g.now()
+	var medium bool
+	if g.conditionGate && isNewRiskEntry(c, a.Position) {
+		cond, _, tilt, err := MeasureConditionAndTilt(ctx, g.db, now, g.condCfg, g.tiltCfg)
+		if err != nil {
+			return deny("condition_unavailable")
+		}
+		if cond == Bad {
+			return deny("condition_bad")
+		}
+		if !tilt.Until.IsZero() {
+			return deny("tilt_cooldown")
+		}
+		medium = cond == Medium
+	}
 	day := utcDay(now)
 	if day < g.day {
 		return deny("stale_balance")
@@ -200,5 +231,14 @@ func (g *Gate) Admit(ctx context.Context, c Call, a Account, m Market, p Policy)
 	if !fresh(at, m.At) {
 		return deny("stale_price")
 	}
-	return check(c, a, m, p)
+	v := check(c, a, m, p)
+	if v.Allowed() && medium {
+		requested := integer(c.Args["qty_lots"])
+		scaled := requested / 2
+		if scaled < 1 {
+			return deny("condition_medium_qty_too_small")
+		}
+		v.Qty = scaled
+	}
+	return v
 }

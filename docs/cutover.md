@@ -1,6 +1,56 @@
 # Go cutover checklist
 
-**Status: offline and paper only. Do not replace the Rust process.** No demo or production trading credentials are required for the offline checks. Rust acceptance evidence does not count as acceptance of this binary.
+**Status: offline and paper only. Do not replace the Rust process.** Parity with `ddawnlll/tetik` (`main` `5a54282`) is **not** complete. No demo or production trading credentials are required for the offline checks. Rust acceptance evidence does not count as acceptance of this binary.
+
+## Crate-by-crate parity table
+
+Reference: `ddawnlll/tetik` (`main` `5a54282`, 22 workspace crates). Golden fixtures are generated reproducibly by `ddawnlll/tetik` branch `goldens/g00-generator` (`0e1cb70`) and checked in under `testdata/rust/` (PR #3).
+
+| Rust crate | Go package(s) | Status | Golden fixture / proof |
+| --- | --- | --- | --- |
+| `core` | `internal/core`, `internal/fixed`, `internal/replay` | ported | `testdata/rust/core_money.json`, `testdata/rust/canonical_json.json` |
+| `config` | `internal/config`, `internal/operator` | partial | `testdata/rust/config_cases.json` (envelope + cross-file policy bounds) + `[fees]` (`maker_bps`, `taker_bps`, defaults `2`/`5` bps) from `config/tetik.toml`; full typed schemas for all 6 files absent |
+| `guard` | `internal/guard` | ported | `testdata/rust/guard_verdicts.json` (9 allow + all 37 admission/check/policy deny clauses), `testdata/rust/refusals.json` (tilt, revenge, exact condition parity after `ddawnlll/tetik#187`, ledger-backed entry gate `condition_bad`/`condition_unavailable`/`tilt_cooldown`/`condition_medium_qty_too_small`, config-fed default + non-default `4`/`8` bps fee gate) |
+| `ledger` | `internal/ledger` | ported | None yet (verified against read-only reference SQLite schema `0005` backup) |
+| `replay` | `internal/replay` | ported | `testdata/rust/replay/day1/` + `testdata/rust/replay/day1_report.json` (hash, 5 events, 5 decisions, 4 fills, net `-367`) |
+| `archive` | `internal/marketdata` | ported | None yet (verified against read-only reference archive backup: 1,900 cycles, 235 symbols) |
+| `dataset` | `internal/marketdata` | ported | None yet (Go unit tests only) |
+| `prompts` | `prompts/`, `internal/operator` | ported | None yet (`prompts-check`: 29 files, 17 templates, 8 schemas) |
+| `feed` | `internal/runtime` | partial | None yet (public BTCUSDT candles; full multi-stream/depth/liquidation parity absent) |
+| `signals` | `internal/signals` | partial | None yet (absent: per-trade order flow, CVD divergence, liquidations, order blocks) |
+| `paper` | `internal/runtime` | partial | None yet (isolated `shadow --paper-tools`; separate checkpoint format) |
+| `radar` | `internal/radar` | partial | None yet (public scan/score/replay/paper present; **radar execution absent**) |
+| `llm` | `internal/llm` | partial | None yet (bounded HTTP transport + budget accounting only) |
+| `exec` | `internal/execution`, `internal/protection`, `internal/binance` | partial | None yet (local HTTP fixtures + read-only demo checks; **signed demo entry loop absent**, live disabled) |
+| `console` | `internal/operator` | partial | None yet (read-only panels + paper controls; **full Kasa absent**) |
+| `learn` | `internal/learning` | partial | None yet (read-only recall + manual paper create/reinforce; **reviewer automation absent**) |
+| `memory` | `internal/runtime` | partial | None yet (bounded lesson recall only; full memory/compaction absent) |
+| `agent` | none | absent | Explicit failing `TestRustGoldenAbsentRefusals` (`agent/src/tools` refusals + `chased_entry`; **agent Trader loop wired to the desk absent**; condition/tilt entry gate moved to ported in `internal/guard`) |
+| `desk` | none | absent | None (multi-analyst desk orchestration absent) |
+| `sources` | none | absent | None (external source ingestion/classification/extraction absent) |
+| `chart` | none | absent | None (chart renderer not ported) |
+| `sandbox` | none | absent | None (`run_python` sandbox not ported) |
+
+**Absent today:**
+- Agent Trader loop wired to the desk
+- Reviewer automation
+- Radar execution
+- Full Kasa
+- Production watchdog ownership
+- Signed demo entry loop
+
+## Measured build and test numbers
+
+Measured on **2026-11-24** on the named host: **6-core Intel(R) Xeon(R) CPU E5-2680 v2 @ 2.80GHz, 11 GiB RAM, Linux 6.12.115+deb13.1-amd64 (oVirt RHEL VPS)**, `go1.27.3 linux/amd64`.
+
+| Metric | Go (`tetik2`) | Rust baseline (`tetik`) |
+| --- | --- | --- |
+| Cold build (`CGO_ENABLED=0 go build -trimpath -o bin/tetik ./cmd/tetik`, empty `GOCACHE`) | **98.39s** (`1m38s`) | **3m12s** (clean build on 6-core, 11 GiB VPS) |
+| Warm build (`CGO_ENABLED=0 go build -trimpath -o bin/tetik ./cmd/tetik`) | **0.75s** | n/a |
+| `GOCACHE` size (after cold build / host default with test+race cache) | **169 MiB** / **1.7 GiB** | n/a |
+| Single static binary size (`bin/tetik`) | **20,358,948 bytes (19.4 MiB)** | n/a |
+| Test time (`go test -count=1 ./...`) | **8.30s** | n/a |
+| Race test time (`go test -race -count=1 ./...`) | **39.44s** | n/a |
 
 ## Offline rehearsal
 

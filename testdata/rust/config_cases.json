@@ -1,0 +1,185 @@
+{
+  "cases": [
+    {
+      "envelope": {
+        "crash_stop_fraction_of_liq": 0.85,
+        "daily_loss_breaker_pct": 25.0,
+        "maintenance_margin_rate": null,
+        "margin_mode": "isolated",
+        "max_leverage": 20,
+        "max_price_age_ms": 3000,
+        "policy_change_requires_flat": true,
+        "position_mode": "one_way",
+        "symbol": "BTCUSDT"
+      },
+      "name": "valid_shipped",
+      "ok": true,
+      "overrides": {}
+    },
+    {
+      "envelope": {
+        "crash_stop_fraction_of_liq": 0.85,
+        "daily_loss_breaker_pct": 25.0,
+        "maintenance_margin_rate": 0.004,
+        "margin_mode": "isolated",
+        "max_leverage": 10,
+        "max_price_age_ms": 3000,
+        "policy_change_requires_flat": true,
+        "position_mode": "one_way",
+        "symbol": "BTCUSDT"
+      },
+      "name": "valid_envelope_lower_leverage_and_mmr",
+      "ok": true,
+      "overrides": {
+        "envelope.toml": "# config/envelope.toml — owner-set, read-only for the agent\nsymbol = \"BTCUSDT\"\nmargin_mode = \"isolated\"\nposition_mode = \"one_way\"\nmax_leverage = 10\ncrash_stop_fraction_of_liq = 0.85\ndaily_loss_breaker_pct = 25.0      # vs. 00:00 UTC opening balance\nmax_price_age_ms = 3000\npolicy_change_requires_flat = true\n\nmaintenance_margin_rate = 0.004\n",
+        "risk_policy.seed.toml": "# risk_policy.seed.toml — first agent-owned policy, copied to state/ on first run\nversion = 1\nrationale = \"Initial policy: small size, hard daily stop, cooldown after three losses.\"\n\n[sizing]\nrisk_per_trade_pct = 3.0\nmax_leverage = 10\n\n[limits]\ndaily_loss_pct = 12.0\npause_after_consecutive_losses = { count = 3, minutes = 90 }\n\n[[overrides]]\nwhen = \"session == 'ny_lunch'\"\nrisk_per_trade_pct = 1.5\n\n[lock]\nchange_requires = \"flat\"   # no edits while a position is open\n"
+      }
+    },
+    {
+      "error": "envelope.toml:11: unknown field `extra_field`, expected one of `symbol`, `margin_mode`, `position_mode`, `max_leverage`, `crash_stop_fraction_of_liq`, `daily_loss_breaker_pct`, `maintenance_margin_rate`, `max_price_age_ms`, `policy_change_requires_flat`",
+      "name": "reject_envelope_unknown_field",
+      "ok": false,
+      "overrides": {
+        "envelope.toml": "# config/envelope.toml — owner-set, read-only for the agent\nsymbol = \"BTCUSDT\"\nmargin_mode = \"isolated\"\nposition_mode = \"one_way\"\nmax_leverage = 20\ncrash_stop_fraction_of_liq = 0.85\ndaily_loss_breaker_pct = 25.0      # vs. 00:00 UTC opening balance\nmax_price_age_ms = 3000\npolicy_change_requires_flat = true\n\nextra_field = true\n"
+      }
+    },
+    {
+      "error": "envelope.toml:2: symbol must not be empty",
+      "name": "reject_envelope_empty_symbol",
+      "ok": false,
+      "overrides": {
+        "envelope.toml": "# config/envelope.toml — owner-set, read-only for the agent\nsymbol = \"\"\nmargin_mode = \"isolated\"\nposition_mode = \"one_way\"\nmax_leverage = 20\ncrash_stop_fraction_of_liq = 0.85\ndaily_loss_breaker_pct = 25.0      # vs. 00:00 UTC opening balance\nmax_price_age_ms = 3000\npolicy_change_requires_flat = true\n"
+      }
+    },
+    {
+      "error": "envelope.toml:2: symbol must be \"BTCUSDT\"",
+      "name": "reject_envelope_wrong_symbol",
+      "ok": false,
+      "overrides": {
+        "envelope.toml": "# config/envelope.toml — owner-set, read-only for the agent\nsymbol = \"ETHUSDT\"\nmargin_mode = \"isolated\"\nposition_mode = \"one_way\"\nmax_leverage = 20\ncrash_stop_fraction_of_liq = 0.85\ndaily_loss_breaker_pct = 25.0      # vs. 00:00 UTC opening balance\nmax_price_age_ms = 3000\npolicy_change_requires_flat = true\n"
+      }
+    },
+    {
+      "error": "envelope.toml:3: margin_mode must be \"isolated\"",
+      "name": "reject_envelope_wrong_margin_mode",
+      "ok": false,
+      "overrides": {
+        "envelope.toml": "# config/envelope.toml — owner-set, read-only for the agent\nsymbol = \"BTCUSDT\"\nmargin_mode = \"cross\"\nposition_mode = \"one_way\"\nmax_leverage = 20\ncrash_stop_fraction_of_liq = 0.85\ndaily_loss_breaker_pct = 25.0      # vs. 00:00 UTC opening balance\nmax_price_age_ms = 3000\npolicy_change_requires_flat = true\n"
+      }
+    },
+    {
+      "error": "envelope.toml:4: position_mode must be \"one_way\"",
+      "name": "reject_envelope_wrong_position_mode",
+      "ok": false,
+      "overrides": {
+        "envelope.toml": "# config/envelope.toml — owner-set, read-only for the agent\nsymbol = \"BTCUSDT\"\nmargin_mode = \"isolated\"\nposition_mode = \"hedge\"\nmax_leverage = 20\ncrash_stop_fraction_of_liq = 0.85\ndaily_loss_breaker_pct = 25.0      # vs. 00:00 UTC opening balance\nmax_price_age_ms = 3000\npolicy_change_requires_flat = true\n"
+      }
+    },
+    {
+      "error": "envelope.toml:5: max_leverage must be between 1 and 20",
+      "name": "reject_envelope_max_leverage_zero",
+      "ok": false,
+      "overrides": {
+        "envelope.toml": "# config/envelope.toml — owner-set, read-only for the agent\nsymbol = \"BTCUSDT\"\nmargin_mode = \"isolated\"\nposition_mode = \"one_way\"\nmax_leverage = 0\ncrash_stop_fraction_of_liq = 0.85\ndaily_loss_breaker_pct = 25.0      # vs. 00:00 UTC opening balance\nmax_price_age_ms = 3000\npolicy_change_requires_flat = true\n"
+      }
+    },
+    {
+      "error": "envelope.toml:5: max_leverage must be between 1 and 20",
+      "name": "reject_envelope_max_leverage_too_high",
+      "ok": false,
+      "overrides": {
+        "envelope.toml": "# config/envelope.toml — owner-set, read-only for the agent\nsymbol = \"BTCUSDT\"\nmargin_mode = \"isolated\"\nposition_mode = \"one_way\"\nmax_leverage = 21\ncrash_stop_fraction_of_liq = 0.85\ndaily_loss_breaker_pct = 25.0      # vs. 00:00 UTC opening balance\nmax_price_age_ms = 3000\npolicy_change_requires_flat = true\n"
+      }
+    },
+    {
+      "error": "envelope.toml:6: crash_stop_fraction_of_liq must be in (0, 1)",
+      "name": "reject_envelope_crash_stop_zero",
+      "ok": false,
+      "overrides": {
+        "envelope.toml": "# config/envelope.toml — owner-set, read-only for the agent\nsymbol = \"BTCUSDT\"\nmargin_mode = \"isolated\"\nposition_mode = \"one_way\"\nmax_leverage = 20\ncrash_stop_fraction_of_liq = 0.0\ndaily_loss_breaker_pct = 25.0      # vs. 00:00 UTC opening balance\nmax_price_age_ms = 3000\npolicy_change_requires_flat = true\n"
+      }
+    },
+    {
+      "error": "envelope.toml:6: crash_stop_fraction_of_liq must be in (0, 1)",
+      "name": "reject_envelope_crash_stop_one",
+      "ok": false,
+      "overrides": {
+        "envelope.toml": "# config/envelope.toml — owner-set, read-only for the agent\nsymbol = \"BTCUSDT\"\nmargin_mode = \"isolated\"\nposition_mode = \"one_way\"\nmax_leverage = 20\ncrash_stop_fraction_of_liq = 1.0\ndaily_loss_breaker_pct = 25.0      # vs. 00:00 UTC opening balance\nmax_price_age_ms = 3000\npolicy_change_requires_flat = true\n"
+      }
+    },
+    {
+      "error": "envelope.toml:7: daily_loss_breaker_pct must be in (0, 25]",
+      "name": "reject_envelope_daily_loss_zero",
+      "ok": false,
+      "overrides": {
+        "envelope.toml": "# config/envelope.toml — owner-set, read-only for the agent\nsymbol = \"BTCUSDT\"\nmargin_mode = \"isolated\"\nposition_mode = \"one_way\"\nmax_leverage = 20\ncrash_stop_fraction_of_liq = 0.85\ndaily_loss_breaker_pct = 0.0      # vs. 00:00 UTC opening balance\nmax_price_age_ms = 3000\npolicy_change_requires_flat = true\n"
+      }
+    },
+    {
+      "error": "envelope.toml:7: daily_loss_breaker_pct must be in (0, 25]",
+      "name": "reject_envelope_daily_loss_too_high",
+      "ok": false,
+      "overrides": {
+        "envelope.toml": "# config/envelope.toml — owner-set, read-only for the agent\nsymbol = \"BTCUSDT\"\nmargin_mode = \"isolated\"\nposition_mode = \"one_way\"\nmax_leverage = 20\ncrash_stop_fraction_of_liq = 0.85\ndaily_loss_breaker_pct = 25.1      # vs. 00:00 UTC opening balance\nmax_price_age_ms = 3000\npolicy_change_requires_flat = true\n"
+      }
+    },
+    {
+      "error": "envelope.toml:8: max_price_age_ms must be greater than 0",
+      "name": "reject_envelope_max_price_age_zero",
+      "ok": false,
+      "overrides": {
+        "envelope.toml": "# config/envelope.toml — owner-set, read-only for the agent\nsymbol = \"BTCUSDT\"\nmargin_mode = \"isolated\"\nposition_mode = \"one_way\"\nmax_leverage = 20\ncrash_stop_fraction_of_liq = 0.85\ndaily_loss_breaker_pct = 25.0      # vs. 00:00 UTC opening balance\nmax_price_age_ms = 0\npolicy_change_requires_flat = true\n"
+      }
+    },
+    {
+      "error": "envelope.toml:11: maintenance_margin_rate must be in (0, 1)",
+      "name": "reject_envelope_mmr_zero",
+      "ok": false,
+      "overrides": {
+        "envelope.toml": "# config/envelope.toml — owner-set, read-only for the agent\nsymbol = \"BTCUSDT\"\nmargin_mode = \"isolated\"\nposition_mode = \"one_way\"\nmax_leverage = 20\ncrash_stop_fraction_of_liq = 0.85\ndaily_loss_breaker_pct = 25.0      # vs. 00:00 UTC opening balance\nmax_price_age_ms = 3000\npolicy_change_requires_flat = true\n\nmaintenance_margin_rate = 0.0\n"
+      }
+    },
+    {
+      "error": "envelope.toml:11: maintenance_margin_rate must be in (0, 1)",
+      "name": "reject_envelope_mmr_one",
+      "ok": false,
+      "overrides": {
+        "envelope.toml": "# config/envelope.toml — owner-set, read-only for the agent\nsymbol = \"BTCUSDT\"\nmargin_mode = \"isolated\"\nposition_mode = \"one_way\"\nmax_leverage = 20\ncrash_stop_fraction_of_liq = 0.85\ndaily_loss_breaker_pct = 25.0      # vs. 00:00 UTC opening balance\nmax_price_age_ms = 3000\npolicy_change_requires_flat = true\n\nmaintenance_margin_rate = 1.0\n"
+      }
+    },
+    {
+      "error": "envelope.toml:1: TOML parse error at line 1, column 23",
+      "name": "reject_envelope_invalid_toml",
+      "ok": false,
+      "overrides": {
+        "envelope.toml": "symbol = [unterminated"
+      }
+    },
+    {
+      "error": "tetik.toml:3: symbol must match envelope.toml (BTCUSDT)",
+      "name": "reject_runtime_symbol_mismatch",
+      "ok": false,
+      "overrides": {
+        "tetik.toml": "# config/tetik.toml\n[runtime]\nsymbol = \"ETHUSDT\"\nenv = \"demo\"                       # demo | live; live requires `tetik-cli doctor` to pass\nledger_path = \"var/ledger.sqlite\"\nconsole_bind = \"127.0.0.1:8080\"   # Kasa behind SSH tunnel or reverse proxy with auth\n\n[cadence]\nheartbeat = \"1m\"                   # wake on every 1m kline close\nheartbeat_coalesce = true          # unchanged heartbeats fold into one line\nheartbeat_under_budget_pressure = \"3m\"\nmax_sleep_default = \"15m\"          # owner directive can lower it\nsession_plan_before_open = \"30m\"   # Asia 00:00, London 07:00, New York 13:30 UTC\n\n[desk]\nenabled_roles = [\"structure\", \"setup\", \"flow\", \"source\", \"news\", \"skeptic\"]\nround_timeout = \"20s\"\nmax_questions = 2\nmax_parallel = 5\nmax_rounds = 3                     # analysts, skeptic, revision\n\n[sources]\nenabled = true\n\n[gym]\nmax_parallel = 2\nprovider = \"deepseek-direct\"       # never the Go allowance\ndaily_budget_usd = 1.0\n\n[regime]\nrange_max_atr = 3.0                # range when the last N candles span less than this many ATR(15m)\nefficiency_ratio_max = 0.3         # Kaufman efficiency ratio below this means range\nedge_zone = 0.20                   # only the outer 20% of the band is tradeable in a range\n\n[stop]\nstop_floor_atr15 = 1.2             # structural stop must be at least this many ATR(15m) away\nnoise_red_above = 0.40             # stop_check above this touch probability is a red flag\n\n[condition]\nmedium_sleep_minutes = 300         # below this the score drops to medium\nbad_sleep_minutes = 240            # below this the score drops to bad\nmedium_scorecard_below = 5         # fewer passes than this means medium\nbad_scorecard_below = 3            # fewer passes than this means bad\nbad_consecutive_losses = 3         # this losing streak means bad\n\n[tilt]\ncooldown_after_stops = 2           # consecutive stops that force a cooldown\ncooldown = \"30m\"\nrevenge_window = \"15m\"             # same-zone, same-direction entry after a stop\n\n[sandbox]\ntimeout = \"5s\"                     # one Python or DuckDB run\nmemory = \"1GB\"                     # address-space ceiling for the child\n\n[preflight]\nmax_age_s = 120                    # a place_order needs a matching preflight this fresh\nmax_fee_to_risk = 0.20             # round-trip commission above this share of 1R rejects the entry\n\n[fees]\nmaker_bps = 2                      # standard user, per side; BNB discount is never used\ntaker_bps = 5\n\n[timeouts]\nstop_after_fill_s = 5              # a position without a stop for longer is closed by the watchdog\nwatchdog_poll_ms = 500             # how often the watchdog reads positions and orders\n\n[exec]\npost_only_entries = true           # limit entries must not cross; a crossing entry is refused, never taken\nmaker_timeout_s = 20               # a resting maker entry is cancelled after this long\nmaker_fallback = \"cancel\"          # cancel | taker; taker is explicit and counted as a cost event\nreconcile_on_start = true          # adopt the exchange's position and orders before the feed starts\n\n[chart]\nwidth = 1600                       # four panels, level ids at the right edge\nheight = 900\ncandles_per_panel = 120            # newest last, per panel\n\n[retry]\nattempts = 3\nbase_ms = 250\nmax_ms = 8000\njitter = true\n\n[stats]\ncost_kpi_window_days = 30            # rolling window for the gross-edge versus cost KPI\n"
+      }
+    },
+    {
+      "error": "risk_policy.seed.toml:7: max_leverage must not exceed envelope.toml (5)",
+      "name": "reject_policy_leverage_exceeds_envelope",
+      "ok": false,
+      "overrides": {
+        "envelope.toml": "# config/envelope.toml — owner-set, read-only for the agent\nsymbol = \"BTCUSDT\"\nmargin_mode = \"isolated\"\nposition_mode = \"one_way\"\nmax_leverage = 5\ncrash_stop_fraction_of_liq = 0.85\ndaily_loss_breaker_pct = 25.0      # vs. 00:00 UTC opening balance\nmax_price_age_ms = 3000\npolicy_change_requires_flat = true\n",
+        "risk_policy.seed.toml": "# risk_policy.seed.toml — first agent-owned policy, copied to state/ on first run\nversion = 1\nrationale = \"Initial policy: small size, hard daily stop, cooldown after three losses.\"\n\n[sizing]\nrisk_per_trade_pct = 3.0\nmax_leverage = 10\n\n[limits]\ndaily_loss_pct = 12.0\npause_after_consecutive_losses = { count = 3, minutes = 90 }\n\n[[overrides]]\nwhen = \"session == 'ny_lunch'\"\nrisk_per_trade_pct = 1.5\n\n[lock]\nchange_requires = \"flat\"   # no edits while a position is open\n"
+      }
+    },
+    {
+      "error": "risk_policy.seed.toml:10: daily_loss_pct must be in (0, 25]",
+      "name": "reject_policy_daily_loss_exceeds_envelope",
+      "ok": false,
+      "overrides": {
+        "risk_policy.seed.toml": "# risk_policy.seed.toml — first agent-owned policy, copied to state/ on first run\nversion = 1\nrationale = \"Initial policy: small size, hard daily stop, cooldown after three losses.\"\n\n[sizing]\nrisk_per_trade_pct = 3.0\nmax_leverage = 20\n\n[limits]\ndaily_loss_pct = 30.0\npause_after_consecutive_losses = { count = 3, minutes = 90 }\n\n[[overrides]]\nwhen = \"session == 'ny_lunch'\"\nrisk_per_trade_pct = 1.5\n\n[lock]\nchange_requires = \"flat\"   # no edits while a position is open\n"
+      }
+    }
+  ],
+  "generator": "tetik@5a54282:crates/replay/tests/dump_goldens.rs"
+}

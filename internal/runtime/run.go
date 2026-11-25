@@ -15,6 +15,7 @@ import (
 	"github.com/pelletier/go-toml/v2"
 	"golang.org/x/sys/unix"
 	"tetik/internal/binance"
+	cfg "tetik/internal/config"
 	"tetik/internal/guard"
 	"tetik/internal/ledger"
 	"tetik/internal/llm"
@@ -111,6 +112,7 @@ func runShadow(ctx context.Context, args []string, out io.Writer) error {
 	root := fs.String("dir", "", "isolated shadow state directory")
 	config := fs.String("config-dir", "config", "configuration directory")
 	prompts := fs.String("prompts-dir", "prompts", "prompt directory")
+	ledgerPath := fs.String("ledger", "", "optional SQLite ledger path for scenario condition/tilt gating")
 	paperActions := fs.Bool("paper-tools", false, "enable guarded simulated Trader actions only")
 	if err := fs.Parse(args); errors.Is(err, flag.ErrHelp) {
 		return nil
@@ -121,7 +123,7 @@ func runShadow(ctx context.Context, args []string, out io.Writer) error {
 		return errors.New("invalid shadow arguments")
 	}
 	if *scenario != "none" {
-		return runScenario(*scenario, out)
+		return runScenario(ctx, *scenario, *config, *ledgerPath, out)
 	}
 	if os.Getenv("KASA_TOKEN") == "" {
 		return errors.New("KASA_TOKEN is required")
@@ -205,8 +207,14 @@ func runShadow(ctx context.Context, args []string, out io.Writer) error {
 			return errors.New("paper checkpoint missing for an existing ledger")
 		}
 	}
+	grc, err := cfg.LoadGuardRuntime(*config)
+	if err != nil {
+		return err
+	}
+	gate.EnableConditionGate(grc.Condition, grc.Tilt)
 	return runLoop(ctx, time.Duration(*minutes)*time.Minute, out, &shadow{
 		paperActions: *paperActions,
+		fees:         grc.Fees,
 		db:           db, paper: &p, gate: gate, started: started, now: now, client: client, model: model, trader: string(trader), root: *root, checkpoint: checkpoint, statusPath: statePath,
 		feed: publicFeed{base: "https://fapi.binance.com", http: &http.Client{Timeout: 8 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}},
 	})
@@ -263,7 +271,18 @@ func modelFromConfig(dir string) (string, *llm.Client, error) {
 	return model, client, err
 }
 
-func runScenario(name string, out io.Writer) error {
+type scenarioEvidence struct {
+	wallet int64
+	at     time.Time
+}
+
+func (e scenarioEvidence) Balance(context.Context) (guard.Balance, error) {
+	return guard.Balance{Wallet: e.wallet, Observed: e.at}, nil
+}
+
+func (e scenarioEvidence) Reconstruct(context.Context) (int64, error) { return e.wallet, nil }
+
+func runScenario(ctx context.Context, name, configDir, ledgerPath string, out io.Writer) error {
 	c := candle{At: 1, Open: 730000, High: 739000, Low: 725000, Close: 730000}
 	switch name {
 	case "entry-tp":
@@ -278,9 +297,98 @@ func runScenario(name string, out io.Writer) error {
 	}
 	p := paper{Wallet: 20_000_000}
 	order := guard.Order{Direction: 1, Lots: 1, Entry: 730000, Stop: 726000, Target: 738000, Leverage: 20, Kind: "market"}
+	grc, err := cfg.LoadGuardRuntime(configDir)
+	if err != nil {
+		if ledgerPath != "" {
+			return err
+		}
+		grc = cfg.GuardRuntimeConfig{
+			Fees:      cfg.DefaultFees(),
+			Condition: cfg.DefaultConditionConfig(),
+			Tilt:      cfg.DefaultTiltConfig(),
+		}
+	}
+	if ledgerPath != "" {
+		db, err := ledger.Open(ctx, ledgerPath)
+		if err != nil {
+			return err
+		}
+		defer db.Close()
+		now := time.Now().UTC()
+		cond, reasons, _, err := guard.MeasureConditionAndTilt(ctx, db.SQL(), now, grc.Condition, grc.Tilt)
+		if err != nil {
+			return err
+		}
+		if reasons == nil {
+			reasons = []string{}
+		}
+		gate := guard.New(db.SQL(), scenarioEvidence{wallet: p.Wallet, at: now}, func() time.Time { return now }).
+			EnableConditionGate(grc.Condition, grc.Tilt)
+		call := guard.Call{
+			Tool: "place_order",
+			Args: map[string]json.RawMessage{
+				"symbol":   json.RawMessage(`"BTCUSDT"`),
+				"side":     json.RawMessage(`"buy"`),
+				"qty_lots": json.RawMessage(`1`),
+				"price":    json.RawMessage(`730000`),
+				"stop":     json.RawMessage(`726000`),
+				"leverage": json.RawMessage(`20`),
+			},
+		}
+		v := gate.Admit(ctx, call, guard.Account{Balance: p.Wallet}, guard.Market{Last: 730000, Mark: 730000, Bid: 729999, Ask: 730001, At: now}, guard.DefaultPolicy())
+		if !v.Allowed() {
+			e := json.NewEncoder(out)
+			e.SetIndent("", "  ")
+			return e.Encode(map[string]any{
+				"mode":                    "shadow",
+				"scenario":                name,
+				"signed_endpoints":        0,
+				"entry_admitted":          false,
+				"refusal_clause":          v.Clause,
+				"condition":               cond.String(),
+				"condition_reasons":       reasons,
+				"paper_fills":             0,
+				"wallet_micro_usdt":       p.Wallet,
+				"realized_pnl_micro_usdt": 0,
+				"fees_paid_micro_usdt":    0,
+				"open_position_lots":      0,
+			})
+		}
+		if v.Qty > 0 {
+			order.Lots = v.Qty
+		}
+		var preflight guard.Preflight
+		if !preflight.Grant(order, guard.PreflightView{ATR15Ticks: 1000, Fees: grc.Fees}, now).Allowed() || !preflight.Take(order, 0, now) {
+			return errors.New("scenario preflight failed")
+		}
+		if err := p.enter(order, order.Entry, false); err != nil {
+			return err
+		}
+		if err := p.apply(c); err != nil {
+			return err
+		}
+		if p.Position != nil || p.Fills != 2 {
+			return errors.New("scenario did not flatten")
+		}
+		e := json.NewEncoder(out)
+		e.SetIndent("", "  ")
+		return e.Encode(map[string]any{
+			"mode":                    "shadow",
+			"scenario":                name,
+			"signed_endpoints":        0,
+			"entry_admitted":          true,
+			"condition":               cond.String(),
+			"condition_reasons":       reasons,
+			"paper_fills":             p.Fills,
+			"wallet_micro_usdt":       p.Wallet,
+			"realized_pnl_micro_usdt": p.Realized,
+			"fees_paid_micro_usdt":    p.Fees,
+			"open_position_lots":      0,
+		})
+	}
 	var preflight guard.Preflight
 	at := time.UnixMilli(1)
-	if !preflight.Grant(order, guard.PreflightView{ATR15Ticks: 1000}, at).Allowed() || !preflight.Take(order, 0, at) {
+	if !preflight.Grant(order, guard.PreflightView{ATR15Ticks: 1000, Fees: grc.Fees}, at).Allowed() || !preflight.Take(order, 0, at) {
 		return errors.New("scenario preflight failed")
 	}
 	if err := p.enter(order, order.Entry, false); err != nil {
