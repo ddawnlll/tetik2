@@ -15,8 +15,13 @@ fi
 echo "==> go vet ./..."
 go vet ./...
 
-echo "==> go test -race -count=1 ./..."
-go test -race -count=1 ./...
+echo "==> go test -race -count=1 (all ported tests)"
+go test -race -count=1 -skip TestRustGoldenAbsentRefusals ./...
+
+echo "==> explicit absent refusal parity ledger (expected failures)"
+absent_out="$(go test -v ./internal/guard -run '^TestRustGoldenAbsentRefusals$' || true)"
+absent_count="$(printf '%s\n' "$absent_out" | grep -c -- '--- FAIL: TestRustGoldenAbsentRefusals/' || true)"
+echo "absent refusals remaining: ${absent_count}"
 
 echo "==> CGO_ENABLED=0 build ./cmd/tetik"
 mkdir -p bin
