@@ -150,6 +150,113 @@
       "requested_lots": 5
     }
   ],
+  "custom_thresholds": {
+    "condition_cases": [
+      {
+        "consecutive_losses": 0,
+        "expected": {
+          "bucket": "medium",
+          "reasons": [
+            "sleep_deficit"
+          ]
+        },
+        "name": "custom_sleep_320_medium",
+        "scorecard_passed": 6,
+        "slept_minutes": 320
+      },
+      {
+        "consecutive_losses": 0,
+        "expected": {
+          "bucket": "bad",
+          "reasons": [
+            "scorecard_weak"
+          ]
+        },
+        "name": "custom_scorecard_3_bad",
+        "scorecard_passed": 3,
+        "slept_minutes": 400
+      },
+      {
+        "consecutive_losses": 2,
+        "expected": {
+          "bucket": "bad",
+          "reasons": [
+            "losing_streak"
+          ]
+        },
+        "name": "custom_two_losses_bad",
+        "scorecard_passed": 6,
+        "slept_minutes": 400
+      }
+    ],
+    "condition_config": {
+      "bad_consecutive_losses": 2,
+      "bad_scorecard_below": 4,
+      "bad_sleep_minutes": 180,
+      "medium_scorecard_below": 6,
+      "medium_sleep_minutes": 360
+    },
+    "revenge_case": {
+      "entry_side": "long",
+      "expected": true,
+      "name": "custom_revenge_18m_inside_20m_window",
+      "now_ms": 1760001080000,
+      "price_ticks": 700250,
+      "stop_side": "long",
+      "stopped_at_ms": 1760000000000,
+      "zone_high": 700500,
+      "zone_low": 700000
+    },
+    "tilt_cases": [
+      {
+        "expected": {
+          "entry_clause": "",
+          "state": "warn",
+          "until_ms": null
+        },
+        "name": "custom_two_losses_warn_not_cooldown",
+        "now_ms": 1760000060000,
+        "outcomes": [
+          {
+            "closed_ms": 1759999940000,
+            "net_micro_usdt": -100000
+          },
+          {
+            "closed_ms": 1760000000000,
+            "net_micro_usdt": -200000
+          }
+        ]
+      },
+      {
+        "expected": {
+          "entry_clause": "tilt_cooldown",
+          "state": "cooldown",
+          "until_ms": 1760002700000
+        },
+        "name": "custom_three_losses_active_at_35m",
+        "now_ms": 1760002100000,
+        "outcomes": [
+          {
+            "closed_ms": 1759999880000,
+            "net_micro_usdt": -100000
+          },
+          {
+            "closed_ms": 1759999940000,
+            "net_micro_usdt": -150000
+          },
+          {
+            "closed_ms": 1760000000000,
+            "net_micro_usdt": -200000
+          }
+        ]
+      }
+    ],
+    "tilt_config": {
+      "cooldown_after_stops": 3,
+      "cooldown_ms": 2700000,
+      "revenge_window_ms": 1200000
+    }
+  },
   "fee_gate_direct_cases": [
     {
       "expected_code": "",

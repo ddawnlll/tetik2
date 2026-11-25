@@ -1,0 +1,174 @@
+package config
+
+import (
+	"errors"
+	"math"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/pelletier/go-toml/v2"
+	"tetik/internal/guard"
+)
+
+// DefaultConditionConfig matches Rust crates/config/src/runtime.rs ConditionCfg::default.
+func DefaultConditionConfig() guard.ConditionConfig {
+	return guard.ConditionConfig{
+		MediumSleepMinutes:   300,
+		BadSleepMinutes:      240,
+		MediumScorecardBelow: 5,
+		BadScorecardBelow:    3,
+		BadConsecutiveLosses: 3,
+	}
+}
+
+// DefaultTiltConfig matches Rust crates/config/src/runtime.rs TiltCfg::default.
+func DefaultTiltConfig() guard.TiltConfig {
+	return guard.TiltConfig{
+		CooldownAfterStops: 2,
+		Cooldown:           30 * time.Minute,
+		RevengeWindow:      15 * time.Minute,
+	}
+}
+
+// DefaultFees matches Rust crates/config/src/runtime.rs FeesCfg::default.
+func DefaultFees() guard.FeeSchedule {
+	return guard.FeeSchedule{
+		MakerBPS: DefaultMakerBPS,
+		TakerBPS: DefaultTakerBPS,
+	}
+}
+
+// GuardRuntimeConfig bundles [fees], [condition], and [tilt] settings loaded from tetik.toml.
+type GuardRuntimeConfig struct {
+	Fees      guard.FeeSchedule
+	Condition guard.ConditionConfig
+	Tilt      guard.TiltConfig
+}
+
+type rawGuardRuntimeFile struct {
+	Fees *struct {
+		MakerBPS *int64 `toml:"maker_bps"`
+		TakerBPS *int64 `toml:"taker_bps"`
+	} `toml:"fees"`
+	Condition *struct {
+		MediumSleepMinutes   *int64 `toml:"medium_sleep_minutes"`
+		BadSleepMinutes      *int64 `toml:"bad_sleep_minutes"`
+		MediumScorecardBelow *int64 `toml:"medium_scorecard_below"`
+		BadScorecardBelow    *int64 `toml:"bad_scorecard_below"`
+		BadConsecutiveLosses *int64 `toml:"bad_consecutive_losses"`
+	} `toml:"condition"`
+	Tilt *struct {
+		CooldownAfterStops *int64  `toml:"cooldown_after_stops"`
+		Cooldown           *string `toml:"cooldown"`
+		RevengeWindow      *string `toml:"revenge_window"`
+	} `toml:"tilt"`
+}
+
+// LoadGuardRuntime reads and validates [fees], [condition], and [tilt] from tetik.toml in dir.
+func LoadGuardRuntime(dir string) (GuardRuntimeConfig, error) {
+	data, err := os.ReadFile(filepath.Join(dir, "tetik.toml"))
+	if err != nil {
+		return GuardRuntimeConfig{}, err
+	}
+	return ParseGuardRuntime(data)
+}
+
+// ParseGuardRuntime parses and validates [fees], [condition], and [tilt] from tetik.toml bytes,
+// matching Rust crates/config/src/runtime.rs defaults and range invariants.
+func ParseGuardRuntime(data []byte) (GuardRuntimeConfig, error) {
+	var raw rawGuardRuntimeFile
+	if err := toml.Unmarshal(data, &raw); err != nil {
+		return GuardRuntimeConfig{}, err
+	}
+	out := GuardRuntimeConfig{
+		Fees:      DefaultFees(),
+		Condition: DefaultConditionConfig(),
+		Tilt:      DefaultTiltConfig(),
+	}
+	if raw.Fees != nil {
+		if raw.Fees.MakerBPS != nil {
+			if *raw.Fees.MakerBPS < 0 || *raw.Fees.MakerBPS > 10_000 {
+				return GuardRuntimeConfig{}, errors.New("fees.maker_bps out of range")
+			}
+			out.Fees.MakerBPS = uint32(*raw.Fees.MakerBPS)
+		}
+		if raw.Fees.TakerBPS != nil {
+			if *raw.Fees.TakerBPS < 0 || *raw.Fees.TakerBPS > 10_000 {
+				return GuardRuntimeConfig{}, errors.New("fees.taker_bps out of range")
+			}
+			out.Fees.TakerBPS = uint32(*raw.Fees.TakerBPS)
+		}
+	}
+	if raw.Condition != nil {
+		if raw.Condition.MediumSleepMinutes != nil {
+			if *raw.Condition.MediumSleepMinutes < 0 || *raw.Condition.MediumSleepMinutes > math.MaxUint32 {
+				return GuardRuntimeConfig{}, errors.New("condition.medium_sleep_minutes out of range")
+			}
+			out.Condition.MediumSleepMinutes = uint32(*raw.Condition.MediumSleepMinutes)
+		}
+		if raw.Condition.BadSleepMinutes != nil {
+			if *raw.Condition.BadSleepMinutes < 0 || *raw.Condition.BadSleepMinutes > math.MaxUint32 {
+				return GuardRuntimeConfig{}, errors.New("condition.bad_sleep_minutes out of range")
+			}
+			out.Condition.BadSleepMinutes = uint32(*raw.Condition.BadSleepMinutes)
+		}
+		if raw.Condition.MediumScorecardBelow != nil {
+			if *raw.Condition.MediumScorecardBelow < 0 || *raw.Condition.MediumScorecardBelow > math.MaxUint8 {
+				return GuardRuntimeConfig{}, errors.New("condition.medium_scorecard_below out of range")
+			}
+			out.Condition.MediumScorecardBelow = uint8(*raw.Condition.MediumScorecardBelow)
+		}
+		if raw.Condition.BadScorecardBelow != nil {
+			if *raw.Condition.BadScorecardBelow < 0 || *raw.Condition.BadScorecardBelow > math.MaxUint8 {
+				return GuardRuntimeConfig{}, errors.New("condition.bad_scorecard_below out of range")
+			}
+			out.Condition.BadScorecardBelow = uint8(*raw.Condition.BadScorecardBelow)
+		}
+		if raw.Condition.BadConsecutiveLosses != nil {
+			if *raw.Condition.BadConsecutiveLosses < 0 || *raw.Condition.BadConsecutiveLosses > math.MaxUint32 {
+				return GuardRuntimeConfig{}, errors.New("condition.bad_consecutive_losses out of range")
+			}
+			out.Condition.BadConsecutiveLosses = uint32(*raw.Condition.BadConsecutiveLosses)
+		}
+	}
+	if out.Condition.BadSleepMinutes >= out.Condition.MediumSleepMinutes {
+		return GuardRuntimeConfig{}, errors.New("condition.bad_sleep_minutes must be below medium_sleep_minutes")
+	}
+	if out.Condition.BadScorecardBelow >= out.Condition.MediumScorecardBelow {
+		return GuardRuntimeConfig{}, errors.New("condition.bad_scorecard_below must be below medium_scorecard_below")
+	}
+	if out.Condition.BadConsecutiveLosses == 0 {
+		return GuardRuntimeConfig{}, errors.New("condition.bad_consecutive_losses must be at least 1")
+	}
+
+	if raw.Tilt != nil {
+		if raw.Tilt.CooldownAfterStops != nil {
+			if *raw.Tilt.CooldownAfterStops < 0 || *raw.Tilt.CooldownAfterStops > math.MaxUint32 {
+				return GuardRuntimeConfig{}, errors.New("tilt.cooldown_after_stops out of range")
+			}
+			out.Tilt.CooldownAfterStops = uint32(*raw.Tilt.CooldownAfterStops)
+		}
+		if raw.Tilt.Cooldown != nil {
+			d, err := time.ParseDuration(*raw.Tilt.Cooldown)
+			if err != nil {
+				return GuardRuntimeConfig{}, errors.New("tilt.cooldown invalid duration")
+			}
+			out.Tilt.Cooldown = d
+		}
+		if raw.Tilt.RevengeWindow != nil {
+			d, err := time.ParseDuration(*raw.Tilt.RevengeWindow)
+			if err != nil {
+				return GuardRuntimeConfig{}, errors.New("tilt.revenge_window invalid duration")
+			}
+			out.Tilt.RevengeWindow = d
+		}
+	}
+	if out.Tilt.CooldownAfterStops == 0 {
+		return GuardRuntimeConfig{}, errors.New("tilt.cooldown_after_stops must be at least 1")
+	}
+	if out.Tilt.Cooldown <= 0 || out.Tilt.RevengeWindow <= 0 {
+		return GuardRuntimeConfig{}, errors.New("tilt.cooldown and revenge_window must be greater than 0")
+	}
+	return out, nil
+}

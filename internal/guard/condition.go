@@ -13,6 +13,34 @@ const (
 	outcomeRowLimit = 20
 )
 
+// ConditionConfig holds condition-score thresholds loaded from config/tetik.toml ([condition]).
+type ConditionConfig struct {
+	MediumSleepMinutes   uint32
+	BadSleepMinutes      uint32
+	MediumScorecardBelow uint8
+	BadScorecardBelow    uint8
+	BadConsecutiveLosses uint32
+}
+
+// Valid reports whether ConditionConfig satisfies the Rust runtime.rs invariants.
+func (c ConditionConfig) Valid() bool {
+	return c.BadSleepMinutes < c.MediumSleepMinutes &&
+		c.BadScorecardBelow < c.MediumScorecardBelow &&
+		c.BadConsecutiveLosses >= 1
+}
+
+// TiltConfig holds tilt-protection thresholds loaded from config/tetik.toml ([tilt]).
+type TiltConfig struct {
+	CooldownAfterStops uint32
+	Cooldown           time.Duration
+	RevengeWindow      time.Duration
+}
+
+// Valid reports whether TiltConfig satisfies the Rust runtime.rs invariants.
+func (t TiltConfig) Valid() bool {
+	return t.CooldownAfterStops >= 1 && t.Cooldown > 0 && t.RevengeWindow > 0
+}
+
 // Condition is the maximum pressure implied by the independently measured inputs.
 type Condition uint8
 
@@ -22,88 +50,142 @@ const (
 	Bad
 )
 
-// ConditionInputs leaves missing measurements nil rather than inventing a score.
+// String returns the canonical lowercase bucket name matching Rust Condition.
+func (c Condition) String() string {
+	switch c {
+	case Good:
+		return "good"
+	case Medium:
+		return "medium"
+	case Bad:
+		return "bad"
+	default:
+		return "unknown"
+	}
+}
+
+// ConditionInputs are measured by the ledger and harness, never reported by the agent.
 type ConditionInputs struct {
 	SleptMinutes      *uint32
 	ScorecardPassed   *uint8
 	ConsecutiveLosses uint32
 }
 
-// ScoreCondition evaluates the reference condition thresholds and explains missing inputs.
-func ScoreCondition(in ConditionInputs) (Condition, []string) {
+// ScoreCondition applies the configured thresholds monotonically.
+func ScoreCondition(in ConditionInputs, cfg ConditionConfig) (Condition, []string) {
+	if !cfg.Valid() {
+		return Bad, []string{"condition_config_invalid"}
+	}
 	bucket := Good
 	var reasons []string
 	switch {
 	case in.SleptMinutes == nil:
 		bucket = Bad
 		reasons = append(reasons, "sleep_not_measured")
-	case *in.SleptMinutes < 240:
+	case *in.SleptMinutes < cfg.BadSleepMinutes:
 		bucket = Bad
 		reasons = append(reasons, "sleep_deficit")
-	case *in.SleptMinutes < 300:
-		bucket = Medium
+	case *in.SleptMinutes < cfg.MediumSleepMinutes:
+		bucket = max(bucket, Medium)
 		reasons = append(reasons, "sleep_deficit")
 	}
 	switch {
 	case in.ScorecardPassed == nil:
 		reasons = append(reasons, "scorecard_not_measured")
-	case *in.ScorecardPassed < 3:
+	case *in.ScorecardPassed < cfg.BadScorecardBelow:
 		bucket = Bad
 		reasons = append(reasons, "scorecard_weak")
-	case *in.ScorecardPassed < 5:
+	case *in.ScorecardPassed < cfg.MediumScorecardBelow:
 		bucket = max(bucket, Medium)
 		reasons = append(reasons, "scorecard_weak")
 	}
-	if in.ConsecutiveLosses >= 3 {
+	if in.ConsecutiveLosses >= cfg.BadConsecutiveLosses {
 		bucket = Bad
 		reasons = append(reasons, "losing_streak")
 	}
 	return bucket, reasons
 }
 
-// Outcome is a closed episode, fees included.
+// Outcome is a closed episode from the ledger, ordered oldest to newest.
 type Outcome struct {
 	Closed       time.Time
 	NetMicroUSDT int64
 }
 
-// Tilt describes the warning or cooldown from consecutive losing episodes.
+// Tilt reports whether recent losses require a warning or a cooldown.
 type Tilt struct {
 	Warning bool
 	Until   time.Time
 }
 
-// ScoreTilt evaluates outcomes supplied oldest to newest.
-func ScoreTilt(outcomes []Outcome, now time.Time) Tilt {
-	if len(outcomes) == 0 || outcomes[len(outcomes)-1].NetMicroUSDT >= 0 {
+// ScoreTilt evaluates the configured losing-streak cooldown from closed outcomes.
+func ScoreTilt(outcomes []Outcome, now time.Time, cfg TiltConfig) Tilt {
+	if !cfg.Valid() {
 		return Tilt{}
 	}
-	if len(outcomes) == 1 || outcomes[len(outcomes)-2].NetMicroUSDT >= 0 {
-		return Tilt{Warning: true}
+	var streak uint32
+	var newest time.Time
+	for i := len(outcomes) - 1; i >= 0; i-- {
+		if outcomes[i].NetMicroUSDT >= 0 {
+			break
+		}
+		streak++
+		if newest.IsZero() {
+			newest = outcomes[i].Closed
+		}
 	}
-	until := outcomes[len(outcomes)-1].Closed.Add(30 * time.Minute)
-	if now.Before(until) {
-		return Tilt{Until: until}
+	if streak == 0 {
+		return Tilt{}
 	}
-	return Tilt{}
+	if streak >= cfg.CooldownAfterStops {
+		if until := newest.Add(cfg.Cooldown); now.Before(until) {
+			return Tilt{Until: until}
+		}
+		return Tilt{}
+	}
+	return Tilt{Warning: true}
 }
 
-// StopRecord describes the zone of a stopped-out episode.
+// StopRecord is the last stopped-out trade for revenge-entry labeling.
 type StopRecord struct {
-	Direction, Low, High int64
-	At                   time.Time
+	Direction int64
+	Low, High int64
+	At        time.Time
 }
 
-// IsRevenge labels repeating the stopped direction and zone during the next 15 minutes.
-func IsRevenge(s StopRecord, direction, price int64, now time.Time) bool {
-	return s.Direction == direction && !now.Before(s.At) && now.Sub(s.At) <= 15*time.Minute && price >= min(s.Low, s.High) && price <= max(s.Low, s.High)
+// IsRevenge labels repeating the stopped direction and zone during the configured revenge window.
+func IsRevenge(s StopRecord, direction, price int64, now time.Time, cfg TiltConfig) bool {
+	if !cfg.Valid() {
+		return false
+	}
+	return s.Direction == direction && !now.Before(s.At) && now.Sub(s.At) <= cfg.RevengeWindow && price >= min(s.Low, s.High) && price <= max(s.Low, s.High)
+}
+
+// NextEntryWaitMinutes returns the minutes until a new entry is allowed (0 if allowed now,
+// positive ceiling minutes if in tilt cooldown, or -1 if blocked by Condition::Bad) and the blocking clause.
+func NextEntryWaitMinutes(cond Condition, tilt Tilt, now time.Time) (int64, string) {
+	if cond == Bad {
+		return -1, "condition_bad"
+	}
+	if !tilt.Until.IsZero() && now.Before(tilt.Until) {
+		rem := tilt.Until.Sub(now)
+		mins := int64((rem + time.Minute - 1) / time.Minute)
+		if mins < 1 {
+			mins = 1
+		}
+		return mins, "tilt_cooldown"
+	}
+	return 0, ""
 }
 
 // MeasureConditionAndTilt reads sleep sessions and closed episode outcomes from
-// the SQLite ledger and evaluates Condition and Tilt, matching Rust agent::condition.
-func MeasureConditionAndTilt(ctx context.Context, db *sql.DB, now time.Time) (Condition, Tilt, error) {
+// the SQLite ledger and evaluates Condition and Tilt using configured thresholds.
+func MeasureConditionAndTilt(ctx context.Context, db *sql.DB, now time.Time, cCfg ConditionConfig, tCfg TiltConfig) (Condition, []string, Tilt, error) {
 	if db == nil {
-		return Bad, Tilt{}, errors.New("condition ledger unavailable")
+		return Bad, nil, Tilt{}, errors.New("condition ledger unavailable")
+	}
+	if !cCfg.Valid() || !tCfg.Valid() {
+		return Bad, nil, Tilt{}, errors.New("condition/tilt config invalid")
 	}
 	endMS := now.UnixMilli()
 	startMS := endMS - sleepWindowMS
@@ -116,7 +198,7 @@ func MeasureConditionAndTilt(ctx context.Context, db *sql.DB, now time.Time) (Co
 		  AND ended_ms > ? AND started_ms < ?`,
 		endMS, startMS, startMS, endMS,
 	).Scan(&sleepCount, &overlapMS); err != nil {
-		return Bad, Tilt{}, err
+		return Bad, nil, Tilt{}, err
 	}
 	var slept *uint32
 	if sleepCount > 0 {
@@ -138,7 +220,7 @@ func MeasureConditionAndTilt(ctx context.Context, db *sql.DB, now time.Time) (Co
 		ORDER BY closed_ms DESC, id DESC
 		LIMIT ?`, outcomeRowLimit)
 	if err != nil {
-		return Bad, Tilt{}, err
+		return Bad, nil, Tilt{}, err
 	}
 	defer rows.Close()
 
@@ -146,7 +228,7 @@ func MeasureConditionAndTilt(ctx context.Context, db *sql.DB, now time.Time) (Co
 	for rows.Next() {
 		var pnl, closedMS int64
 		if err := rows.Scan(&pnl, &closedMS); err != nil {
-			return Bad, Tilt{}, err
+			return Bad, nil, Tilt{}, err
 		}
 		outcomes = append(outcomes, Outcome{
 			Closed:       time.UnixMilli(closedMS),
@@ -154,7 +236,7 @@ func MeasureConditionAndTilt(ctx context.Context, db *sql.DB, now time.Time) (Co
 		})
 	}
 	if err := rows.Err(); err != nil {
-		return Bad, Tilt{}, err
+		return Bad, nil, Tilt{}, err
 	}
 	for i, j := 0, len(outcomes)-1; i < j; i, j = i+1, j-1 {
 		outcomes[i], outcomes[j] = outcomes[j], outcomes[i]
@@ -167,13 +249,13 @@ func MeasureConditionAndTilt(ctx context.Context, db *sql.DB, now time.Time) (Co
 		}
 		losses++
 	}
-	bucket, _ := ScoreCondition(ConditionInputs{
+	bucket, reasons := ScoreCondition(ConditionInputs{
 		SleptMinutes:      slept,
 		ScorecardPassed:   nil,
 		ConsecutiveLosses: losses,
-	})
-	tilt := ScoreTilt(outcomes, now)
-	return bucket, tilt, nil
+	}, cCfg)
+	tilt := ScoreTilt(outcomes, now, tCfg)
+	return bucket, reasons, tilt, nil
 }
 
 func isNewRiskEntry(c Call, position int64) bool {

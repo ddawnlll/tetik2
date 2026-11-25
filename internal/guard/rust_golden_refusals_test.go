@@ -58,6 +58,54 @@ type refusalsGoldenFile struct {
 		ExpectedClause     string `json:"expected_clause"`
 		ExpectedScaledLots int64  `json:"expected_scaled_lots"`
 	} `json:"condition_medium_qty_cases"`
+	CustomThresholds struct {
+		ConditionConfig struct {
+			MediumSleepMinutes   uint32 `json:"medium_sleep_minutes"`
+			BadSleepMinutes      uint32 `json:"bad_sleep_minutes"`
+			MediumScorecardBelow uint8  `json:"medium_scorecard_below"`
+			BadScorecardBelow    uint8  `json:"bad_scorecard_below"`
+			BadConsecutiveLosses uint32 `json:"bad_consecutive_losses"`
+		} `json:"condition_config"`
+		TiltConfig struct {
+			CooldownAfterStops uint32 `json:"cooldown_after_stops"`
+			CooldownMS         int64  `json:"cooldown_ms"`
+			RevengeWindowMS    int64  `json:"revenge_window_ms"`
+		} `json:"tilt_config"`
+		ConditionCases []struct {
+			Name              string  `json:"name"`
+			SleptMinutes      *uint32 `json:"slept_minutes"`
+			ScorecardPassed   *uint8  `json:"scorecard_passed"`
+			ConsecutiveLosses uint32  `json:"consecutive_losses"`
+			Expected          struct {
+				Bucket  string   `json:"bucket"`
+				Reasons []string `json:"reasons"`
+			} `json:"expected"`
+		} `json:"condition_cases"`
+		TiltCases []struct {
+			Name     string `json:"name"`
+			Outcomes []struct {
+				ClosedMS     int64 `json:"closed_ms"`
+				NetMicroUSDT int64 `json:"net_micro_usdt"`
+			} `json:"outcomes"`
+			NowMS    int64 `json:"now_ms"`
+			Expected struct {
+				State       string `json:"state"`
+				UntilMS     *int64 `json:"until_ms"`
+				EntryClause string `json:"entry_clause"`
+			} `json:"expected"`
+		} `json:"tilt_cases"`
+		RevengeCase struct {
+			Name        string `json:"name"`
+			StopSide    string `json:"stop_side"`
+			ZoneLow     int64  `json:"zone_low"`
+			ZoneHigh    int64  `json:"zone_high"`
+			StoppedAtMS int64  `json:"stopped_at_ms"`
+			EntrySide   string `json:"entry_side"`
+			PriceTicks  int64  `json:"price_ticks"`
+			NowMS       int64  `json:"now_ms"`
+			Expected    bool   `json:"expected"`
+		} `json:"revenge_case"`
+	} `json:"custom_thresholds"`
 	FeeGateDirectCases []struct {
 		Name          string `json:"name"`
 		FeeMicroUSDT  int64  `json:"fee_micro_usdt"`
@@ -112,8 +160,27 @@ func parseGoldenFloat(s string) float64 {
 	}
 }
 
+func testDefaultConditionConfig() ConditionConfig {
+	return ConditionConfig{
+		MediumSleepMinutes:   300,
+		BadSleepMinutes:      240,
+		MediumScorecardBelow: 5,
+		BadScorecardBelow:    3,
+		BadConsecutiveLosses: 3,
+	}
+}
+
+func testDefaultTiltConfig() TiltConfig {
+	return TiltConfig{
+		CooldownAfterStops: 2,
+		Cooldown:           30 * time.Minute,
+		RevengeWindow:      15 * time.Minute,
+	}
+}
+
 func TestRustGoldenTiltAndRevenge(t *testing.T) {
 	g := loadRefusalsGolden(t)
+	tCfg := testDefaultTiltConfig()
 	for _, tc := range g.TiltCases {
 		t.Run(tc.Name, func(t *testing.T) {
 			outcomes := make([]Outcome, 0, len(tc.Outcomes))
@@ -123,7 +190,7 @@ func TestRustGoldenTiltAndRevenge(t *testing.T) {
 					NetMicroUSDT: o.NetMicroUSDT,
 				})
 			}
-			got := ScoreTilt(outcomes, time.UnixMilli(tc.NowMS))
+			got := ScoreTilt(outcomes, time.UnixMilli(tc.NowMS), tCfg)
 			var state string
 			var until *int64
 			switch {
@@ -159,7 +226,7 @@ func TestRustGoldenTiltAndRevenge(t *testing.T) {
 				High:      tc.ZoneHigh,
 				At:        time.UnixMilli(tc.StoppedAtMS),
 			}
-			got := IsRevenge(stop, sideDir(tc.EntrySide), tc.PriceTicks, time.UnixMilli(tc.NowMS))
+			got := IsRevenge(stop, sideDir(tc.EntrySide), tc.PriceTicks, time.UnixMilli(tc.NowMS), tCfg)
 			if got != tc.Expected {
 				t.Errorf("IsRevenge = %v, want %v", got, tc.Expected)
 			}
@@ -169,25 +236,14 @@ func TestRustGoldenTiltAndRevenge(t *testing.T) {
 
 func TestRustGoldenCondition(t *testing.T) {
 	g := loadRefusalsGolden(t)
-	bucketName := func(c Condition) string {
-		switch c {
-		case Good:
-			return "good"
-		case Medium:
-			return "medium"
-		case Bad:
-			return "bad"
-		default:
-			return "unknown"
-		}
-	}
+	cCfg := testDefaultConditionConfig()
 	for _, tc := range g.ConditionCases {
 		t.Run(tc.Name, func(t *testing.T) {
 			gotBucket, gotReasons := ScoreCondition(ConditionInputs{
 				SleptMinutes:      tc.SleptMinutes,
 				ScorecardPassed:   tc.ScorecardPassed,
 				ConsecutiveLosses: tc.ConsecutiveLosses,
-			})
+			}, cCfg)
 			if gotReasons == nil {
 				gotReasons = []string{}
 			}
@@ -198,11 +254,87 @@ func TestRustGoldenCondition(t *testing.T) {
 			if !reflect.DeepEqual(gotReasons, wantReasons) {
 				t.Errorf("ScoreCondition reasons = %v, want %v", gotReasons, wantReasons)
 			}
-			if bucketName(gotBucket) != tc.Expected.Bucket {
-				t.Errorf("ScoreCondition bucket = %q, want %q", bucketName(gotBucket), tc.Expected.Bucket)
+			if gotBucket.String() != tc.Expected.Bucket {
+				t.Errorf("ScoreCondition bucket = %q, want %q", gotBucket.String(), tc.Expected.Bucket)
 			}
 		})
 	}
+}
+
+func TestRustGoldenCustomThresholds(t *testing.T) {
+	g := loadRefusalsGolden(t)
+	ct := g.CustomThresholds
+	cCfg := ConditionConfig{
+		MediumSleepMinutes:   ct.ConditionConfig.MediumSleepMinutes,
+		BadSleepMinutes:      ct.ConditionConfig.BadSleepMinutes,
+		MediumScorecardBelow: ct.ConditionConfig.MediumScorecardBelow,
+		BadScorecardBelow:    ct.ConditionConfig.BadScorecardBelow,
+		BadConsecutiveLosses: ct.ConditionConfig.BadConsecutiveLosses,
+	}
+	tCfg := TiltConfig{
+		CooldownAfterStops: ct.TiltConfig.CooldownAfterStops,
+		Cooldown:           time.Duration(ct.TiltConfig.CooldownMS) * time.Millisecond,
+		RevengeWindow:      time.Duration(ct.TiltConfig.RevengeWindowMS) * time.Millisecond,
+	}
+	for _, tc := range ct.ConditionCases {
+		t.Run(tc.Name, func(t *testing.T) {
+			gotBucket, gotReasons := ScoreCondition(ConditionInputs{
+				SleptMinutes:      tc.SleptMinutes,
+				ScorecardPassed:   tc.ScorecardPassed,
+				ConsecutiveLosses: tc.ConsecutiveLosses,
+			}, cCfg)
+			if gotReasons == nil {
+				gotReasons = []string{}
+			}
+			wantReasons := tc.Expected.Reasons
+			if wantReasons == nil {
+				wantReasons = []string{}
+			}
+			if gotBucket.String() != tc.Expected.Bucket {
+				t.Errorf("bucket = %q, want %q", gotBucket.String(), tc.Expected.Bucket)
+			}
+			if !reflect.DeepEqual(gotReasons, wantReasons) {
+				t.Errorf("reasons = %v, want %v", gotReasons, wantReasons)
+			}
+		})
+	}
+	for _, tc := range ct.TiltCases {
+		t.Run(tc.Name, func(t *testing.T) {
+			outcomes := make([]Outcome, 0, len(tc.Outcomes))
+			for _, o := range tc.Outcomes {
+				outcomes = append(outcomes, Outcome{
+					Closed:       time.UnixMilli(o.ClosedMS),
+					NetMicroUSDT: o.NetMicroUSDT,
+				})
+			}
+			got := ScoreTilt(outcomes, time.UnixMilli(tc.NowMS), tCfg)
+			var state string
+			var until *int64
+			switch {
+			case !got.Until.IsZero():
+				state = "cooldown"
+				ms := got.Until.UnixMilli()
+				until = &ms
+			case got.Warning:
+				state = "warn"
+			default:
+				state = "none"
+			}
+			if state != tc.Expected.State {
+				t.Errorf("state = %q, want %q", state, tc.Expected.State)
+			}
+			if (until == nil) != (tc.Expected.UntilMS == nil) || (until != nil && *until != *tc.Expected.UntilMS) {
+				t.Errorf("until_ms = %v, want %v", until, tc.Expected.UntilMS)
+			}
+		})
+	}
+	rc := ct.RevengeCase
+	t.Run(rc.Name, func(t *testing.T) {
+		stop := StopRecord{Direction: 1, Low: rc.ZoneLow, High: rc.ZoneHigh, At: time.UnixMilli(rc.StoppedAtMS)}
+		if got := IsRevenge(stop, 1, rc.PriceTicks, time.UnixMilli(rc.NowMS), tCfg); got != rc.Expected {
+			t.Errorf("IsRevenge = %v, want %v", got, rc.Expected)
+		}
+	})
 }
 
 func TestRustGoldenFeeGate(t *testing.T) {
@@ -323,8 +455,10 @@ func TestRustGoldenEntryGateConditionAndTilt(t *testing.T) {
 	ctx := context.Background()
 	policy := DefaultPolicy()
 
+	cCfg := testDefaultConditionConfig()
+	tCfg := testDefaultTiltConfig()
 	makeGate := func(db *sql.DB, now time.Time) *Gate {
-		return New(db, staticEvidence{wallet: 100_000_000, at: now}, func() time.Time { return now }).EnableConditionGate()
+		return New(db, staticEvidence{wallet: 100_000_000, at: now}, func() time.Time { return now }).EnableConditionGate(cCfg, tCfg)
 	}
 	mktAt := func(now time.Time) Market {
 		return Market{Last: 700_000, Mark: 700_000, Bid: 699_999, Ask: 700_001, At: now}
@@ -386,7 +520,7 @@ func TestRustGoldenEntryGateConditionAndTilt(t *testing.T) {
 					t.Fatalf("seed episode: %v", err)
 				}
 			}
-			cond, tilt, err := MeasureConditionAndTilt(ctx, db, now)
+			cond, _, tilt, err := MeasureConditionAndTilt(ctx, db, now, cCfg, tCfg)
 			if err != nil {
 				t.Fatalf("MeasureConditionAndTilt: %v", err)
 			}
@@ -462,6 +596,49 @@ func TestRustGoldenEntryGateConditionAndTilt(t *testing.T) {
 			if v := gate.Admit(ctx, c, acct, mkt, policy); !v.Allowed() {
 				t.Errorf("management/exit call %q was blocked under Bad+Tilt: %+v", c.Tool, v)
 			}
+		}
+	})
+}
+
+func TestNormalDayEntryAdmittedAndNoSleepDenied(t *testing.T) {
+	ctx := context.Background()
+	policy := DefaultPolicy()
+	cCfg := testDefaultConditionConfig()
+	tCfg := testDefaultTiltConfig()
+	now := time.UnixMilli(1_760_000_000_000)
+	acct := Account{Balance: 100_000_000}
+	mkt := Market{Last: 700_000, Mark: 700_000, Bid: 699_999, Ask: 700_001, At: now}
+
+	t.Run("normal_day_300m_sleep_no_losses_admitted", func(t *testing.T) {
+		db := openConditionGateDB(t)
+		seedSleepMinutes(t, db, now.UnixMilli(), 300)
+		cond, _, tilt, err := MeasureConditionAndTilt(ctx, db, now, cCfg, tCfg)
+		if err != nil {
+			t.Fatalf("MeasureConditionAndTilt: %v", err)
+		}
+		if cond != Good || !tilt.Until.IsZero() {
+			t.Fatalf("got cond=%v tilt=%+v, want Good and no cooldown", cond, tilt)
+		}
+		gate := New(db, staticEvidence{wallet: 100_000_000, at: now}, func() time.Time { return now }).EnableConditionGate(cCfg, tCfg)
+		v := gate.Admit(ctx, validEntryCall(1), acct, mkt, policy)
+		if !v.Allowed() || v.Qty != 0 {
+			t.Fatalf("normal day verdict = %+v, want allowed without qty halving", v)
+		}
+	})
+
+	t.Run("no_sleep_session_denied_condition_bad", func(t *testing.T) {
+		db := openConditionGateDB(t)
+		cond, reasons, _, err := MeasureConditionAndTilt(ctx, db, now, cCfg, tCfg)
+		if err != nil {
+			t.Fatalf("MeasureConditionAndTilt: %v", err)
+		}
+		if cond != Bad {
+			t.Fatalf("got cond=%v reasons=%v, want Bad", cond, reasons)
+		}
+		gate := New(db, staticEvidence{wallet: 100_000_000, at: now}, func() time.Time { return now }).EnableConditionGate(cCfg, tCfg)
+		v := gate.Admit(ctx, validEntryCall(1), acct, mkt, policy)
+		if v.Clause != "condition_bad" {
+			t.Fatalf("no-sleep verdict = %+v, want condition_bad (matching Rust ActionHost::entry_gate)", v)
 		}
 	})
 }

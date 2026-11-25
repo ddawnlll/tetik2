@@ -21,6 +21,7 @@ import (
 
 	"github.com/pelletier/go-toml/v2"
 	"tetik/internal/binance"
+	cfgpkg "tetik/internal/config"
 	"tetik/internal/fixed"
 	"tetik/internal/learning"
 	"tetik/internal/ledger"
@@ -160,6 +161,7 @@ func Run(ctx context.Context, command string, args []string, out io.Writer) erro
 		demo := flags.Bool("demo-readiness", false, "read-only demo clock, filters, position and protection check")
 		risk := flags.Bool("demo-risk", false, "read-only demo opening equity reconstruction")
 		dir := flags.String("config-dir", "config", "configuration directory")
+		ledgerFlag := flags.String("ledger", "", "optional SQLite ledger path for condition status")
 		if err := parse(); err != nil {
 			return help(err)
 		}
@@ -167,6 +169,10 @@ func Run(ctx context.Context, command string, args []string, out io.Writer) erro
 			return errors.New("unexpected doctor argument")
 		}
 		cfg, err := validateConfig(*dir)
+		if err != nil {
+			return err
+		}
+		grc, err := cfgpkg.LoadGuardRuntime(*dir)
 		if err != nil {
 			return err
 		}
@@ -195,8 +201,14 @@ func Run(ctx context.Context, command string, args []string, out io.Writer) erro
 		if !*only {
 			return errors.New("signed exchange readiness checks are not enabled in the Go build")
 		}
-		_, err = fmt.Fprintf(out, "config OK (%d files)\n", len(shipped))
-		return err
+		if _, err = fmt.Fprintf(out, "config OK (%d files)\n", len(shipped)); err != nil {
+			return err
+		}
+		ledgerPath := *ledgerFlag
+		if ledgerPath == "" {
+			ledgerPath = cfg.Runtime.Ledger
+		}
+		return writeDoctorCondition(ctx, out, ledgerPath, grc, time.Now().UTC())
 	case "migrate":
 		path := flags.String("db", "", "ledger SQLite path")
 		if err := parse(); err != nil {
