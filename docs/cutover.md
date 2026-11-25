@@ -9,8 +9,8 @@ Reference: `ddawnlll/tetik` (`main` `5a54282`, 22 workspace crates). Golden fixt
 | Rust crate | Go package(s) | Status | Golden fixture / proof |
 | --- | --- | --- | --- |
 | `core` | `internal/core`, `internal/fixed`, `internal/replay` | ported | `testdata/rust/core_money.json`, `testdata/rust/canonical_json.json` |
-| `config` | `internal/operator` | partial | `testdata/rust/config_cases.json` (envelope + cross-file policy bounds; full typed schemas for all 6 files absent) |
-| `guard` | `internal/guard` | ported | `testdata/rust/guard_verdicts.json` (9 allow + all 37 admission/check/policy deny clauses), `testdata/rust/refusals.json` (tilt, revenge, condition + ADR 0001, fee gate `fee_to_risk_high`/`fee_to_risk_unmeasurable`/`fee_ceiling_invalid`) |
+| `config` | `internal/config`, `internal/operator` | partial | `testdata/rust/config_cases.json` (envelope + cross-file policy bounds) + `[fees]` (`maker_bps`, `taker_bps`, defaults `2`/`5` bps) from `config/tetik.toml`; full typed schemas for all 6 files absent |
+| `guard` | `internal/guard` | ported | `testdata/rust/guard_verdicts.json` (9 allow + all 37 admission/check/policy deny clauses), `testdata/rust/refusals.json` (tilt, revenge, exact condition parity after `ddawnlll/tetik#187`, ledger-backed entry gate `condition_bad`/`condition_unavailable`/`tilt_cooldown`/`condition_medium_qty_too_small`, config-fed default + non-default `4`/`8` bps fee gate) |
 | `ledger` | `internal/ledger` | ported | None yet (verified against read-only reference SQLite schema `0005` backup) |
 | `replay` | `internal/replay` | ported | `testdata/rust/replay/day1/` + `testdata/rust/replay/day1_report.json` (hash, 5 events, 5 decisions, 4 fills, net `-367`) |
 | `archive` | `internal/marketdata` | ported | None yet (verified against read-only reference archive backup: 1,900 cycles, 235 symbols) |
@@ -25,7 +25,7 @@ Reference: `ddawnlll/tetik` (`main` `5a54282`, 22 workspace crates). Golden fixt
 | `console` | `internal/operator` | partial | None yet (read-only panels + paper controls; **full Kasa absent**) |
 | `learn` | `internal/learning` | partial | None yet (read-only recall + manual paper create/reinforce; **reviewer automation absent**) |
 | `memory` | `internal/runtime` | partial | None yet (bounded lesson recall only; full memory/compaction absent) |
-| `agent` | none | absent | Explicit failing `TestRustGoldenAbsentRefusals` (`tilt_cooldown`/`condition_bad`/`condition_unavailable`/`condition_medium_qty_too_small` entry gates, `agent/src/tools` refusals; **agent Trader loop wired to the desk absent**) |
+| `agent` | none | absent | Explicit failing `TestRustGoldenAbsentRefusals` (`agent/src/tools` refusals + `chased_entry`; **agent Trader loop wired to the desk absent**; condition/tilt entry gate moved to ported in `internal/guard`) |
 | `desk` | none | absent | None (multi-analyst desk orchestration absent) |
 | `sources` | none | absent | None (external source ingestion/classification/extraction absent) |
 | `chart` | none | absent | None (chart renderer not ported) |

@@ -14,6 +14,12 @@ type Order struct {
 	Kind                                 string
 }
 
+// FeeSchedule holds per-side commission rates in basis points, loaded from config/tetik.toml.
+type FeeSchedule struct {
+	MakerBPS uint32
+	TakerBPS uint32
+}
+
 // PreflightView is authoritative context for a proposed entry.
 type PreflightView struct {
 	Version          uint64
@@ -22,6 +28,7 @@ type PreflightView struct {
 	RangePositionPct int
 	NoTrade          bool
 	MaxLots          int64
+	Fees             FeeSchedule
 }
 
 // Preflight grants are exact, single-use, and invalidated by a state version change.
@@ -78,12 +85,15 @@ func (p *Preflight) Grant(order Order, v PreflightView, now time.Time) Verdict {
 	if order.Entry <= 0 || order.Lots <= 0 || order.Direction != 1 && order.Direction != -1 || order.Leverage < 1 || order.Leverage > MaxLeverage {
 		return deny("order_invalid")
 	}
+	if v.Fees.MakerBPS == 0 && v.Fees.TakerBPS == 0 {
+		return deny("fees_unavailable")
+	}
 	var entryBPS, exitBPS uint32
 	switch order.Kind {
 	case "limit", "post_only":
-		entryBPS, exitBPS = 2, 5
+		entryBPS, exitBPS = v.Fees.MakerBPS, v.Fees.TakerBPS
 	case "market":
-		entryBPS, exitBPS = 5, 5
+		entryBPS, exitBPS = v.Fees.TakerBPS, v.Fees.TakerBPS
 	default:
 		return deny("order_type_invalid")
 	}
