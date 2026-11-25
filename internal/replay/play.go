@@ -33,6 +33,7 @@ type Report struct {
 	LedgerHash      string `json:"ledger_hash"`
 	SkippedBytes    uint64 `json:"skipped_bytes"`
 	StoppedAt       *int64 `json:"stopped_at"`
+	Fills           uint64 `json:"-"`
 }
 
 // Play runs a strict replay over one recording directory.
@@ -166,6 +167,7 @@ func playTrace(ctx context.Context, recording string, events []Event, steps []Re
 		LedgerHash:   sha256Hex(hasher.Sum(nil)),
 		SkippedBytes: skipped,
 		StoppedAt:    stoppedAt,
+		Fills:        uint64(hashedFills),
 	}, nil
 }
 

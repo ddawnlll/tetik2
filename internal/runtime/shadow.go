@@ -34,6 +34,7 @@ type shadow struct {
 	halted                                      bool
 	paperActions                                bool
 	preflight                                   guard.Preflight
+	fees                                        guard.FeeSchedule
 	dossierCache                                map[string][]candle
 	dossier                                     *signals.Dossier
 	dossierVersion                              uint64

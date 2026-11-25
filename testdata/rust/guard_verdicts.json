@@ -1,0 +1,2449 @@
+{
+  "cases": [
+    {
+      "account": {
+        "balance_micro_usdt": 20000000,
+        "position_entry_ticks": 0,
+        "position_lots": 0,
+        "realized_today_micro_usdt": 0
+      },
+      "call": {
+        "arguments": {
+          "leverage": 10,
+          "margin_mode": "isolated",
+          "position_mode": "one_way",
+          "price": 700000,
+          "qty_lots": 2,
+          "side": "buy",
+          "stop_price": 698000,
+          "symbol": "BTCUSDT",
+          "take_profit": 705000
+        },
+        "tool": "place_order"
+      },
+      "expected": {
+        "allowed": true,
+        "clause": ""
+      },
+      "gate": {
+        "admit_ms": 1760000000000,
+        "balance_observed_ms": 1760000000000,
+        "balance_ok": true,
+        "balance_unrealized": 0,
+        "balance_wallet": 20000000,
+        "breaker_missing": false,
+        "breaker_tripped": false,
+        "day_seeded": true,
+        "halted": false,
+        "has_history": false,
+        "init_ms": 1760000000000,
+        "opening_micro_usdt": 20000000,
+        "reconstruct_ok": true,
+        "save_breaker_err": false,
+        "store_day_err": false
+      },
+      "market": {
+        "ask_ticks": 700001,
+        "at_ms": 1760000000000,
+        "bid_ticks": 699999,
+        "last_ticks": 700000,
+        "mark_ticks": 700000
+      },
+      "name": "allow_entry",
+      "policy": {
+        "daily_loss_pct": 12.0,
+        "max_leverage": 20,
+        "risk_per_trade_pct": 3.0
+      }
+    },
+    {
+      "account": {
+        "balance_micro_usdt": 20000000,
+        "position_entry_ticks": 0,
+        "position_lots": 0,
+        "realized_today_micro_usdt": 0
+      },
+      "call": {
+        "arguments": {},
+        "tool": "get_dossier"
+      },
+      "expected": {
+        "allowed": true,
+        "clause": ""
+      },
+      "gate": {
+        "admit_ms": 1760000000000,
+        "balance_observed_ms": 1760000000000,
+        "balance_ok": true,
+        "balance_unrealized": 0,
+        "balance_wallet": 20000000,
+        "breaker_missing": false,
+        "breaker_tripped": false,
+        "day_seeded": true,
+        "halted": false,
+        "has_history": false,
+        "init_ms": 1760000000000,
+        "opening_micro_usdt": 20000000,
+        "reconstruct_ok": true,
+        "save_breaker_err": false,
+        "store_day_err": false
+      },
+      "market": {
+        "ask_ticks": 700001,
+        "at_ms": 1760000000000,
+        "bid_ticks": 699999,
+        "last_ticks": 700000,
+        "mark_ticks": 700000
+      },
+      "name": "allow_passive_tool",
+      "policy": {
+        "daily_loss_pct": 12.0,
+        "max_leverage": 20,
+        "risk_per_trade_pct": 3.0
+      }
+    },
+    {
+      "account": {
+        "balance_micro_usdt": 20000000,
+        "position_entry_ticks": 0,
+        "position_lots": 0,
+        "realized_today_micro_usdt": 0
+      },
+      "call": {
+        "arguments": {
+          "order_id": "abc"
+        },
+        "tool": "cancel"
+      },
+      "expected": {
+        "allowed": true,
+        "clause": ""
+      },
+      "gate": {
+        "admit_ms": 1760000000000,
+        "balance_observed_ms": 1760000000000,
+        "balance_ok": true,
+        "balance_unrealized": 0,
+        "balance_wallet": 20000000,
+        "breaker_missing": false,
+        "breaker_tripped": false,
+        "day_seeded": true,
+        "halted": true,
+        "has_history": false,
+        "init_ms": 1760000000000,
+        "opening_micro_usdt": 20000000,
+        "reconstruct_ok": true,
+        "save_breaker_err": false,
+        "store_day_err": false
+      },
+      "market": {
+        "ask_ticks": 700001,
+        "at_ms": 1760000000000,
+        "bid_ticks": 699999,
+        "last_ticks": 700000,
+        "mark_ticks": 700000
+      },
+      "name": "allow_cancel_while_halted_flat",
+      "policy": {
+        "daily_loss_pct": 12.0,
+        "max_leverage": 20,
+        "risk_per_trade_pct": 3.0
+      }
+    },
+    {
+      "account": {
+        "balance_micro_usdt": 20000000,
+        "position_entry_ticks": 700000,
+        "position_lots": 5,
+        "realized_today_micro_usdt": 0
+      },
+      "call": {
+        "arguments": {},
+        "tool": "close"
+      },
+      "expected": {
+        "allowed": true,
+        "clause": ""
+      },
+      "gate": {
+        "admit_ms": 1760000000000,
+        "balance_observed_ms": 1760000000000,
+        "balance_ok": true,
+        "balance_unrealized": 0,
+        "balance_wallet": 20000000,
+        "breaker_missing": false,
+        "breaker_tripped": false,
+        "day_seeded": true,
+        "halted": true,
+        "has_history": false,
+        "init_ms": 1760000000000,
+        "opening_micro_usdt": 20000000,
+        "reconstruct_ok": true,
+        "save_breaker_err": false,
+        "store_day_err": false
+      },
+      "market": {
+        "ask_ticks": 700001,
+        "at_ms": 1760000000000,
+        "bid_ticks": 699999,
+        "last_ticks": 700000,
+        "mark_ticks": 700000
+      },
+      "name": "allow_close_while_halted",
+      "policy": {
+        "daily_loss_pct": 12.0,
+        "max_leverage": 20,
+        "risk_per_trade_pct": 3.0
+      }
+    },
+    {
+      "account": {
+        "balance_micro_usdt": 20000000,
+        "position_entry_ticks": 700000,
+        "position_lots": 5,
+        "realized_today_micro_usdt": 0
+      },
+      "call": {
+        "arguments": {
+          "price": 698000,
+          "side": "sell"
+        },
+        "tool": "set_stop"
+      },
+      "expected": {
+        "allowed": true,
+        "clause": ""
+      },
+      "gate": {
+        "admit_ms": 1760000000000,
+        "balance_observed_ms": 1760000000000,
+        "balance_ok": true,
+        "balance_unrealized": 0,
+        "balance_wallet": 20000000,
+        "breaker_missing": false,
+        "breaker_tripped": false,
+        "day_seeded": true,
+        "halted": true,
+        "has_history": false,
+        "init_ms": 1760000000000,
+        "opening_micro_usdt": 20000000,
+        "reconstruct_ok": true,
+        "save_breaker_err": false,
+        "store_day_err": false
+      },
+      "market": {
+        "ask_ticks": 700001,
+        "at_ms": 1760000000000,
+        "bid_ticks": 699999,
+        "last_ticks": 700000,
+        "mark_ticks": 700000
+      },
+      "name": "allow_set_stop_open_long",
+      "policy": {
+        "daily_loss_pct": 12.0,
+        "max_leverage": 20,
+        "risk_per_trade_pct": 3.0
+      }
+    },
+    {
+      "account": {
+        "balance_micro_usdt": 20000000,
+        "position_entry_ticks": 700000,
+        "position_lots": 5,
+        "realized_today_micro_usdt": 0
+      },
+      "call": {
+        "arguments": {
+          "price": 705000,
+          "side": "sell"
+        },
+        "tool": "set_target"
+      },
+      "expected": {
+        "allowed": true,
+        "clause": ""
+      },
+      "gate": {
+        "admit_ms": 1760000000000,
+        "balance_observed_ms": 1760000000000,
+        "balance_ok": true,
+        "balance_unrealized": 0,
+        "balance_wallet": 20000000,
+        "breaker_missing": false,
+        "breaker_tripped": false,
+        "day_seeded": true,
+        "halted": true,
+        "has_history": false,
+        "init_ms": 1760000000000,
+        "opening_micro_usdt": 20000000,
+        "reconstruct_ok": true,
+        "save_breaker_err": false,
+        "store_day_err": false
+      },
+      "market": {
+        "ask_ticks": 700001,
+        "at_ms": 1760000000000,
+        "bid_ticks": 699999,
+        "last_ticks": 700000,
+        "mark_ticks": 700000
+      },
+      "name": "allow_set_target_open_long",
+      "policy": {
+        "daily_loss_pct": 12.0,
+        "max_leverage": 20,
+        "risk_per_trade_pct": 3.0
+      }
+    },
+    {
+      "account": {
+        "balance_micro_usdt": 20000000,
+        "position_entry_ticks": 700000,
+        "position_lots": 5,
+        "realized_today_micro_usdt": 0
+      },
+      "call": {
+        "arguments": {
+          "qty_lots": 2,
+          "side": "sell"
+        },
+        "tool": "reduce"
+      },
+      "expected": {
+        "allowed": true,
+        "clause": ""
+      },
+      "gate": {
+        "admit_ms": 1760000000000,
+        "balance_observed_ms": 1760000000000,
+        "balance_ok": true,
+        "balance_unrealized": 0,
+        "balance_wallet": 20000000,
+        "breaker_missing": false,
+        "breaker_tripped": false,
+        "day_seeded": true,
+        "halted": true,
+        "has_history": false,
+        "init_ms": 1760000000000,
+        "opening_micro_usdt": 20000000,
+        "reconstruct_ok": true,
+        "save_breaker_err": false,
+        "store_day_err": false
+      },
+      "market": {
+        "ask_ticks": 700001,
+        "at_ms": 1760000000000,
+        "bid_ticks": 699999,
+        "last_ticks": 700000,
+        "mark_ticks": 700000
+      },
+      "name": "allow_reduce_open_long",
+      "policy": {
+        "daily_loss_pct": 12.0,
+        "max_leverage": 20,
+        "risk_per_trade_pct": 3.0
+      }
+    },
+    {
+      "account": {
+        "balance_micro_usdt": 20000000,
+        "position_entry_ticks": 700000,
+        "position_lots": 5,
+        "realized_today_micro_usdt": 0
+      },
+      "call": {
+        "arguments": {
+          "qty_lots": 2,
+          "reduce_only": true,
+          "side": "sell"
+        },
+        "tool": "place_order"
+      },
+      "expected": {
+        "allowed": true,
+        "clause": ""
+      },
+      "gate": {
+        "admit_ms": 1760000000000,
+        "balance_observed_ms": 1760000000000,
+        "balance_ok": true,
+        "balance_unrealized": 0,
+        "balance_wallet": 20000000,
+        "breaker_missing": false,
+        "breaker_tripped": false,
+        "day_seeded": true,
+        "halted": true,
+        "has_history": false,
+        "init_ms": 1760000000000,
+        "opening_micro_usdt": 20000000,
+        "reconstruct_ok": true,
+        "save_breaker_err": false,
+        "store_day_err": false
+      },
+      "market": {
+        "ask_ticks": 700001,
+        "at_ms": 1760000000000,
+        "bid_ticks": 699999,
+        "last_ticks": 700000,
+        "mark_ticks": 700000
+      },
+      "name": "allow_reduce_only_order_open_long",
+      "policy": {
+        "daily_loss_pct": 12.0,
+        "max_leverage": 20,
+        "risk_per_trade_pct": 3.0
+      }
+    },
+    {
+      "account": {
+        "balance_micro_usdt": 20000000,
+        "position_entry_ticks": 0,
+        "position_lots": 0,
+        "realized_today_micro_usdt": 0
+      },
+      "call": {
+        "arguments": {},
+        "tool": "update_risk_policy"
+      },
+      "expected": {
+        "allowed": true,
+        "clause": ""
+      },
+      "gate": {
+        "admit_ms": 1760000000000,
+        "balance_observed_ms": 1760000000000,
+        "balance_ok": true,
+        "balance_unrealized": 0,
+        "balance_wallet": 20000000,
+        "breaker_missing": false,
+        "breaker_tripped": false,
+        "day_seeded": true,
+        "halted": false,
+        "has_history": false,
+        "init_ms": 1760000000000,
+        "opening_micro_usdt": 20000000,
+        "reconstruct_ok": true,
+        "save_breaker_err": false,
+        "store_day_err": false
+      },
+      "market": {
+        "ask_ticks": 700001,
+        "at_ms": 1760000000000,
+        "bid_ticks": 699999,
+        "last_ticks": 700000,
+        "mark_ticks": 700000
+      },
+      "name": "allow_update_risk_policy_flat",
+      "policy": {
+        "daily_loss_pct": 12.0,
+        "max_leverage": 20,
+        "risk_per_trade_pct": 3.0
+      }
+    },
+    {
+      "account": {
+        "balance_micro_usdt": 20000000,
+        "position_entry_ticks": 0,
+        "position_lots": 0,
+        "realized_today_micro_usdt": 0
+      },
+      "call": {
+        "arguments": {
+          "leverage": 10,
+          "margin_mode": "isolated",
+          "position_mode": "one_way",
+          "price": 700000,
+          "qty_lots": 2,
+          "side": "buy",
+          "stop_price": 698000,
+          "symbol": "BTCUSDT",
+          "take_profit": 705000
+        },
+        "tool": "place_order"
+      },
+      "expected": {
+        "allowed": false,
+        "clause": "halted"
+      },
+      "gate": {
+        "admit_ms": 1760000000000,
+        "balance_observed_ms": 1760000000000,
+        "balance_ok": true,
+        "balance_unrealized": 0,
+        "balance_wallet": 20000000,
+        "breaker_missing": false,
+        "breaker_tripped": false,
+        "day_seeded": true,
+        "halted": true,
+        "has_history": false,
+        "init_ms": 1760000000000,
+        "opening_micro_usdt": 20000000,
+        "reconstruct_ok": true,
+        "save_breaker_err": false,
+        "store_day_err": false
+      },
+      "market": {
+        "ask_ticks": 700001,
+        "at_ms": 1760000000000,
+        "bid_ticks": 699999,
+        "last_ticks": 700000,
+        "mark_ticks": 700000
+      },
+      "name": "deny_halted",
+      "policy": {
+        "daily_loss_pct": 12.0,
+        "max_leverage": 20,
+        "risk_per_trade_pct": 3.0
+      }
+    },
+    {
+      "account": {
+        "balance_micro_usdt": 20000000,
+        "position_entry_ticks": 0,
+        "position_lots": 0,
+        "realized_today_micro_usdt": 0
+      },
+      "call": {
+        "arguments": {
+          "leverage": 10,
+          "margin_mode": "isolated",
+          "position_mode": "one_way",
+          "price": 700000,
+          "qty_lots": 2,
+          "side": "buy",
+          "stop_price": 698000,
+          "symbol": "BTCUSDT",
+          "take_profit": 705000
+        },
+        "tool": "place_order"
+      },
+      "expected": {
+        "allowed": false,
+        "clause": "opening_balance_unavailable"
+      },
+      "gate": {
+        "admit_ms": 1760000000000,
+        "balance_observed_ms": 1760000000000,
+        "balance_ok": true,
+        "balance_unrealized": 0,
+        "balance_wallet": 20000000,
+        "breaker_missing": false,
+        "breaker_tripped": false,
+        "day_seeded": true,
+        "halted": false,
+        "has_history": false,
+        "init_ms": 1760000000000,
+        "opening_micro_usdt": 20000000,
+        "reconstruct_ok": true,
+        "save_breaker_err": false,
+        "store_day_err": true
+      },
+      "market": {
+        "ask_ticks": 700001,
+        "at_ms": 1760000000000,
+        "bid_ticks": 699999,
+        "last_ticks": 700000,
+        "mark_ticks": 700000
+      },
+      "name": "deny_opening_balance_unavailable",
+      "policy": {
+        "daily_loss_pct": 12.0,
+        "max_leverage": 20,
+        "risk_per_trade_pct": 3.0
+      }
+    },
+    {
+      "account": {
+        "balance_micro_usdt": 20000000,
+        "position_entry_ticks": 0,
+        "position_lots": 0,
+        "realized_today_micro_usdt": 0
+      },
+      "call": {
+        "arguments": {
+          "leverage": 10,
+          "margin_mode": "isolated",
+          "position_mode": "one_way",
+          "price": 700000,
+          "qty_lots": 2,
+          "side": "buy",
+          "stop_price": 698000,
+          "symbol": "BTCUSDT",
+          "take_profit": 705000
+        },
+        "tool": "place_order"
+      },
+      "expected": {
+        "allowed": false,
+        "clause": "rollover_tick_missing"
+      },
+      "gate": {
+        "admit_ms": 1760086400000,
+        "balance_observed_ms": 1760086400000,
+        "balance_ok": true,
+        "balance_unrealized": 0,
+        "balance_wallet": 20000000,
+        "breaker_missing": false,
+        "breaker_tripped": false,
+        "day_seeded": false,
+        "halted": false,
+        "has_history": false,
+        "init_ms": 1760000000000,
+        "opening_micro_usdt": 20000000,
+        "reconstruct_ok": true,
+        "save_breaker_err": false,
+        "store_day_err": false
+      },
+      "market": {
+        "ask_ticks": 700001,
+        "at_ms": 1760086400000,
+        "bid_ticks": 699999,
+        "last_ticks": 700000,
+        "mark_ticks": 700000
+      },
+      "name": "deny_rollover_tick_missing",
+      "policy": {
+        "daily_loss_pct": 12.0,
+        "max_leverage": 20,
+        "risk_per_trade_pct": 3.0
+      }
+    },
+    {
+      "account": {
+        "balance_micro_usdt": 20000000,
+        "position_entry_ticks": 0,
+        "position_lots": 0,
+        "realized_today_micro_usdt": 0
+      },
+      "call": {
+        "arguments": {
+          "leverage": 10,
+          "margin_mode": "isolated",
+          "position_mode": "one_way",
+          "price": 700000,
+          "qty_lots": 2,
+          "side": "buy",
+          "stop_price": 698000,
+          "symbol": "BTCUSDT",
+          "take_profit": 705000
+        },
+        "tool": "place_order"
+      },
+      "expected": {
+        "allowed": false,
+        "clause": "balance_unavailable"
+      },
+      "gate": {
+        "admit_ms": 1760000000000,
+        "balance_observed_ms": 1760000000000,
+        "balance_ok": false,
+        "balance_unrealized": 0,
+        "balance_wallet": 20000000,
+        "breaker_missing": false,
+        "breaker_tripped": false,
+        "day_seeded": true,
+        "halted": false,
+        "has_history": false,
+        "init_ms": 1760000000000,
+        "opening_micro_usdt": 20000000,
+        "reconstruct_ok": true,
+        "save_breaker_err": false,
+        "store_day_err": false
+      },
+      "market": {
+        "ask_ticks": 700001,
+        "at_ms": 1760000000000,
+        "bid_ticks": 699999,
+        "last_ticks": 700000,
+        "mark_ticks": 700000
+      },
+      "name": "deny_balance_unavailable",
+      "policy": {
+        "daily_loss_pct": 12.0,
+        "max_leverage": 20,
+        "risk_per_trade_pct": 3.0
+      }
+    },
+    {
+      "account": {
+        "balance_micro_usdt": 20000000,
+        "position_entry_ticks": 0,
+        "position_lots": 0,
+        "realized_today_micro_usdt": 0
+      },
+      "call": {
+        "arguments": {
+          "leverage": 10,
+          "margin_mode": "isolated",
+          "position_mode": "one_way",
+          "price": 700000,
+          "qty_lots": 2,
+          "side": "buy",
+          "stop_price": 698000,
+          "symbol": "BTCUSDT",
+          "take_profit": 705000
+        },
+        "tool": "place_order"
+      },
+      "expected": {
+        "allowed": false,
+        "clause": "stale_balance"
+      },
+      "gate": {
+        "admit_ms": 1760000000000,
+        "balance_observed_ms": 1759999995000,
+        "balance_ok": true,
+        "balance_unrealized": 0,
+        "balance_wallet": 20000000,
+        "breaker_missing": false,
+        "breaker_tripped": false,
+        "day_seeded": true,
+        "halted": false,
+        "has_history": false,
+        "init_ms": 1760000000000,
+        "opening_micro_usdt": 20000000,
+        "reconstruct_ok": true,
+        "save_breaker_err": false,
+        "store_day_err": false
+      },
+      "market": {
+        "ask_ticks": 700001,
+        "at_ms": 1760000000000,
+        "bid_ticks": 699999,
+        "last_ticks": 700000,
+        "mark_ticks": 700000
+      },
+      "name": "deny_stale_balance",
+      "policy": {
+        "daily_loss_pct": 12.0,
+        "max_leverage": 20,
+        "risk_per_trade_pct": 3.0
+      }
+    },
+    {
+      "account": {
+        "balance_micro_usdt": 20000000,
+        "position_entry_ticks": 0,
+        "position_lots": 0,
+        "realized_today_micro_usdt": 0
+      },
+      "call": {
+        "arguments": {
+          "leverage": 10,
+          "margin_mode": "isolated",
+          "position_mode": "one_way",
+          "price": 700000,
+          "qty_lots": 2,
+          "side": "buy",
+          "stop_price": 698000,
+          "symbol": "BTCUSDT",
+          "take_profit": 705000
+        },
+        "tool": "place_order"
+      },
+      "expected": {
+        "allowed": false,
+        "clause": "balance_overflow"
+      },
+      "gate": {
+        "admit_ms": 1760000000000,
+        "balance_observed_ms": 1760000000000,
+        "balance_ok": true,
+        "balance_unrealized": 1,
+        "balance_wallet": 9223372036854775807,
+        "breaker_missing": false,
+        "breaker_tripped": false,
+        "day_seeded": false,
+        "halted": false,
+        "has_history": false,
+        "init_ms": 1760000000000,
+        "opening_micro_usdt": 20000000,
+        "reconstruct_ok": true,
+        "save_breaker_err": false,
+        "store_day_err": false
+      },
+      "market": {
+        "ask_ticks": 700001,
+        "at_ms": 1760000000000,
+        "bid_ticks": 699999,
+        "last_ticks": 700000,
+        "mark_ticks": 700000
+      },
+      "name": "deny_balance_overflow",
+      "policy": {
+        "daily_loss_pct": 12.0,
+        "max_leverage": 20,
+        "risk_per_trade_pct": 3.0
+      }
+    },
+    {
+      "account": {
+        "balance_micro_usdt": 20000000,
+        "position_entry_ticks": 0,
+        "position_lots": 0,
+        "realized_today_micro_usdt": 0
+      },
+      "call": {
+        "arguments": {
+          "leverage": 10,
+          "margin_mode": "isolated",
+          "position_mode": "one_way",
+          "price": 700000,
+          "qty_lots": 2,
+          "side": "buy",
+          "stop_price": 698000,
+          "symbol": "BTCUSDT",
+          "take_profit": 705000
+        },
+        "tool": "place_order"
+      },
+      "expected": {
+        "allowed": false,
+        "clause": "reconstruction_unavailable"
+      },
+      "gate": {
+        "admit_ms": 1760000000000,
+        "balance_observed_ms": 1760000000000,
+        "balance_ok": true,
+        "balance_unrealized": 0,
+        "balance_wallet": 20000000,
+        "breaker_missing": false,
+        "breaker_tripped": false,
+        "day_seeded": false,
+        "halted": false,
+        "has_history": true,
+        "init_ms": 1760000000000,
+        "opening_micro_usdt": 20000000,
+        "reconstruct_ok": false,
+        "save_breaker_err": false,
+        "store_day_err": false
+      },
+      "market": {
+        "ask_ticks": 700001,
+        "at_ms": 1760000000000,
+        "bid_ticks": 699999,
+        "last_ticks": 700000,
+        "mark_ticks": 700000
+      },
+      "name": "deny_reconstruction_unavailable",
+      "policy": {
+        "daily_loss_pct": 12.0,
+        "max_leverage": 20,
+        "risk_per_trade_pct": 3.0
+      }
+    },
+    {
+      "account": {
+        "balance_micro_usdt": 20000000,
+        "position_entry_ticks": 0,
+        "position_lots": 0,
+        "realized_today_micro_usdt": 0
+      },
+      "call": {
+        "arguments": {
+          "leverage": 10,
+          "margin_mode": "isolated",
+          "position_mode": "one_way",
+          "price": 700000,
+          "qty_lots": 2,
+          "side": "buy",
+          "stop_price": 698000,
+          "symbol": "BTCUSDT",
+          "take_profit": 705000
+        },
+        "tool": "place_order"
+      },
+      "expected": {
+        "allowed": false,
+        "clause": "breaker_store_unavailable"
+      },
+      "gate": {
+        "admit_ms": 1760000000000,
+        "balance_observed_ms": 1760000000000,
+        "balance_ok": true,
+        "balance_unrealized": 0,
+        "balance_wallet": 14000000,
+        "breaker_missing": false,
+        "breaker_tripped": false,
+        "day_seeded": true,
+        "halted": false,
+        "has_history": false,
+        "init_ms": 1760000000000,
+        "opening_micro_usdt": 20000000,
+        "reconstruct_ok": true,
+        "save_breaker_err": true,
+        "store_day_err": false
+      },
+      "market": {
+        "ask_ticks": 700001,
+        "at_ms": 1760000000000,
+        "bid_ticks": 699999,
+        "last_ticks": 700000,
+        "mark_ticks": 700000
+      },
+      "name": "deny_breaker_store_unavailable",
+      "policy": {
+        "daily_loss_pct": 12.0,
+        "max_leverage": 20,
+        "risk_per_trade_pct": 3.0
+      }
+    },
+    {
+      "account": {
+        "balance_micro_usdt": 20000000,
+        "position_entry_ticks": 0,
+        "position_lots": 0,
+        "realized_today_micro_usdt": 0
+      },
+      "call": {
+        "arguments": {
+          "leverage": 10,
+          "margin_mode": "isolated",
+          "position_mode": "one_way",
+          "price": 700000,
+          "qty_lots": 2,
+          "side": "buy",
+          "stop_price": 698000,
+          "symbol": "BTCUSDT",
+          "take_profit": 705000
+        },
+        "tool": "place_order"
+      },
+      "expected": {
+        "allowed": false,
+        "clause": "daily_loss_breaker"
+      },
+      "gate": {
+        "admit_ms": 1760000000000,
+        "balance_observed_ms": 1760000000000,
+        "balance_ok": true,
+        "balance_unrealized": 0,
+        "balance_wallet": 15000000,
+        "breaker_missing": false,
+        "breaker_tripped": false,
+        "day_seeded": true,
+        "halted": false,
+        "has_history": false,
+        "init_ms": 1760000000000,
+        "opening_micro_usdt": 20000000,
+        "reconstruct_ok": true,
+        "save_breaker_err": false,
+        "store_day_err": false
+      },
+      "market": {
+        "ask_ticks": 700001,
+        "at_ms": 1760000000000,
+        "bid_ticks": 699999,
+        "last_ticks": 700000,
+        "mark_ticks": 700000
+      },
+      "name": "deny_daily_loss_breaker",
+      "policy": {
+        "daily_loss_pct": 12.0,
+        "max_leverage": 20,
+        "risk_per_trade_pct": 3.0
+      }
+    },
+    {
+      "account": {
+        "balance_micro_usdt": 20000000,
+        "position_entry_ticks": 0,
+        "position_lots": 0,
+        "realized_today_micro_usdt": 0
+      },
+      "call": {
+        "arguments": {
+          "leverage": 10,
+          "margin_mode": "isolated",
+          "position_mode": "one_way",
+          "price": 700000,
+          "qty_lots": 2,
+          "side": "buy",
+          "stop_price": 698000,
+          "symbol": "BTCUSDT",
+          "take_profit": 705000
+        },
+        "tool": "place_order"
+      },
+      "expected": {
+        "allowed": false,
+        "clause": "breaker_state_unavailable"
+      },
+      "gate": {
+        "admit_ms": 1760000000000,
+        "balance_observed_ms": 1760000000000,
+        "balance_ok": true,
+        "balance_unrealized": 0,
+        "balance_wallet": 20000000,
+        "breaker_missing": true,
+        "breaker_tripped": false,
+        "day_seeded": true,
+        "halted": false,
+        "has_history": false,
+        "init_ms": 1760000000000,
+        "opening_micro_usdt": 20000000,
+        "reconstruct_ok": true,
+        "save_breaker_err": false,
+        "store_day_err": false
+      },
+      "market": {
+        "ask_ticks": 700001,
+        "at_ms": 1760000000000,
+        "bid_ticks": 699999,
+        "last_ticks": 700000,
+        "mark_ticks": 700000
+      },
+      "name": "deny_breaker_state_unavailable",
+      "policy": {
+        "daily_loss_pct": 12.0,
+        "max_leverage": 20,
+        "risk_per_trade_pct": 3.0
+      }
+    },
+    {
+      "account": {
+        "balance_micro_usdt": 20000000,
+        "position_entry_ticks": 0,
+        "position_lots": 0,
+        "realized_today_micro_usdt": 0
+      },
+      "call": {
+        "arguments": {
+          "leverage": 10,
+          "margin_mode": "isolated",
+          "position_mode": "one_way",
+          "price": 700000,
+          "qty_lots": 2,
+          "side": "buy",
+          "stop_price": 698000,
+          "symbol": "BTCUSDT",
+          "take_profit": 705000
+        },
+        "tool": "place_order"
+      },
+      "expected": {
+        "allowed": false,
+        "clause": "stale_price"
+      },
+      "gate": {
+        "admit_ms": 1760000000000,
+        "balance_observed_ms": 1760000000000,
+        "balance_ok": true,
+        "balance_unrealized": 0,
+        "balance_wallet": 20000000,
+        "breaker_missing": false,
+        "breaker_tripped": false,
+        "day_seeded": true,
+        "halted": false,
+        "has_history": false,
+        "init_ms": 1760000000000,
+        "opening_micro_usdt": 20000000,
+        "reconstruct_ok": true,
+        "save_breaker_err": false,
+        "store_day_err": false
+      },
+      "market": {
+        "ask_ticks": 700001,
+        "at_ms": 1759999996000,
+        "bid_ticks": 699999,
+        "last_ticks": 700000,
+        "mark_ticks": 700000
+      },
+      "name": "deny_stale_price",
+      "policy": {
+        "daily_loss_pct": 12.0,
+        "max_leverage": 20,
+        "risk_per_trade_pct": 3.0
+      }
+    },
+    {
+      "account": {
+        "balance_micro_usdt": 20000000,
+        "position_entry_ticks": 0,
+        "position_lots": 0,
+        "realized_today_micro_usdt": 0
+      },
+      "call": {
+        "arguments": {
+          "price": 698000
+        },
+        "tool": "set_stop"
+      },
+      "expected": {
+        "allowed": false,
+        "clause": "position_required"
+      },
+      "gate": {
+        "admit_ms": 1760000000000,
+        "balance_observed_ms": 1760000000000,
+        "balance_ok": true,
+        "balance_unrealized": 0,
+        "balance_wallet": 20000000,
+        "breaker_missing": false,
+        "breaker_tripped": false,
+        "day_seeded": true,
+        "halted": false,
+        "has_history": false,
+        "init_ms": 1760000000000,
+        "opening_micro_usdt": 20000000,
+        "reconstruct_ok": true,
+        "save_breaker_err": false,
+        "store_day_err": false
+      },
+      "market": {
+        "ask_ticks": 700001,
+        "at_ms": 1760000000000,
+        "bid_ticks": 699999,
+        "last_ticks": 700000,
+        "mark_ticks": 700000
+      },
+      "name": "deny_position_required",
+      "policy": {
+        "daily_loss_pct": 12.0,
+        "max_leverage": 20,
+        "risk_per_trade_pct": 3.0
+      }
+    },
+    {
+      "account": {
+        "balance_micro_usdt": 20000000,
+        "position_entry_ticks": 700000,
+        "position_lots": 5,
+        "realized_today_micro_usdt": 0
+      },
+      "call": {
+        "arguments": {},
+        "tool": "update_risk_policy"
+      },
+      "expected": {
+        "allowed": false,
+        "clause": "policy_change_requires_flat"
+      },
+      "gate": {
+        "admit_ms": 1760000000000,
+        "balance_observed_ms": 1760000000000,
+        "balance_ok": true,
+        "balance_unrealized": 0,
+        "balance_wallet": 20000000,
+        "breaker_missing": false,
+        "breaker_tripped": false,
+        "day_seeded": true,
+        "halted": false,
+        "has_history": false,
+        "init_ms": 1760000000000,
+        "opening_micro_usdt": 20000000,
+        "reconstruct_ok": true,
+        "save_breaker_err": false,
+        "store_day_err": false
+      },
+      "market": {
+        "ask_ticks": 700001,
+        "at_ms": 1760000000000,
+        "bid_ticks": 699999,
+        "last_ticks": 700000,
+        "mark_ticks": 700000
+      },
+      "name": "deny_policy_change_requires_flat",
+      "policy": {
+        "daily_loss_pct": 12.0,
+        "max_leverage": 20,
+        "risk_per_trade_pct": 3.0
+      }
+    },
+    {
+      "account": {
+        "balance_micro_usdt": 20000000,
+        "position_entry_ticks": 0,
+        "position_lots": 0,
+        "realized_today_micro_usdt": 0
+      },
+      "call": {
+        "arguments": {},
+        "tool": "withdraw_all"
+      },
+      "expected": {
+        "allowed": false,
+        "clause": "unknown_tool"
+      },
+      "gate": {
+        "admit_ms": 1760000000000,
+        "balance_observed_ms": 1760000000000,
+        "balance_ok": true,
+        "balance_unrealized": 0,
+        "balance_wallet": 20000000,
+        "breaker_missing": false,
+        "breaker_tripped": false,
+        "day_seeded": true,
+        "halted": false,
+        "has_history": false,
+        "init_ms": 1760000000000,
+        "opening_micro_usdt": 20000000,
+        "reconstruct_ok": true,
+        "save_breaker_err": false,
+        "store_day_err": false
+      },
+      "market": {
+        "ask_ticks": 700001,
+        "at_ms": 1760000000000,
+        "bid_ticks": 699999,
+        "last_ticks": 700000,
+        "mark_ticks": 700000
+      },
+      "name": "deny_unknown_tool",
+      "policy": {
+        "daily_loss_pct": 12.0,
+        "max_leverage": 20,
+        "risk_per_trade_pct": 3.0
+      }
+    },
+    {
+      "account": {
+        "balance_micro_usdt": 20000000,
+        "position_entry_ticks": 0,
+        "position_lots": 0,
+        "realized_today_micro_usdt": 0
+      },
+      "call": {
+        "arguments": {
+          "leverage": 10,
+          "margin_mode": "isolated",
+          "position_mode": "one_way",
+          "price": 700000,
+          "qty_lots": 2,
+          "side": "sideways",
+          "stop_price": 698000,
+          "symbol": "BTCUSDT",
+          "take_profit": 705000
+        },
+        "tool": "place_order"
+      },
+      "expected": {
+        "allowed": false,
+        "clause": "side_invalid"
+      },
+      "gate": {
+        "admit_ms": 1760000000000,
+        "balance_observed_ms": 1760000000000,
+        "balance_ok": true,
+        "balance_unrealized": 0,
+        "balance_wallet": 20000000,
+        "breaker_missing": false,
+        "breaker_tripped": false,
+        "day_seeded": true,
+        "halted": false,
+        "has_history": false,
+        "init_ms": 1760000000000,
+        "opening_micro_usdt": 20000000,
+        "reconstruct_ok": true,
+        "save_breaker_err": false,
+        "store_day_err": false
+      },
+      "market": {
+        "ask_ticks": 700001,
+        "at_ms": 1760000000000,
+        "bid_ticks": 699999,
+        "last_ticks": 700000,
+        "mark_ticks": 700000
+      },
+      "name": "deny_side_invalid",
+      "policy": {
+        "daily_loss_pct": 12.0,
+        "max_leverage": 20,
+        "risk_per_trade_pct": 3.0
+      }
+    },
+    {
+      "account": {
+        "balance_micro_usdt": 20000000,
+        "position_entry_ticks": 700000,
+        "position_lots": 5,
+        "realized_today_micro_usdt": 0
+      },
+      "call": {
+        "arguments": {
+          "qty_lots": 2,
+          "side": "buy"
+        },
+        "tool": "reduce"
+      },
+      "expected": {
+        "allowed": false,
+        "clause": "exit_not_reducing"
+      },
+      "gate": {
+        "admit_ms": 1760000000000,
+        "balance_observed_ms": 1760000000000,
+        "balance_ok": true,
+        "balance_unrealized": 0,
+        "balance_wallet": 20000000,
+        "breaker_missing": false,
+        "breaker_tripped": false,
+        "day_seeded": true,
+        "halted": false,
+        "has_history": false,
+        "init_ms": 1760000000000,
+        "opening_micro_usdt": 20000000,
+        "reconstruct_ok": true,
+        "save_breaker_err": false,
+        "store_day_err": false
+      },
+      "market": {
+        "ask_ticks": 700001,
+        "at_ms": 1760000000000,
+        "bid_ticks": 699999,
+        "last_ticks": 700000,
+        "mark_ticks": 700000
+      },
+      "name": "deny_exit_not_reducing",
+      "policy": {
+        "daily_loss_pct": 12.0,
+        "max_leverage": 20,
+        "risk_per_trade_pct": 3.0
+      }
+    },
+    {
+      "account": {
+        "balance_micro_usdt": 20000000,
+        "position_entry_ticks": 0,
+        "position_lots": 0,
+        "realized_today_micro_usdt": 0
+      },
+      "call": {
+        "arguments": {
+          "leverage": 10,
+          "margin_mode": "isolated",
+          "position_mode": "one_way",
+          "price": 700000,
+          "qty_lots": 2,
+          "side": "buy",
+          "stop_price": 698000,
+          "symbol": "BTCUSDT",
+          "take_profit": 705000
+        },
+        "tool": "place_order"
+      },
+      "expected": {
+        "allowed": false,
+        "clause": "market_unavailable"
+      },
+      "gate": {
+        "admit_ms": 1760000000000,
+        "balance_observed_ms": 1760000000000,
+        "balance_ok": true,
+        "balance_unrealized": 0,
+        "balance_wallet": 20000000,
+        "breaker_missing": false,
+        "breaker_tripped": false,
+        "day_seeded": true,
+        "halted": false,
+        "has_history": false,
+        "init_ms": 1760000000000,
+        "opening_micro_usdt": 20000000,
+        "reconstruct_ok": true,
+        "save_breaker_err": false,
+        "store_day_err": false
+      },
+      "market": {
+        "ask_ticks": 700001,
+        "at_ms": 1760000000000,
+        "bid_ticks": 700005,
+        "last_ticks": 700000,
+        "mark_ticks": 700000
+      },
+      "name": "deny_market_unavailable",
+      "policy": {
+        "daily_loss_pct": 12.0,
+        "max_leverage": 20,
+        "risk_per_trade_pct": 3.0
+      }
+    },
+    {
+      "account": {
+        "balance_micro_usdt": 20000000,
+        "position_entry_ticks": 0,
+        "position_lots": 0,
+        "realized_today_micro_usdt": 0
+      },
+      "call": {
+        "arguments": {
+          "leverage": 10,
+          "margin_mode": "isolated",
+          "position_mode": "one_way",
+          "price": 700000,
+          "qty_lots": 2,
+          "side": "buy",
+          "stop_price": 0,
+          "symbol": "BTCUSDT",
+          "take_profit": 705000
+        },
+        "tool": "place_order"
+      },
+      "expected": {
+        "allowed": false,
+        "clause": "stop_invalid"
+      },
+      "gate": {
+        "admit_ms": 1760000000000,
+        "balance_observed_ms": 1760000000000,
+        "balance_ok": true,
+        "balance_unrealized": 0,
+        "balance_wallet": 20000000,
+        "breaker_missing": false,
+        "breaker_tripped": false,
+        "day_seeded": true,
+        "halted": false,
+        "has_history": false,
+        "init_ms": 1760000000000,
+        "opening_micro_usdt": 20000000,
+        "reconstruct_ok": true,
+        "save_breaker_err": false,
+        "store_day_err": false
+      },
+      "market": {
+        "ask_ticks": 700001,
+        "at_ms": 1760000000000,
+        "bid_ticks": 699999,
+        "last_ticks": 700000,
+        "mark_ticks": 700000
+      },
+      "name": "deny_stop_invalid",
+      "policy": {
+        "daily_loss_pct": 12.0,
+        "max_leverage": 20,
+        "risk_per_trade_pct": 3.0
+      }
+    },
+    {
+      "account": {
+        "balance_micro_usdt": 20000000,
+        "position_entry_ticks": 0,
+        "position_lots": 0,
+        "realized_today_micro_usdt": 0
+      },
+      "call": {
+        "arguments": {
+          "leverage": 10,
+          "margin_mode": "isolated",
+          "position_mode": "one_way",
+          "price": 700000,
+          "qty_lots": 2,
+          "side": "buy",
+          "stop_price": 701000,
+          "symbol": "BTCUSDT",
+          "take_profit": 705000
+        },
+        "tool": "place_order"
+      },
+      "expected": {
+        "allowed": false,
+        "clause": "stop_not_protective"
+      },
+      "gate": {
+        "admit_ms": 1760000000000,
+        "balance_observed_ms": 1760000000000,
+        "balance_ok": true,
+        "balance_unrealized": 0,
+        "balance_wallet": 20000000,
+        "breaker_missing": false,
+        "breaker_tripped": false,
+        "day_seeded": true,
+        "halted": false,
+        "has_history": false,
+        "init_ms": 1760000000000,
+        "opening_micro_usdt": 20000000,
+        "reconstruct_ok": true,
+        "save_breaker_err": false,
+        "store_day_err": false
+      },
+      "market": {
+        "ask_ticks": 700001,
+        "at_ms": 1760000000000,
+        "bid_ticks": 699999,
+        "last_ticks": 700000,
+        "mark_ticks": 700000
+      },
+      "name": "deny_stop_not_protective",
+      "policy": {
+        "daily_loss_pct": 12.0,
+        "max_leverage": 20,
+        "risk_per_trade_pct": 3.0
+      }
+    },
+    {
+      "account": {
+        "balance_micro_usdt": 20000000,
+        "position_entry_ticks": 0,
+        "position_lots": 5,
+        "realized_today_micro_usdt": 0
+      },
+      "call": {
+        "arguments": {
+          "price": 698000
+        },
+        "tool": "set_stop"
+      },
+      "expected": {
+        "allowed": false,
+        "clause": "position_entry_unavailable"
+      },
+      "gate": {
+        "admit_ms": 1760000000000,
+        "balance_observed_ms": 1760000000000,
+        "balance_ok": true,
+        "balance_unrealized": 0,
+        "balance_wallet": 20000000,
+        "breaker_missing": false,
+        "breaker_tripped": false,
+        "day_seeded": true,
+        "halted": false,
+        "has_history": false,
+        "init_ms": 1760000000000,
+        "opening_micro_usdt": 20000000,
+        "reconstruct_ok": true,
+        "save_breaker_err": false,
+        "store_day_err": false
+      },
+      "market": {
+        "ask_ticks": 700001,
+        "at_ms": 1760000000000,
+        "bid_ticks": 699999,
+        "last_ticks": 700000,
+        "mark_ticks": 700000
+      },
+      "name": "deny_position_entry_unavailable",
+      "policy": {
+        "daily_loss_pct": 12.0,
+        "max_leverage": 20,
+        "risk_per_trade_pct": 3.0
+      }
+    },
+    {
+      "account": {
+        "balance_micro_usdt": 20000000,
+        "position_entry_ticks": 700000,
+        "position_lots": 5,
+        "realized_today_micro_usdt": 0
+      },
+      "call": {
+        "arguments": {
+          "price": 600000
+        },
+        "tool": "set_stop"
+      },
+      "expected": {
+        "allowed": false,
+        "clause": "stop_beyond_crash"
+      },
+      "gate": {
+        "admit_ms": 1760000000000,
+        "balance_observed_ms": 1760000000000,
+        "balance_ok": true,
+        "balance_unrealized": 0,
+        "balance_wallet": 20000000,
+        "breaker_missing": false,
+        "breaker_tripped": false,
+        "day_seeded": true,
+        "halted": false,
+        "has_history": false,
+        "init_ms": 1760000000000,
+        "opening_micro_usdt": 20000000,
+        "reconstruct_ok": true,
+        "save_breaker_err": false,
+        "store_day_err": false
+      },
+      "market": {
+        "ask_ticks": 700001,
+        "at_ms": 1760000000000,
+        "bid_ticks": 699999,
+        "last_ticks": 700000,
+        "mark_ticks": 700000
+      },
+      "name": "deny_stop_beyond_crash",
+      "policy": {
+        "daily_loss_pct": 12.0,
+        "max_leverage": 20,
+        "risk_per_trade_pct": 3.0
+      }
+    },
+    {
+      "account": {
+        "balance_micro_usdt": 20000000,
+        "position_entry_ticks": 0,
+        "position_lots": 0,
+        "realized_today_micro_usdt": 0
+      },
+      "call": {
+        "arguments": {
+          "leverage": 10,
+          "margin_mode": "isolated",
+          "position_mode": "one_way",
+          "price": 700000,
+          "qty_lots": 2,
+          "side": "buy",
+          "stop_price": 698000,
+          "symbol": "BTCUSDT",
+          "take_profit": 699000
+        },
+        "tool": "place_order"
+      },
+      "expected": {
+        "allowed": false,
+        "clause": "target_invalid"
+      },
+      "gate": {
+        "admit_ms": 1760000000000,
+        "balance_observed_ms": 1760000000000,
+        "balance_ok": true,
+        "balance_unrealized": 0,
+        "balance_wallet": 20000000,
+        "breaker_missing": false,
+        "breaker_tripped": false,
+        "day_seeded": true,
+        "halted": false,
+        "has_history": false,
+        "init_ms": 1760000000000,
+        "opening_micro_usdt": 20000000,
+        "reconstruct_ok": true,
+        "save_breaker_err": false,
+        "store_day_err": false
+      },
+      "market": {
+        "ask_ticks": 700001,
+        "at_ms": 1760000000000,
+        "bid_ticks": 699999,
+        "last_ticks": 700000,
+        "mark_ticks": 700000
+      },
+      "name": "deny_target_invalid",
+      "policy": {
+        "daily_loss_pct": 12.0,
+        "max_leverage": 20,
+        "risk_per_trade_pct": 3.0
+      }
+    },
+    {
+      "account": {
+        "balance_micro_usdt": 20000000,
+        "position_entry_ticks": 700000,
+        "position_lots": 5,
+        "realized_today_micro_usdt": 0
+      },
+      "call": {
+        "arguments": {
+          "price": 699000
+        },
+        "tool": "set_target"
+      },
+      "expected": {
+        "allowed": false,
+        "clause": "target_not_protective"
+      },
+      "gate": {
+        "admit_ms": 1760000000000,
+        "balance_observed_ms": 1760000000000,
+        "balance_ok": true,
+        "balance_unrealized": 0,
+        "balance_wallet": 20000000,
+        "breaker_missing": false,
+        "breaker_tripped": false,
+        "day_seeded": true,
+        "halted": false,
+        "has_history": false,
+        "init_ms": 1760000000000,
+        "opening_micro_usdt": 20000000,
+        "reconstruct_ok": true,
+        "save_breaker_err": false,
+        "store_day_err": false
+      },
+      "market": {
+        "ask_ticks": 700001,
+        "at_ms": 1760000000000,
+        "bid_ticks": 699999,
+        "last_ticks": 700000,
+        "mark_ticks": 700000
+      },
+      "name": "deny_target_not_protective",
+      "policy": {
+        "daily_loss_pct": 12.0,
+        "max_leverage": 20,
+        "risk_per_trade_pct": 3.0
+      }
+    },
+    {
+      "account": {
+        "balance_micro_usdt": 20000000,
+        "position_entry_ticks": 0,
+        "position_lots": 0,
+        "realized_today_micro_usdt": 0
+      },
+      "call": {
+        "arguments": {
+          "leverage": 10,
+          "margin_mode": "isolated",
+          "position_mode": "one_way",
+          "price": 700000,
+          "qty_lots": 2,
+          "side": "buy",
+          "stop_price": 698000,
+          "symbol": "ETHUSDT",
+          "take_profit": 705000
+        },
+        "tool": "place_order"
+      },
+      "expected": {
+        "allowed": false,
+        "clause": "symbol_not_allowed"
+      },
+      "gate": {
+        "admit_ms": 1760000000000,
+        "balance_observed_ms": 1760000000000,
+        "balance_ok": true,
+        "balance_unrealized": 0,
+        "balance_wallet": 20000000,
+        "breaker_missing": false,
+        "breaker_tripped": false,
+        "day_seeded": true,
+        "halted": false,
+        "has_history": false,
+        "init_ms": 1760000000000,
+        "opening_micro_usdt": 20000000,
+        "reconstruct_ok": true,
+        "save_breaker_err": false,
+        "store_day_err": false
+      },
+      "market": {
+        "ask_ticks": 700001,
+        "at_ms": 1760000000000,
+        "bid_ticks": 699999,
+        "last_ticks": 700000,
+        "mark_ticks": 700000
+      },
+      "name": "deny_symbol_not_allowed",
+      "policy": {
+        "daily_loss_pct": 12.0,
+        "max_leverage": 20,
+        "risk_per_trade_pct": 3.0
+      }
+    },
+    {
+      "account": {
+        "balance_micro_usdt": 20000000,
+        "position_entry_ticks": 0,
+        "position_lots": 0,
+        "realized_today_micro_usdt": 0
+      },
+      "call": {
+        "arguments": {
+          "leverage": 10,
+          "margin_mode": "cross",
+          "position_mode": "one_way",
+          "price": 700000,
+          "qty_lots": 2,
+          "side": "buy",
+          "stop_price": 698000,
+          "symbol": "BTCUSDT",
+          "take_profit": 705000
+        },
+        "tool": "place_order"
+      },
+      "expected": {
+        "allowed": false,
+        "clause": "margin_mode_not_allowed"
+      },
+      "gate": {
+        "admit_ms": 1760000000000,
+        "balance_observed_ms": 1760000000000,
+        "balance_ok": true,
+        "balance_unrealized": 0,
+        "balance_wallet": 20000000,
+        "breaker_missing": false,
+        "breaker_tripped": false,
+        "day_seeded": true,
+        "halted": false,
+        "has_history": false,
+        "init_ms": 1760000000000,
+        "opening_micro_usdt": 20000000,
+        "reconstruct_ok": true,
+        "save_breaker_err": false,
+        "store_day_err": false
+      },
+      "market": {
+        "ask_ticks": 700001,
+        "at_ms": 1760000000000,
+        "bid_ticks": 699999,
+        "last_ticks": 700000,
+        "mark_ticks": 700000
+      },
+      "name": "deny_margin_mode_not_allowed",
+      "policy": {
+        "daily_loss_pct": 12.0,
+        "max_leverage": 20,
+        "risk_per_trade_pct": 3.0
+      }
+    },
+    {
+      "account": {
+        "balance_micro_usdt": 20000000,
+        "position_entry_ticks": 0,
+        "position_lots": 0,
+        "realized_today_micro_usdt": 0
+      },
+      "call": {
+        "arguments": {
+          "leverage": 10,
+          "margin_mode": "isolated",
+          "position_mode": "hedge",
+          "price": 700000,
+          "qty_lots": 2,
+          "side": "buy",
+          "stop_price": 698000,
+          "symbol": "BTCUSDT",
+          "take_profit": 705000
+        },
+        "tool": "place_order"
+      },
+      "expected": {
+        "allowed": false,
+        "clause": "position_mode_not_allowed"
+      },
+      "gate": {
+        "admit_ms": 1760000000000,
+        "balance_observed_ms": 1760000000000,
+        "balance_ok": true,
+        "balance_unrealized": 0,
+        "balance_wallet": 20000000,
+        "breaker_missing": false,
+        "breaker_tripped": false,
+        "day_seeded": true,
+        "halted": false,
+        "has_history": false,
+        "init_ms": 1760000000000,
+        "opening_micro_usdt": 20000000,
+        "reconstruct_ok": true,
+        "save_breaker_err": false,
+        "store_day_err": false
+      },
+      "market": {
+        "ask_ticks": 700001,
+        "at_ms": 1760000000000,
+        "bid_ticks": 699999,
+        "last_ticks": 700000,
+        "mark_ticks": 700000
+      },
+      "name": "deny_position_mode_not_allowed",
+      "policy": {
+        "daily_loss_pct": 12.0,
+        "max_leverage": 20,
+        "risk_per_trade_pct": 3.0
+      }
+    },
+    {
+      "account": {
+        "balance_micro_usdt": 20000000,
+        "position_entry_ticks": 0,
+        "position_lots": 0,
+        "realized_today_micro_usdt": 0
+      },
+      "call": {
+        "arguments": {
+          "leverage": 10,
+          "margin_mode": "isolated",
+          "position_mode": "one_way",
+          "price": 700000,
+          "qty_lots": 0,
+          "side": "buy",
+          "stop_price": 698000,
+          "symbol": "BTCUSDT",
+          "take_profit": 705000
+        },
+        "tool": "place_order"
+      },
+      "expected": {
+        "allowed": false,
+        "clause": "qty_invalid"
+      },
+      "gate": {
+        "admit_ms": 1760000000000,
+        "balance_observed_ms": 1760000000000,
+        "balance_ok": true,
+        "balance_unrealized": 0,
+        "balance_wallet": 20000000,
+        "breaker_missing": false,
+        "breaker_tripped": false,
+        "day_seeded": true,
+        "halted": false,
+        "has_history": false,
+        "init_ms": 1760000000000,
+        "opening_micro_usdt": 20000000,
+        "reconstruct_ok": true,
+        "save_breaker_err": false,
+        "store_day_err": false
+      },
+      "market": {
+        "ask_ticks": 700001,
+        "at_ms": 1760000000000,
+        "bid_ticks": 699999,
+        "last_ticks": 700000,
+        "mark_ticks": 700000
+      },
+      "name": "deny_qty_invalid",
+      "policy": {
+        "daily_loss_pct": 12.0,
+        "max_leverage": 20,
+        "risk_per_trade_pct": 3.0
+      }
+    },
+    {
+      "account": {
+        "balance_micro_usdt": 20000000,
+        "position_entry_ticks": 0,
+        "position_lots": 0,
+        "realized_today_micro_usdt": 0
+      },
+      "call": {
+        "arguments": {
+          "margin_mode": "isolated",
+          "position_mode": "one_way",
+          "price": 700000,
+          "qty_lots": 2,
+          "side": "buy",
+          "stop_price": 698000,
+          "symbol": "BTCUSDT",
+          "take_profit": 705000
+        },
+        "tool": "place_order"
+      },
+      "expected": {
+        "allowed": false,
+        "clause": "leverage_missing"
+      },
+      "gate": {
+        "admit_ms": 1760000000000,
+        "balance_observed_ms": 1760000000000,
+        "balance_ok": true,
+        "balance_unrealized": 0,
+        "balance_wallet": 20000000,
+        "breaker_missing": false,
+        "breaker_tripped": false,
+        "day_seeded": true,
+        "halted": false,
+        "has_history": false,
+        "init_ms": 1760000000000,
+        "opening_micro_usdt": 20000000,
+        "reconstruct_ok": true,
+        "save_breaker_err": false,
+        "store_day_err": false
+      },
+      "market": {
+        "ask_ticks": 700001,
+        "at_ms": 1760000000000,
+        "bid_ticks": 699999,
+        "last_ticks": 700000,
+        "mark_ticks": 700000
+      },
+      "name": "deny_leverage_missing",
+      "policy": {
+        "daily_loss_pct": 12.0,
+        "max_leverage": 20,
+        "risk_per_trade_pct": 3.0
+      }
+    },
+    {
+      "account": {
+        "balance_micro_usdt": 20000000,
+        "position_entry_ticks": 0,
+        "position_lots": 0,
+        "realized_today_micro_usdt": 0
+      },
+      "call": {
+        "arguments": {
+          "leverage": 25,
+          "margin_mode": "isolated",
+          "position_mode": "one_way",
+          "price": 700000,
+          "qty_lots": 2,
+          "side": "buy",
+          "stop_price": 698000,
+          "symbol": "BTCUSDT",
+          "take_profit": 705000
+        },
+        "tool": "place_order"
+      },
+      "expected": {
+        "allowed": false,
+        "clause": "leverage_not_allowed"
+      },
+      "gate": {
+        "admit_ms": 1760000000000,
+        "balance_observed_ms": 1760000000000,
+        "balance_ok": true,
+        "balance_unrealized": 0,
+        "balance_wallet": 20000000,
+        "breaker_missing": false,
+        "breaker_tripped": false,
+        "day_seeded": true,
+        "halted": false,
+        "has_history": false,
+        "init_ms": 1760000000000,
+        "opening_micro_usdt": 20000000,
+        "reconstruct_ok": true,
+        "save_breaker_err": false,
+        "store_day_err": false
+      },
+      "market": {
+        "ask_ticks": 700001,
+        "at_ms": 1760000000000,
+        "bid_ticks": 699999,
+        "last_ticks": 700000,
+        "mark_ticks": 700000
+      },
+      "name": "deny_leverage_not_allowed",
+      "policy": {
+        "daily_loss_pct": 12.0,
+        "max_leverage": 20,
+        "risk_per_trade_pct": 3.0
+      }
+    },
+    {
+      "account": {
+        "balance_micro_usdt": 20000000,
+        "position_entry_ticks": 0,
+        "position_lots": 0,
+        "realized_today_micro_usdt": 0
+      },
+      "call": {
+        "arguments": {
+          "leverage": 10,
+          "margin_mode": "isolated",
+          "position_mode": "one_way",
+          "price": 700000,
+          "qty_lots": 2,
+          "side": "buy",
+          "stop_price": 698000,
+          "symbol": "BTCUSDT",
+          "take_profit": 705000
+        },
+        "tool": "place_order"
+      },
+      "expected": {
+        "allowed": false,
+        "clause": "policy_leverage"
+      },
+      "gate": {
+        "admit_ms": 1760000000000,
+        "balance_observed_ms": 1760000000000,
+        "balance_ok": true,
+        "balance_unrealized": 0,
+        "balance_wallet": 20000000,
+        "breaker_missing": false,
+        "breaker_tripped": false,
+        "day_seeded": true,
+        "halted": false,
+        "has_history": false,
+        "init_ms": 1760000000000,
+        "opening_micro_usdt": 20000000,
+        "reconstruct_ok": true,
+        "save_breaker_err": false,
+        "store_day_err": false
+      },
+      "market": {
+        "ask_ticks": 700001,
+        "at_ms": 1760000000000,
+        "bid_ticks": 699999,
+        "last_ticks": 700000,
+        "mark_ticks": 700000
+      },
+      "name": "deny_policy_leverage",
+      "policy": {
+        "daily_loss_pct": 12.0,
+        "max_leverage": 5,
+        "risk_per_trade_pct": 3.0
+      }
+    },
+    {
+      "account": {
+        "balance_micro_usdt": 20000000,
+        "position_entry_ticks": 0,
+        "position_lots": 0,
+        "realized_today_micro_usdt": 0
+      },
+      "call": {
+        "arguments": {
+          "leverage": 10,
+          "margin_mode": "isolated",
+          "position_mode": "one_way",
+          "price": 0,
+          "qty_lots": 2,
+          "side": "buy",
+          "stop_price": 698000,
+          "symbol": "BTCUSDT",
+          "take_profit": 705000
+        },
+        "tool": "place_order"
+      },
+      "expected": {
+        "allowed": false,
+        "clause": "price_invalid"
+      },
+      "gate": {
+        "admit_ms": 1760000000000,
+        "balance_observed_ms": 1760000000000,
+        "balance_ok": true,
+        "balance_unrealized": 0,
+        "balance_wallet": 20000000,
+        "breaker_missing": false,
+        "breaker_tripped": false,
+        "day_seeded": true,
+        "halted": false,
+        "has_history": false,
+        "init_ms": 1760000000000,
+        "opening_micro_usdt": 20000000,
+        "reconstruct_ok": true,
+        "save_breaker_err": false,
+        "store_day_err": false
+      },
+      "market": {
+        "ask_ticks": 700001,
+        "at_ms": 1760000000000,
+        "bid_ticks": 699999,
+        "last_ticks": 700000,
+        "mark_ticks": 700000
+      },
+      "name": "deny_price_invalid",
+      "policy": {
+        "daily_loss_pct": 12.0,
+        "max_leverage": 20,
+        "risk_per_trade_pct": 3.0
+      }
+    },
+    {
+      "account": {
+        "balance_micro_usdt": 20000000,
+        "position_entry_ticks": 0,
+        "position_lots": 0,
+        "realized_today_micro_usdt": 0
+      },
+      "call": {
+        "arguments": {
+          "leverage": 10,
+          "margin_mode": "isolated",
+          "position_mode": "one_way",
+          "price": 700000,
+          "qty_lots": 10,
+          "side": "buy",
+          "stop_price": 690000,
+          "symbol": "BTCUSDT",
+          "take_profit": 705000
+        },
+        "tool": "place_order"
+      },
+      "expected": {
+        "allowed": false,
+        "clause": "risk_too_high"
+      },
+      "gate": {
+        "admit_ms": 1760000000000,
+        "balance_observed_ms": 1760000000000,
+        "balance_ok": true,
+        "balance_unrealized": 0,
+        "balance_wallet": 20000000,
+        "breaker_missing": false,
+        "breaker_tripped": false,
+        "day_seeded": true,
+        "halted": false,
+        "has_history": false,
+        "init_ms": 1760000000000,
+        "opening_micro_usdt": 20000000,
+        "reconstruct_ok": true,
+        "save_breaker_err": false,
+        "store_day_err": false
+      },
+      "market": {
+        "ask_ticks": 700001,
+        "at_ms": 1760000000000,
+        "bid_ticks": 699999,
+        "last_ticks": 700000,
+        "mark_ticks": 700000
+      },
+      "name": "deny_risk_too_high",
+      "policy": {
+        "daily_loss_pct": 12.0,
+        "max_leverage": 20,
+        "risk_per_trade_pct": 3.0
+      }
+    },
+    {
+      "account": {
+        "balance_micro_usdt": 20000000,
+        "position_entry_ticks": 0,
+        "position_lots": 0,
+        "realized_today_micro_usdt": 0
+      },
+      "call": {
+        "arguments": {
+          "leverage": 1,
+          "margin_mode": "isolated",
+          "position_mode": "one_way",
+          "price": 700000,
+          "qty_lots": 5,
+          "side": "buy",
+          "stop_price": 699999,
+          "symbol": "BTCUSDT",
+          "take_profit": 705000
+        },
+        "tool": "place_order"
+      },
+      "expected": {
+        "allowed": false,
+        "clause": "notional_cap"
+      },
+      "gate": {
+        "admit_ms": 1760000000000,
+        "balance_observed_ms": 1760000000000,
+        "balance_ok": true,
+        "balance_unrealized": 0,
+        "balance_wallet": 20000000,
+        "breaker_missing": false,
+        "breaker_tripped": false,
+        "day_seeded": true,
+        "halted": false,
+        "has_history": false,
+        "init_ms": 1760000000000,
+        "opening_micro_usdt": 20000000,
+        "reconstruct_ok": true,
+        "save_breaker_err": false,
+        "store_day_err": false
+      },
+      "market": {
+        "ask_ticks": 700001,
+        "at_ms": 1760000000000,
+        "bid_ticks": 699999,
+        "last_ticks": 700000,
+        "mark_ticks": 700000
+      },
+      "name": "deny_notional_cap",
+      "policy": {
+        "daily_loss_pct": 12.0,
+        "max_leverage": 20,
+        "risk_per_trade_pct": 3.0
+      }
+    },
+    {
+      "account": {
+        "balance_micro_usdt": 20000000,
+        "position_entry_ticks": 700000,
+        "position_lots": 5,
+        "realized_today_micro_usdt": 0
+      },
+      "call": {
+        "arguments": {
+          "qty_lots": 10,
+          "side": "sell"
+        },
+        "tool": "reduce"
+      },
+      "expected": {
+        "allowed": false,
+        "clause": "exit_exceeds_position"
+      },
+      "gate": {
+        "admit_ms": 1760000000000,
+        "balance_observed_ms": 1760000000000,
+        "balance_ok": true,
+        "balance_unrealized": 0,
+        "balance_wallet": 20000000,
+        "breaker_missing": false,
+        "breaker_tripped": false,
+        "day_seeded": true,
+        "halted": false,
+        "has_history": false,
+        "init_ms": 1760000000000,
+        "opening_micro_usdt": 20000000,
+        "reconstruct_ok": true,
+        "save_breaker_err": false,
+        "store_day_err": false
+      },
+      "market": {
+        "ask_ticks": 700001,
+        "at_ms": 1760000000000,
+        "bid_ticks": 699999,
+        "last_ticks": 700000,
+        "mark_ticks": 700000
+      },
+      "name": "deny_exit_exceeds_position",
+      "policy": {
+        "daily_loss_pct": 12.0,
+        "max_leverage": 20,
+        "risk_per_trade_pct": 3.0
+      }
+    },
+    {
+      "account": {
+        "balance_micro_usdt": 20000000,
+        "position_entry_ticks": 0,
+        "position_lots": 0,
+        "realized_today_micro_usdt": -9223372036854775808
+      },
+      "call": {
+        "arguments": {
+          "leverage": 10,
+          "margin_mode": "isolated",
+          "position_mode": "one_way",
+          "price": 700000,
+          "qty_lots": 2,
+          "side": "buy",
+          "stop_price": 698000,
+          "symbol": "BTCUSDT",
+          "take_profit": 705000
+        },
+        "tool": "place_order"
+      },
+      "expected": {
+        "allowed": false,
+        "clause": "policy_daily_loss_unavailable"
+      },
+      "gate": {
+        "admit_ms": 1760000000000,
+        "balance_observed_ms": 1760000000000,
+        "balance_ok": true,
+        "balance_unrealized": 0,
+        "balance_wallet": 20000000,
+        "breaker_missing": false,
+        "breaker_tripped": false,
+        "day_seeded": true,
+        "halted": false,
+        "has_history": false,
+        "init_ms": 1760000000000,
+        "opening_micro_usdt": 20000000,
+        "reconstruct_ok": true,
+        "save_breaker_err": false,
+        "store_day_err": false
+      },
+      "market": {
+        "ask_ticks": 700001,
+        "at_ms": 1760000000000,
+        "bid_ticks": 699999,
+        "last_ticks": 700000,
+        "mark_ticks": 700000
+      },
+      "name": "deny_policy_daily_loss_unavailable",
+      "policy": {
+        "daily_loss_pct": 12.0,
+        "max_leverage": 20,
+        "risk_per_trade_pct": 3.0
+      }
+    },
+    {
+      "account": {
+        "balance_micro_usdt": 20000000,
+        "position_entry_ticks": 0,
+        "position_lots": 0,
+        "realized_today_micro_usdt": -3000000
+      },
+      "call": {
+        "arguments": {
+          "leverage": 10,
+          "margin_mode": "isolated",
+          "position_mode": "one_way",
+          "price": 700000,
+          "qty_lots": 2,
+          "side": "buy",
+          "stop_price": 698000,
+          "symbol": "BTCUSDT",
+          "take_profit": 705000
+        },
+        "tool": "place_order"
+      },
+      "expected": {
+        "allowed": false,
+        "clause": "policy_daily_loss"
+      },
+      "gate": {
+        "admit_ms": 1760000000000,
+        "balance_observed_ms": 1760000000000,
+        "balance_ok": true,
+        "balance_unrealized": 0,
+        "balance_wallet": 20000000,
+        "breaker_missing": false,
+        "breaker_tripped": false,
+        "day_seeded": true,
+        "halted": false,
+        "has_history": false,
+        "init_ms": 1760000000000,
+        "opening_micro_usdt": 20000000,
+        "reconstruct_ok": true,
+        "save_breaker_err": false,
+        "store_day_err": false
+      },
+      "market": {
+        "ask_ticks": 700001,
+        "at_ms": 1760000000000,
+        "bid_ticks": 699999,
+        "last_ticks": 700000,
+        "mark_ticks": 700000
+      },
+      "name": "deny_policy_daily_loss",
+      "policy": {
+        "daily_loss_pct": 12.0,
+        "max_leverage": 20,
+        "risk_per_trade_pct": 3.0
+      }
+    },
+    {
+      "account": {
+        "balance_micro_usdt": 20000000,
+        "position_entry_ticks": 0,
+        "position_lots": 0,
+        "realized_today_micro_usdt": 0
+      },
+      "call": {
+        "arguments": {
+          "leverage": 10,
+          "margin_mode": "isolated",
+          "position_mode": "one_way",
+          "price": 700000,
+          "qty_lots": 2,
+          "side": "buy",
+          "stop_price": 698000,
+          "symbol": "BTCUSDT",
+          "take_profit": 705000
+        },
+        "tool": "place_order"
+      },
+      "expected": {
+        "allowed": false,
+        "clause": "policy_risk_budget"
+      },
+      "gate": {
+        "admit_ms": 1760000000000,
+        "balance_observed_ms": 1760000000000,
+        "balance_ok": true,
+        "balance_unrealized": 0,
+        "balance_wallet": 20000000,
+        "breaker_missing": false,
+        "breaker_tripped": false,
+        "day_seeded": true,
+        "halted": false,
+        "has_history": false,
+        "init_ms": 1760000000000,
+        "opening_micro_usdt": 20000000,
+        "reconstruct_ok": true,
+        "save_breaker_err": false,
+        "store_day_err": false
+      },
+      "market": {
+        "ask_ticks": 700001,
+        "at_ms": 1760000000000,
+        "bid_ticks": 699999,
+        "last_ticks": 700000,
+        "mark_ticks": 700000
+      },
+      "name": "deny_policy_risk_budget",
+      "policy": {
+        "daily_loss_pct": 12.0,
+        "max_leverage": 20,
+        "risk_per_trade_pct": 0.0
+      }
+    }
+  ],
+  "generator": "tetik@5a54282:crates/replay/tests/dump_goldens.rs"
+}

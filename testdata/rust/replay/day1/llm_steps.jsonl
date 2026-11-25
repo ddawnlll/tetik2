@@ -1,0 +1,5 @@
+{"at":1760000090000,"reply":{"content":"","tool_calls":[{"arguments":{"leverage":1,"qty_lots":1,"side":"buy"},"name":"place_order"}]},"role":"trader"}
+{"at":1760000150000,"reply":{"content":"","tool_calls":[{"arguments":{"price":1000},"name":"set_stop"}]},"role":"trader"}
+{"at":1760000210000,"reply":{"content":"","tool_calls":[{"arguments":{"leverage":1,"price":995,"qty_lots":1,"side":"buy"},"name":"place_order"}]},"role":"trader"}
+{"at":1760000270000,"reply":{"content":"","tool_calls":[{"arguments":{},"name":"close"}]},"role":"trader"}
+{"at":1760000330000,"reply":{"content":"","tool_calls":[{"arguments":{},"name":"get_state"}]},"role":"trader"}

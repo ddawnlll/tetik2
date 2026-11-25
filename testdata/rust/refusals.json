@@ -1,0 +1,745 @@
+{
+  "chased_entry_note": "Not a guard/exec/tool refusal in tetik@5a54282; exists only as CauseTag::ChasedEntry in crates/ledger/src/episodes.rs:100 and ADR 0008 (open question, no gate).",
+  "condition_cases": [
+    {
+      "consecutive_losses": 0,
+      "expected": {
+        "bucket": "good",
+        "reasons": []
+      },
+      "name": "condition_good",
+      "scorecard_passed": 6,
+      "slept_minutes": 360
+    },
+    {
+      "consecutive_losses": 0,
+      "expected": {
+        "bucket": "bad",
+        "reasons": [
+          "sleep_not_measured",
+          "scorecard_not_measured"
+        ]
+      },
+      "name": "condition_sleep_not_measured",
+      "scorecard_passed": null,
+      "slept_minutes": null
+    },
+    {
+      "consecutive_losses": 0,
+      "expected": {
+        "bucket": "bad",
+        "reasons": [
+          "sleep_deficit"
+        ]
+      },
+      "name": "condition_sleep_bad_boundary",
+      "scorecard_passed": 6,
+      "slept_minutes": 239
+    },
+    {
+      "consecutive_losses": 0,
+      "expected": {
+        "bucket": "medium",
+        "reasons": [
+          "sleep_deficit"
+        ]
+      },
+      "name": "condition_sleep_medium_lower",
+      "scorecard_passed": 6,
+      "slept_minutes": 240
+    },
+    {
+      "consecutive_losses": 0,
+      "expected": {
+        "bucket": "medium",
+        "reasons": [
+          "sleep_deficit"
+        ]
+      },
+      "name": "condition_sleep_medium_upper",
+      "scorecard_passed": 6,
+      "slept_minutes": 299
+    },
+    {
+      "consecutive_losses": 0,
+      "expected": {
+        "bucket": "good",
+        "reasons": []
+      },
+      "name": "condition_sleep_good_boundary",
+      "scorecard_passed": 6,
+      "slept_minutes": 300
+    },
+    {
+      "consecutive_losses": 0,
+      "expected": {
+        "bucket": "bad",
+        "reasons": [
+          "scorecard_weak"
+        ]
+      },
+      "name": "condition_scorecard_bad",
+      "scorecard_passed": 2,
+      "slept_minutes": 360
+    },
+    {
+      "consecutive_losses": 0,
+      "expected": {
+        "bucket": "medium",
+        "reasons": [
+          "scorecard_weak"
+        ]
+      },
+      "name": "condition_scorecard_medium",
+      "scorecard_passed": 4,
+      "slept_minutes": 360
+    },
+    {
+      "consecutive_losses": 3,
+      "expected": {
+        "bucket": "bad",
+        "reasons": [
+          "losing_streak"
+        ]
+      },
+      "name": "condition_losing_streak_bad",
+      "scorecard_passed": 6,
+      "slept_minutes": 360
+    },
+    {
+      "consecutive_losses": 0,
+      "expected": {
+        "bucket": "bad",
+        "reasons": [
+          "sleep_deficit",
+          "scorecard_weak"
+        ]
+      },
+      "name": "condition_sleep_bad_scorecard_medium",
+      "scorecard_passed": 4,
+      "slept_minutes": 180
+    }
+  ],
+  "condition_medium_qty_cases": [
+    {
+      "expected_allowed": false,
+      "expected_clause": "condition_medium_qty_too_small",
+      "expected_scaled_lots": 0,
+      "name": "medium_qty_1",
+      "requested_lots": 1
+    },
+    {
+      "expected_allowed": true,
+      "expected_clause": "",
+      "expected_scaled_lots": 1,
+      "name": "medium_qty_2",
+      "requested_lots": 2
+    },
+    {
+      "expected_allowed": true,
+      "expected_clause": "",
+      "expected_scaled_lots": 1,
+      "name": "medium_qty_3",
+      "requested_lots": 3
+    },
+    {
+      "expected_allowed": true,
+      "expected_clause": "",
+      "expected_scaled_lots": 2,
+      "name": "medium_qty_5",
+      "requested_lots": 5
+    }
+  ],
+  "custom_thresholds": {
+    "condition_cases": [
+      {
+        "consecutive_losses": 0,
+        "expected": {
+          "bucket": "medium",
+          "reasons": [
+            "sleep_deficit"
+          ]
+        },
+        "name": "custom_sleep_320_medium",
+        "scorecard_passed": 6,
+        "slept_minutes": 320
+      },
+      {
+        "consecutive_losses": 0,
+        "expected": {
+          "bucket": "bad",
+          "reasons": [
+            "scorecard_weak"
+          ]
+        },
+        "name": "custom_scorecard_3_bad",
+        "scorecard_passed": 3,
+        "slept_minutes": 400
+      },
+      {
+        "consecutive_losses": 2,
+        "expected": {
+          "bucket": "bad",
+          "reasons": [
+            "losing_streak"
+          ]
+        },
+        "name": "custom_two_losses_bad",
+        "scorecard_passed": 6,
+        "slept_minutes": 400
+      }
+    ],
+    "condition_config": {
+      "bad_consecutive_losses": 2,
+      "bad_scorecard_below": 4,
+      "bad_sleep_minutes": 180,
+      "medium_scorecard_below": 6,
+      "medium_sleep_minutes": 360
+    },
+    "revenge_case": {
+      "entry_side": "long",
+      "expected": true,
+      "name": "custom_revenge_18m_inside_20m_window",
+      "now_ms": 1760001080000,
+      "price_ticks": 700250,
+      "stop_side": "long",
+      "stopped_at_ms": 1760000000000,
+      "zone_high": 700500,
+      "zone_low": 700000
+    },
+    "tilt_cases": [
+      {
+        "expected": {
+          "entry_clause": "",
+          "state": "warn",
+          "until_ms": null
+        },
+        "name": "custom_two_losses_warn_not_cooldown",
+        "now_ms": 1760000060000,
+        "outcomes": [
+          {
+            "closed_ms": 1759999940000,
+            "net_micro_usdt": -100000
+          },
+          {
+            "closed_ms": 1760000000000,
+            "net_micro_usdt": -200000
+          }
+        ]
+      },
+      {
+        "expected": {
+          "entry_clause": "tilt_cooldown",
+          "state": "cooldown",
+          "until_ms": 1760002700000
+        },
+        "name": "custom_three_losses_active_at_35m",
+        "now_ms": 1760002100000,
+        "outcomes": [
+          {
+            "closed_ms": 1759999880000,
+            "net_micro_usdt": -100000
+          },
+          {
+            "closed_ms": 1759999940000,
+            "net_micro_usdt": -150000
+          },
+          {
+            "closed_ms": 1760000000000,
+            "net_micro_usdt": -200000
+          }
+        ]
+      }
+    ],
+    "tilt_config": {
+      "cooldown_after_stops": 3,
+      "cooldown_ms": 2700000,
+      "revenge_window_ms": 1200000
+    }
+  },
+  "fee_gate_direct_cases": [
+    {
+      "expected_code": "",
+      "expected_ok": true,
+      "fee_micro_usdt": 2000,
+      "max_fee_to_risk": "0.20",
+      "name": "fee_exact_ceiling",
+      "risk_micro_usdt": 10000
+    },
+    {
+      "expected_code": "fee_to_risk_high",
+      "expected_ok": false,
+      "fee_micro_usdt": 2001,
+      "max_fee_to_risk": "0.20",
+      "name": "fee_ceiling_plus_one",
+      "risk_micro_usdt": 10000
+    },
+    {
+      "expected_code": "fee_to_risk_unmeasurable",
+      "expected_ok": false,
+      "fee_micro_usdt": 0,
+      "max_fee_to_risk": "0.20",
+      "name": "fee_zero_risk",
+      "risk_micro_usdt": 0
+    },
+    {
+      "expected_code": "fee_to_risk_unmeasurable",
+      "expected_ok": false,
+      "fee_micro_usdt": 100,
+      "max_fee_to_risk": "0.20",
+      "name": "fee_positive_fee_zero_risk",
+      "risk_micro_usdt": 0
+    },
+    {
+      "expected_code": "fee_to_risk_unmeasurable",
+      "expected_ok": false,
+      "fee_micro_usdt": 100,
+      "max_fee_to_risk": "0.20",
+      "name": "fee_negative_risk",
+      "risk_micro_usdt": -1
+    },
+    {
+      "expected_code": "fee_to_risk_unmeasurable",
+      "expected_ok": false,
+      "fee_micro_usdt": -1,
+      "max_fee_to_risk": "0.20",
+      "name": "fee_negative_fee",
+      "risk_micro_usdt": 10000
+    },
+    {
+      "expected_code": "fee_ceiling_invalid",
+      "expected_ok": false,
+      "fee_micro_usdt": 10,
+      "max_fee_to_risk": "0.0",
+      "name": "fee_ceiling_zero",
+      "risk_micro_usdt": 10000
+    },
+    {
+      "expected_code": "fee_ceiling_invalid",
+      "expected_ok": false,
+      "fee_micro_usdt": 10,
+      "max_fee_to_risk": "-0.1",
+      "name": "fee_ceiling_negative",
+      "risk_micro_usdt": 10000
+    },
+    {
+      "expected_code": "fee_ceiling_invalid",
+      "expected_ok": false,
+      "fee_micro_usdt": 10,
+      "max_fee_to_risk": "1.01",
+      "name": "fee_ceiling_above_one",
+      "risk_micro_usdt": 10000
+    },
+    {
+      "expected_code": "fee_ceiling_invalid",
+      "expected_ok": false,
+      "fee_micro_usdt": 10,
+      "max_fee_to_risk": "NaN",
+      "name": "fee_ceiling_nan",
+      "risk_micro_usdt": 10000
+    },
+    {
+      "expected_code": "fee_ceiling_invalid",
+      "expected_ok": false,
+      "fee_micro_usdt": 10,
+      "max_fee_to_risk": "Inf",
+      "name": "fee_ceiling_inf",
+      "risk_micro_usdt": 10000
+    }
+  ],
+  "fee_gate_measure_cases": [
+    {
+      "entry_bps": 2,
+      "entry_ticks": 700000,
+      "exit_bps": 5,
+      "expected_code": "fee_to_risk_unmeasurable",
+      "expected_ok": false,
+      "kind": "limit",
+      "measured": false,
+      "name": "measure_zero_stop_distance",
+      "qty_lots": 1,
+      "stop_ticks": 700000
+    },
+    {
+      "entry_bps": 2,
+      "entry_ticks": 700000,
+      "exit_bps": 5,
+      "expected_code": "",
+      "expected_ok": true,
+      "kind": "limit",
+      "measured": true,
+      "name": "measure_exact_ceiling_limit",
+      "qty_lots": 5,
+      "risk_micro_usdt": 1225000,
+      "round_trip_fee_micro_usdt": 245000,
+      "stop_ticks": 697550
+    },
+    {
+      "entry_bps": 2,
+      "entry_ticks": 700000,
+      "exit_bps": 5,
+      "expected_code": "fee_to_risk_high",
+      "expected_ok": false,
+      "kind": "limit",
+      "measured": true,
+      "name": "measure_one_tick_tighter_limit",
+      "qty_lots": 5,
+      "risk_micro_usdt": 1224500,
+      "round_trip_fee_micro_usdt": 245000,
+      "stop_ticks": 697551
+    },
+    {
+      "entry_bps": 5,
+      "entry_ticks": 700000,
+      "exit_bps": 5,
+      "expected_code": "",
+      "expected_ok": true,
+      "kind": "market",
+      "measured": true,
+      "name": "measure_exact_ceiling_market",
+      "qty_lots": 5,
+      "risk_micro_usdt": 1750000,
+      "round_trip_fee_micro_usdt": 350000,
+      "stop_ticks": 696500
+    },
+    {
+      "entry_bps": 5,
+      "entry_ticks": 700000,
+      "exit_bps": 5,
+      "expected_code": "fee_to_risk_high",
+      "expected_ok": false,
+      "kind": "market",
+      "measured": true,
+      "name": "measure_one_tick_tighter_market",
+      "qty_lots": 5,
+      "risk_micro_usdt": 1749500,
+      "round_trip_fee_micro_usdt": 350000,
+      "stop_ticks": 696501
+    },
+    {
+      "entry_bps": 2,
+      "entry_ticks": 10001,
+      "exit_bps": 5,
+      "expected_code": "fee_to_risk_high",
+      "expected_ok": false,
+      "kind": "limit",
+      "measured": true,
+      "name": "measure_roundup_boundary_limit",
+      "qty_lots": 1,
+      "risk_micro_usdt": 3500,
+      "round_trip_fee_micro_usdt": 701,
+      "stop_ticks": 9966
+    },
+    {
+      "entry_bps": 2,
+      "entry_ticks": 10000,
+      "exit_bps": 5,
+      "expected_code": "",
+      "expected_ok": true,
+      "kind": "limit",
+      "measured": true,
+      "name": "measure_exact_ceiling_small_limit",
+      "qty_lots": 1,
+      "risk_micro_usdt": 3500,
+      "round_trip_fee_micro_usdt": 700,
+      "stop_ticks": 9965
+    },
+    {
+      "entry_bps": 4,
+      "entry_ticks": 700000,
+      "exit_bps": 8,
+      "expected_code": "fee_to_risk_high",
+      "expected_ok": false,
+      "kind": "limit",
+      "measured": true,
+      "name": "measure_nondefault_fees_fails_where_default_passed",
+      "qty_lots": 5,
+      "risk_micro_usdt": 1225000,
+      "round_trip_fee_micro_usdt": 420000,
+      "stop_ticks": 697550
+    },
+    {
+      "entry_bps": 4,
+      "entry_ticks": 700000,
+      "exit_bps": 8,
+      "expected_code": "",
+      "expected_ok": true,
+      "kind": "limit",
+      "measured": true,
+      "name": "measure_nondefault_fees_limit_exact_ceiling",
+      "qty_lots": 5,
+      "risk_micro_usdt": 2100000,
+      "round_trip_fee_micro_usdt": 420000,
+      "stop_ticks": 695800
+    },
+    {
+      "entry_bps": 4,
+      "entry_ticks": 700000,
+      "exit_bps": 8,
+      "expected_code": "fee_to_risk_high",
+      "expected_ok": false,
+      "kind": "limit",
+      "measured": true,
+      "name": "measure_nondefault_fees_limit_one_tick_tighter",
+      "qty_lots": 5,
+      "risk_micro_usdt": 2099500,
+      "round_trip_fee_micro_usdt": 420000,
+      "stop_ticks": 695801
+    },
+    {
+      "entry_bps": 8,
+      "entry_ticks": 700000,
+      "exit_bps": 8,
+      "expected_code": "",
+      "expected_ok": true,
+      "kind": "market",
+      "measured": true,
+      "name": "measure_nondefault_fees_market_exact_ceiling",
+      "qty_lots": 5,
+      "risk_micro_usdt": 2800000,
+      "round_trip_fee_micro_usdt": 560000,
+      "stop_ticks": 694400
+    },
+    {
+      "entry_bps": 8,
+      "entry_ticks": 700000,
+      "exit_bps": 8,
+      "expected_code": "fee_to_risk_high",
+      "expected_ok": false,
+      "kind": "market",
+      "measured": true,
+      "name": "measure_nondefault_fees_market_one_tick_tighter",
+      "qty_lots": 5,
+      "risk_micro_usdt": 2799500,
+      "round_trip_fee_micro_usdt": 560000,
+      "stop_ticks": 694401
+    }
+  ],
+  "generator": "tetik@5a54282:crates/replay/tests/dump_goldens.rs",
+  "revenge_cases": [
+    {
+      "entry_side": "long",
+      "expected": true,
+      "name": "revenge_exact_window_inside_zone",
+      "now_ms": 1760000900000,
+      "price_ticks": 700250,
+      "stop_side": "long",
+      "stopped_at_ms": 1760000000000,
+      "zone_high": 700500,
+      "zone_low": 700000
+    },
+    {
+      "entry_side": "long",
+      "expected": false,
+      "name": "revenge_1ms_after_window",
+      "now_ms": 1760000900001,
+      "price_ticks": 700250,
+      "stop_side": "long",
+      "stopped_at_ms": 1760000000000,
+      "zone_high": 700500,
+      "zone_low": 700000
+    },
+    {
+      "entry_side": "long",
+      "expected": false,
+      "name": "revenge_outside_zone",
+      "now_ms": 1760000001000,
+      "price_ticks": 700501,
+      "stop_side": "long",
+      "stopped_at_ms": 1760000000000,
+      "zone_high": 700500,
+      "zone_low": 700000
+    },
+    {
+      "entry_side": "short",
+      "expected": false,
+      "name": "revenge_opposite_side",
+      "now_ms": 1760000001000,
+      "price_ticks": 700250,
+      "stop_side": "long",
+      "stopped_at_ms": 1760000000000,
+      "zone_high": 700500,
+      "zone_low": 700000
+    },
+    {
+      "entry_side": "long",
+      "expected": false,
+      "name": "revenge_before_stop",
+      "now_ms": 1759999999999,
+      "price_ticks": 700250,
+      "stop_side": "long",
+      "stopped_at_ms": 1760000000000,
+      "zone_high": 700500,
+      "zone_low": 700000
+    }
+  ],
+  "tilt_cases": [
+    {
+      "expected": {
+        "entry_clause": "",
+        "state": "none",
+        "until_ms": null
+      },
+      "name": "tilt_empty",
+      "now_ms": 1760000000000,
+      "outcomes": []
+    },
+    {
+      "expected": {
+        "entry_clause": "",
+        "state": "none",
+        "until_ms": null
+      },
+      "name": "tilt_single_win",
+      "now_ms": 1760000000000,
+      "outcomes": [
+        {
+          "closed_ms": 1759999940000,
+          "net_micro_usdt": 500000
+        }
+      ]
+    },
+    {
+      "expected": {
+        "entry_clause": "",
+        "state": "warn",
+        "until_ms": null
+      },
+      "name": "tilt_one_below_streak",
+      "now_ms": 1760000000000,
+      "outcomes": [
+        {
+          "closed_ms": 1759999940000,
+          "net_micro_usdt": -100000
+        }
+      ]
+    },
+    {
+      "expected": {
+        "entry_clause": "",
+        "state": "warn",
+        "until_ms": null
+      },
+      "name": "tilt_win_breaks_streak",
+      "now_ms": 1760000000000,
+      "outcomes": [
+        {
+          "closed_ms": 1759999820000,
+          "net_micro_usdt": -100000
+        },
+        {
+          "closed_ms": 1759999880000,
+          "net_micro_usdt": 50000
+        },
+        {
+          "closed_ms": 1759999940000,
+          "net_micro_usdt": -100000
+        }
+      ]
+    },
+    {
+      "expected": {
+        "entry_clause": "tilt_cooldown",
+        "state": "cooldown",
+        "until_ms": 1760001800000
+      },
+      "name": "tilt_exact_streak_at_close",
+      "now_ms": 1760000000000,
+      "outcomes": [
+        {
+          "closed_ms": 1759999940000,
+          "net_micro_usdt": -100000
+        },
+        {
+          "closed_ms": 1760000000000,
+          "net_micro_usdt": -200000
+        }
+      ]
+    },
+    {
+      "expected": {
+        "entry_clause": "tilt_cooldown",
+        "state": "cooldown",
+        "until_ms": 1760001800000
+      },
+      "name": "tilt_cooldown_1ms_before_expiry",
+      "now_ms": 1760001799999,
+      "outcomes": [
+        {
+          "closed_ms": 1759999940000,
+          "net_micro_usdt": -100000
+        },
+        {
+          "closed_ms": 1760000000000,
+          "net_micro_usdt": -200000
+        }
+      ]
+    },
+    {
+      "expected": {
+        "entry_clause": "",
+        "state": "none",
+        "until_ms": null
+      },
+      "name": "tilt_cooldown_exact_expiry",
+      "now_ms": 1760001800000,
+      "outcomes": [
+        {
+          "closed_ms": 1759999940000,
+          "net_micro_usdt": -100000
+        },
+        {
+          "closed_ms": 1760000000000,
+          "net_micro_usdt": -200000
+        }
+      ]
+    },
+    {
+      "expected": {
+        "entry_clause": "",
+        "state": "none",
+        "until_ms": null
+      },
+      "name": "tilt_cooldown_1ms_after_expiry",
+      "now_ms": 1760001800001,
+      "outcomes": [
+        {
+          "closed_ms": 1759999940000,
+          "net_micro_usdt": -100000
+        },
+        {
+          "closed_ms": 1760000000000,
+          "net_micro_usdt": -200000
+        }
+      ]
+    },
+    {
+      "expected": {
+        "entry_clause": "tilt_cooldown",
+        "state": "cooldown",
+        "until_ms": 1760001800000
+      },
+      "name": "tilt_three_losses_active",
+      "now_ms": 1760000600000,
+      "outcomes": [
+        {
+          "closed_ms": 1759999880000,
+          "net_micro_usdt": -100000
+        },
+        {
+          "closed_ms": 1759999940000,
+          "net_micro_usdt": -150000
+        },
+        {
+          "closed_ms": 1760000000000,
+          "net_micro_usdt": -200000
+        }
+      ]
+    }
+  ],
+  "tilt_config": {
+    "cooldown_after_stops": 2,
+    "cooldown_ms": 1800000,
+    "revenge_window_ms": 900000
+  }
+}

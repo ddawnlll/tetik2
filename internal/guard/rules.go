@@ -42,11 +42,15 @@ type Policy struct {
 func DefaultPolicy() Policy { return Policy{3_000_000, 12_000_000, 20} }
 
 // Verdict returns an empty clause on allow, or the stable reference denial code.
-type Verdict struct{ Clause string }
+// Qty is nonzero when the guard adjusts the permitted order size (e.g. Condition::Medium).
+type Verdict struct {
+	Clause string
+	Qty    int64
+}
 
 // Allowed reports whether the rule evaluation succeeded.
 func (v Verdict) Allowed() bool { return v.Clause == "" }
-func deny(code string) Verdict  { return Verdict{code} }
+func deny(code string) Verdict  { return Verdict{Clause: code} }
 
 func integer(v json.RawMessage) int64 {
 	var n int64

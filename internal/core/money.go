@@ -117,6 +117,57 @@ func formatScaled(v int64, digits int) string {
 	return prefix + strconv.FormatUint(mag/scale, 10) + "." + fmt.Sprintf("%0*d", digits, mag%scale)
 }
 
+// Round controls how a float price is converted to integer ticks.
+type Round int
+
+const (
+	RoundDown Round = iota
+	RoundUp
+	RoundNearest
+)
+
+// RoundToTick converts a float price to integer ticks using the requested mode,
+// matching Rust core::Price::round_to_tick.
+func RoundToTick(raw float64, mode Round) Price {
+	scaled := raw * float64(TicksPerUSDT)
+	if math.IsNaN(scaled) {
+		return 0
+	}
+	var rounded float64
+	switch mode {
+	case RoundDown:
+		rounded = math.Floor(scaled)
+	case RoundUp:
+		rounded = math.Ceil(scaled)
+	case RoundNearest:
+		rounded = math.Round(scaled)
+	}
+	if rounded >= float64(math.MaxInt64) {
+		return Price(math.MaxInt64)
+	}
+	if rounded <= float64(math.MinInt64) {
+		return Price(math.MinInt64)
+	}
+	return Price(int64(rounded))
+}
+
+// FloorFromBTC converts a BTC amount to integer lots, always rounding toward
+// zero and never rounding up, matching Rust core::Qty::floor_from_btc.
+func FloorFromBTC(btc float64) Qty {
+	if math.IsNaN(btc) || math.IsInf(btc, 0) || btc <= 0 {
+		return 0
+	}
+	scaled := math.Floor(btc * float64(LotsPerBTC))
+	if scaled >= float64(math.MaxInt64) {
+		return Qty(math.MaxInt64)
+	}
+	lots := int64(scaled)
+	for lots > 0 && float64(lots)*0.001 > btc {
+		lots--
+	}
+	return Qty(lots)
+}
+
 // CheckedAdd and CheckedSub return ok=false if the operation overflows i64.
 func (p Price) CheckedAdd(other Price) (Price, bool) {
 	n, ok := checkedAdd(int64(p), int64(other))
