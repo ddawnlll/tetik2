@@ -1,6 +1,8 @@
 package guard
 
 import (
+	"math"
+	"math/big"
 	"sync"
 	"time"
 )
@@ -31,6 +33,44 @@ type Preflight struct {
 	available bool
 }
 
+// RoundTripFeeMicroUSDT returns round-trip commission in micro-USDT, rounded up
+// so fee drag is never understated, matching Rust preflight::round_trip_fee_micro_usdt.
+func RoundTripFeeMicroUSDT(notionalMicroUSDT int64, entryBPS, exitBPS uint32) int64 {
+	if notionalMicroUSDT <= 0 {
+		return 0
+	}
+	bps := big.NewInt(int64(entryBPS) + int64(exitBPS))
+	num := new(big.Int).Mul(big.NewInt(notionalMicroUSDT), bps)
+	num.Add(num, big.NewInt(9_999))
+	num.Div(num, big.NewInt(10_000))
+	if !num.IsInt64() {
+		return math.MaxInt64
+	}
+	return num.Int64()
+}
+
+// CheckFeeToRisk rejects an order whose round-trip fee exceeds maxFeeToRisk of
+// its stop risk using exact integer parts-per-million cross-multiplication,
+// matching Rust preflight::check_fee_to_risk.
+func CheckFeeToRisk(feeMicroUSDT, riskMicroUSDT int64, maxFeeToRisk float64) Verdict {
+	if math.IsNaN(maxFeeToRisk) || math.IsInf(maxFeeToRisk, 0) || maxFeeToRisk <= 0 || maxFeeToRisk > 1 {
+		return deny("fee_ceiling_invalid")
+	}
+	ceiling := int64(math.Round(maxFeeToRisk * 1_000_000))
+	if ceiling <= 0 || ceiling > 1_000_000 {
+		return deny("fee_ceiling_invalid")
+	}
+	if feeMicroUSDT < 0 || riskMicroUSDT <= 0 {
+		return deny("fee_to_risk_unmeasurable")
+	}
+	scaledFee := new(big.Int).Mul(big.NewInt(feeMicroUSDT), big.NewInt(1_000_000))
+	ceilingRisk := new(big.Int).Mul(big.NewInt(ceiling), big.NewInt(riskMicroUSDT))
+	if scaledFee.Cmp(ceilingRisk) > 0 {
+		return deny("fee_to_risk_high")
+	}
+	return Verdict{}
+}
+
 // Grant evaluates conservative default fee, noise, regime, and directive rules.
 func (p *Preflight) Grant(order Order, v PreflightView, now time.Time) Verdict {
 	p.mu.Lock()
@@ -38,12 +78,12 @@ func (p *Preflight) Grant(order Order, v PreflightView, now time.Time) Verdict {
 	if order.Entry <= 0 || order.Lots <= 0 || order.Direction != 1 && order.Direction != -1 || order.Leverage < 1 || order.Leverage > MaxLeverage {
 		return deny("order_invalid")
 	}
-	var bps uint64
+	var entryBPS, exitBPS uint32
 	switch order.Kind {
 	case "limit", "post_only":
-		bps = 7
+		entryBPS, exitBPS = 2, 5
 	case "market":
-		bps = 10
+		entryBPS, exitBPS = 5, 5
 	default:
 		return deny("order_type_invalid")
 	}
@@ -61,8 +101,21 @@ func (p *Preflight) Grant(order Order, v PreflightView, now time.Time) Verdict {
 		if !productGE(distance, 5, uint64(v.ATR15Ticks), 6) {
 			return deny("stop_inside_noise")
 		}
-		if !productGE(distance, 2_000, uint64(order.Entry), bps) {
-			return deny("fee_to_risk_high")
+		notional := new(big.Int).Mul(big.NewInt(order.Entry), big.NewInt(order.Lots))
+		notional.Mul(notional, big.NewInt(100))
+		notionalI64 := int64(math.MaxInt64)
+		if notional.IsInt64() {
+			notionalI64 = notional.Int64()
+		}
+		risk := new(big.Int).Mul(big.NewInt(int64(distance)), big.NewInt(order.Lots))
+		risk.Mul(risk, big.NewInt(100))
+		riskI64 := int64(math.MaxInt64)
+		if risk.IsInt64() {
+			riskI64 = risk.Int64()
+		}
+		fee := RoundTripFeeMicroUSDT(notionalI64, entryBPS, exitBPS)
+		if verdict := CheckFeeToRisk(fee, riskI64, 0.20); !verdict.Allowed() {
+			return verdict
 		}
 	}
 	if order.Target != 0 && (order.Target < 0 || !protective(-order.Direction, order.Entry, order.Target)) {
