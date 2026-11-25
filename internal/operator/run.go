@@ -2,6 +2,7 @@
 package operator
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -10,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -35,8 +37,72 @@ type runtimeConfig struct {
 	} `toml:"runtime"`
 }
 
+type envelopeConfig struct {
+	Symbol                   *string  `toml:"symbol"`
+	MarginMode               *string  `toml:"margin_mode"`
+	PositionMode             *string  `toml:"position_mode"`
+	MaxLeverage              *int64   `toml:"max_leverage"`
+	CrashStopFractionOfLiq   *float64 `toml:"crash_stop_fraction_of_liq"`
+	DailyLossBreakerPct      *float64 `toml:"daily_loss_breaker_pct"`
+	MaintenanceMarginRate    *float64 `toml:"maintenance_margin_rate"`
+	MaxPriceAgeMS            *int64   `toml:"max_price_age_ms"`
+	PolicyChangeRequiresFlat *bool    `toml:"policy_change_requires_flat"`
+}
+
+type seedPolicyConfig struct {
+	Sizing struct {
+		RiskPerTradePct *float64 `toml:"risk_per_trade_pct"`
+		MaxLeverage     *int64   `toml:"max_leverage"`
+	} `toml:"sizing"`
+	Limits struct {
+		DailyLossPct *float64 `toml:"daily_loss_pct"`
+	} `toml:"limits"`
+}
+
+func validateEnvelope(file []byte) (envelopeConfig, error) {
+	var env envelopeConfig
+	dec := toml.NewDecoder(bytes.NewReader(file))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&env); err != nil {
+		return env, fmt.Errorf("invalid envelope.toml: %w", err)
+	}
+	if env.Symbol == nil || *env.Symbol != "BTCUSDT" {
+		return env, errors.New("owner envelope mismatch: symbol")
+	}
+	if env.MarginMode == nil || *env.MarginMode != "isolated" {
+		return env, errors.New("owner envelope mismatch: margin_mode")
+	}
+	if env.PositionMode == nil || *env.PositionMode != "one_way" {
+		return env, errors.New("owner envelope mismatch: position_mode")
+	}
+	if env.MaxLeverage == nil || *env.MaxLeverage < 1 || *env.MaxLeverage > 20 {
+		return env, errors.New("owner envelope mismatch: max_leverage")
+	}
+	if env.CrashStopFractionOfLiq == nil || math.IsNaN(*env.CrashStopFractionOfLiq) || math.IsInf(*env.CrashStopFractionOfLiq, 0) || *env.CrashStopFractionOfLiq <= 0 || *env.CrashStopFractionOfLiq >= 1 {
+		return env, errors.New("owner envelope mismatch: crash_stop_fraction_of_liq")
+	}
+	if env.DailyLossBreakerPct == nil || math.IsNaN(*env.DailyLossBreakerPct) || math.IsInf(*env.DailyLossBreakerPct, 0) || *env.DailyLossBreakerPct <= 0 || *env.DailyLossBreakerPct > 25 {
+		return env, errors.New("owner envelope mismatch: daily_loss_breaker_pct")
+	}
+	if env.MaxPriceAgeMS == nil || *env.MaxPriceAgeMS <= 0 {
+		return env, errors.New("owner envelope mismatch: max_price_age_ms")
+	}
+	if env.PolicyChangeRequiresFlat == nil {
+		return env, errors.New("owner envelope mismatch: policy_change_requires_flat")
+	}
+	if env.MaintenanceMarginRate != nil {
+		r := *env.MaintenanceMarginRate
+		if math.IsNaN(r) || math.IsInf(r, 0) || r <= 0 || r >= 1 {
+			return env, errors.New("owner envelope mismatch: maintenance_margin_rate")
+		}
+	}
+	return env, nil
+}
+
 func validateConfig(root string) (runtimeConfig, error) {
 	var cfg runtimeConfig
+	var env envelopeConfig
+	var pol seedPolicyConfig
 	for _, name := range shipped {
 		file, err := os.ReadFile(filepath.Join(root, name))
 		if err != nil {
@@ -46,25 +112,33 @@ func validateConfig(root string) (runtimeConfig, error) {
 		if err = toml.Unmarshal(file, &value); err != nil || len(value) == 0 {
 			return cfg, fmt.Errorf("invalid %s", name)
 		}
-		if name == "tetik.toml" {
+		switch name {
+		case "tetik.toml":
 			if err = toml.Unmarshal(file, &cfg); err != nil {
 				return cfg, errors.New("invalid runtime config")
 			}
-		}
-		if name == "envelope.toml" {
-			want := map[string]any{"symbol": "BTCUSDT", "margin_mode": "isolated", "position_mode": "one_way", "max_leverage": int64(20), "crash_stop_fraction_of_liq": 0.85, "daily_loss_breaker_pct": 25.0, "max_price_age_ms": int64(3000), "policy_change_requires_flat": true}
-			if len(value) != len(want) {
-				return cfg, errors.New("unknown or missing owner envelope rule")
+		case "envelope.toml":
+			env, err = validateEnvelope(file)
+			if err != nil {
+				return cfg, err
 			}
-			for key, v := range want {
-				if value[key] != v {
-					return cfg, fmt.Errorf("owner envelope mismatch: %s", key)
-				}
+		case "risk_policy.seed.toml":
+			if err = toml.Unmarshal(file, &pol); err != nil {
+				return cfg, errors.New("invalid risk policy")
 			}
 		}
 	}
-	if cfg.Runtime.Symbol != "BTCUSDT" || cfg.Runtime.Env != "demo" && cfg.Runtime.Env != "live" || cfg.Runtime.Ledger == "" || cfg.Runtime.Console == "" {
+	if cfg.Runtime.Symbol != *env.Symbol || cfg.Runtime.Env != "demo" && cfg.Runtime.Env != "live" || cfg.Runtime.Ledger == "" || cfg.Runtime.Console == "" {
 		return cfg, errors.New("invalid runtime settings")
+	}
+	if pol.Sizing.MaxLeverage == nil || *pol.Sizing.MaxLeverage < 1 || *pol.Sizing.MaxLeverage > *env.MaxLeverage {
+		return cfg, errors.New("risk_policy max_leverage exceeds envelope")
+	}
+	if pol.Limits.DailyLossPct == nil || math.IsNaN(*pol.Limits.DailyLossPct) || math.IsInf(*pol.Limits.DailyLossPct, 0) || *pol.Limits.DailyLossPct <= 0 || *pol.Limits.DailyLossPct > *env.DailyLossBreakerPct {
+		return cfg, errors.New("risk_policy daily_loss_pct exceeds envelope")
+	}
+	if pol.Sizing.RiskPerTradePct == nil || math.IsNaN(*pol.Sizing.RiskPerTradePct) || math.IsInf(*pol.Sizing.RiskPerTradePct, 0) || *pol.Sizing.RiskPerTradePct <= 0 || *pol.Sizing.RiskPerTradePct > 100 {
+		return cfg, errors.New("risk_policy risk_per_trade_pct invalid")
 	}
 	return cfg, nil
 }

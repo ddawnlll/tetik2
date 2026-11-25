@@ -1,0 +1,65 @@
+{
+  "cases": [
+    {
+      "expected_canonical": "{\"a\":2,\"nested\":{\"b\":\"line\\n<tag>&\\\"quote\\\"\\\\tab\\t\",\"c\":null,\"d\":true},\"z\":1}",
+      "input_json": "{\n  \"a\": 2,\n  \"nested\": {\n    \"b\": \"line\\n<tag>&\\\"quote\\\"\\\\tab\\t\",\n    \"c\": null,\n    \"d\": true\n  },\n  \"z\": 1\n}",
+      "kind": "tool_response",
+      "name": "tool_response_key_order_and_escapes"
+    },
+    {
+      "expected_canonical": "{\"array\":[3,2,1,{\"a\":1,\"b\":0}],\"empty_arr\":[],\"empty_obj\":{},\"float_half\":0.5,\"float_neg\":-123.456,\"float_whole\":1.0,\"int_max\":9223372036854775807,\"int_neg\":-42,\"int_zero\":0}",
+      "input_json": "{\n  \"array\": [\n    3,\n    2,\n    1,\n    {\n      \"a\": 1,\n      \"b\": 0\n    }\n  ],\n  \"empty_arr\": [],\n  \"empty_obj\": {},\n  \"float_half\": 0.5,\n  \"float_neg\": -123.456,\n  \"float_whole\": 1.0,\n  \"int_max\": 9223372036854775807,\n  \"int_neg\": -42,\n  \"int_zero\": 0\n}",
+      "kind": "tool_response",
+      "name": "tool_response_numbers"
+    },
+    {
+      "expected_canonical": "{\"clause\":\"risk_too_high\",\"ok\":false,\"price_ticks\":700000,\"qty_lots\":10,\"reason\":\"risk_too_high\"}",
+      "input_json": "{\n  \"clause\": \"risk_too_high\",\n  \"ok\": false,\n  \"price_ticks\": 700000,\n  \"qty_lots\": 10,\n  \"reason\": \"risk_too_high\"\n}",
+      "kind": "tool_response",
+      "name": "tool_response_guard_deny"
+    },
+    {
+      "expected_canonical": "{\"market\":{\"kline\":{\"close\":\"73480.0\",\"close_time\":1760000060000,\"closed\":true,\"high\":\"73500.5\",\"interval\":\"m1\",\"low\":\"73400.1\",\"open\":\"73450.0\",\"open_time\":1760000000000,\"trades\":42,\"volume\":\"1.23456789\"}}}",
+      "input_json": "{\n  \"market\": {\n    \"kline\": {\n      \"interval\": \"m1\",\n      \"open_time\": 1760000000000,\n      \"close_time\": 1760000060000,\n      \"open\": \"73450.0\",\n      \"high\": \"73500.5\",\n      \"low\": \"73400.1\",\n      \"close\": \"73480.0\",\n      \"volume\": \"1.23456789\",\n      \"trades\": 42,\n      \"closed\": true\n    }\n  }\n}",
+      "kind": "ledger_event",
+      "name": "event_kline"
+    },
+    {
+      "expected_canonical": "{\"market\":{\"agg_trade\":{\"buyer_is_maker\":true,\"price\":\"73450.1\",\"qty\":\"0.005\",\"time\":1760000001234}}}",
+      "input_json": "{\n  \"market\": {\n    \"agg_trade\": {\n      \"price\": \"73450.1\",\n      \"qty\": \"0.005\",\n      \"time\": 1760000001234,\n      \"buyer_is_maker\": true\n    }\n  }\n}",
+      "kind": "ledger_event",
+      "name": "event_agg_trade"
+    },
+    {
+      "expected_canonical": "{\"market\":{\"book_ticker\":{\"ask_price\":\"73450.1\",\"ask_qty\":\"0.008\",\"bid_price\":\"73450.0\",\"bid_qty\":\"0.012\",\"time\":1760000002000}}}",
+      "input_json": "{\n  \"market\": {\n    \"book_ticker\": {\n      \"bid_price\": \"73450.0\",\n      \"bid_qty\": \"0.012\",\n      \"ask_price\": \"73450.1\",\n      \"ask_qty\": \"0.008\",\n      \"time\": 1760000002000\n    }\n  }\n}",
+      "kind": "ledger_event",
+      "name": "event_book_ticker"
+    },
+    {
+      "expected_canonical": "{\"market\":{\"mark_price\":{\"funding_rate_1e6\":100,\"index\":\"73449.9\",\"mark\":\"73450.2\",\"next_funding_time\":1760028800000,\"time\":1760000003000}}}",
+      "input_json": "{\n  \"market\": {\n    \"mark_price\": {\n      \"mark\": \"73450.2\",\n      \"index\": \"73449.9\",\n      \"funding_rate_1e6\": 100,\n      \"next_funding_time\": 1760028800000,\n      \"time\": 1760000003000\n    }\n  }\n}",
+      "kind": "ledger_event",
+      "name": "event_mark_price"
+    },
+    {
+      "expected_canonical": "{\"feed_gap\":{\"from\":1760000060000,\"reason\":\"websocket disconnect\",\"stream\":\"btcusdt@kline_1m\",\"to\":1760000180000}}",
+      "input_json": "{\n  \"feed_gap\": {\n    \"stream\": \"btcusdt@kline_1m\",\n    \"from\": 1760000060000,\n    \"to\": 1760000180000,\n    \"reason\": \"websocket disconnect\"\n  }\n}",
+      "kind": "ledger_event",
+      "name": "event_feed_gap"
+    },
+    {
+      "expected_canonical": "{\"heartbeat\":1760000010000}",
+      "input_json": "{\n  \"heartbeat\": 1760000010000\n}",
+      "kind": "ledger_event",
+      "name": "event_heartbeat"
+    },
+    {
+      "expected_canonical": "\"poll\"",
+      "input_json": "\"poll\"",
+      "kind": "ledger_event",
+      "name": "event_poll"
+    }
+  ],
+  "generator": "tetik@5a54282:crates/replay/tests/dump_goldens.rs"
+}
