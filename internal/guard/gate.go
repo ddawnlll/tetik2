@@ -31,14 +31,18 @@ type Gate struct {
 	halted        bool
 	fault         bool
 	conditionGate bool
+	condCfg       ConditionConfig
+	tiltCfg       TiltConfig
 }
 
 // EnableConditionGate enforces ledger-backed condition and tilt checks on new
-// risk entries, matching Rust ActionHost::entry_gate (tetik#127).
-func (g *Gate) EnableConditionGate() *Gate {
+// risk entries using config-supplied thresholds, matching Rust ActionHost::entry_gate (tetik#127).
+func (g *Gate) EnableConditionGate(cCfg ConditionConfig, tCfg TiltConfig) *Gate {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.conditionGate = true
+	g.condCfg = cCfg
+	g.tiltCfg = tCfg
 	return g
 }
 
@@ -116,7 +120,7 @@ func (g *Gate) Admit(ctx context.Context, c Call, a Account, m Market, p Policy)
 	now := g.now()
 	var medium bool
 	if g.conditionGate && isNewRiskEntry(c, a.Position) {
-		cond, tilt, err := MeasureConditionAndTilt(ctx, g.db, now)
+		cond, _, tilt, err := MeasureConditionAndTilt(ctx, g.db, now, g.condCfg, g.tiltCfg)
 		if err != nil {
 			return deny("condition_unavailable")
 		}

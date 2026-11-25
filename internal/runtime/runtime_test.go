@@ -33,7 +33,7 @@ func TestObservationIndicatorsRequireContiguousWarmup(t *testing.T) {
 func TestPaperScenarios(t *testing.T) {
 	for name, pnl := range map[string]int64{"entry-tp": 800_000, "entry-sl": -400_000, "same-candle": -400_000} {
 		var buf bytes.Buffer
-		if err := runScenario(name, &buf); err != nil {
+		if err := runScenario(t.Context(), name, "../../config", "", &buf); err != nil {
 			t.Fatal(err)
 		}
 		var got struct {

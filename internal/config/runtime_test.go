@@ -1,0 +1,86 @@
+package config_test
+
+import (
+	"path/filepath"
+	"testing"
+	"time"
+
+	"tetik/internal/config"
+)
+
+func TestLoadGuardRuntimeFromShippedConfig(t *testing.T) {
+	grc, err := config.LoadGuardRuntime(filepath.Join("..", "..", "config"))
+	if err != nil {
+		t.Fatalf("LoadGuardRuntime(config): %v", err)
+	}
+	if grc.Fees != config.DefaultFees() {
+		t.Fatalf("fees = %+v, want %+v", grc.Fees, config.DefaultFees())
+	}
+	if grc.Condition != config.DefaultConditionConfig() {
+		t.Fatalf("condition = %+v, want %+v", grc.Condition, config.DefaultConditionConfig())
+	}
+	if grc.Tilt != config.DefaultTiltConfig() {
+		t.Fatalf("tilt = %+v, want %+v", grc.Tilt, config.DefaultTiltConfig())
+	}
+}
+
+func TestParseGuardRuntimeCustomAndValidation(t *testing.T) {
+	// Defaults when sections are omitted.
+	def, err := config.ParseGuardRuntime([]byte("symbol = \"BTCUSDT\"\n"))
+	if err != nil {
+		t.Fatalf("ParseGuardRuntime defaults: %v", err)
+	}
+	if def.Condition != config.DefaultConditionConfig() || def.Tilt != config.DefaultTiltConfig() {
+		t.Fatalf("defaults mismatch: %+v", def)
+	}
+
+	// Custom valid [condition] and [tilt].
+	custom, err := config.ParseGuardRuntime([]byte(`
+[condition]
+medium_sleep_minutes = 360
+bad_sleep_minutes = 180
+medium_scorecard_below = 6
+bad_scorecard_below = 4
+bad_consecutive_losses = 2
+
+[tilt]
+cooldown_after_stops = 3
+cooldown = "45m"
+revenge_window = "20m"
+`))
+	if err != nil {
+		t.Fatalf("ParseGuardRuntime custom: %v", err)
+	}
+	if custom.Condition.MediumSleepMinutes != 360 || custom.Condition.BadSleepMinutes != 180 ||
+		custom.Condition.MediumScorecardBelow != 6 || custom.Condition.BadScorecardBelow != 4 ||
+		custom.Condition.BadConsecutiveLosses != 2 {
+		t.Fatalf("custom condition = %+v", custom.Condition)
+	}
+	if custom.Tilt.CooldownAfterStops != 3 || custom.Tilt.Cooldown != 45*time.Minute || custom.Tilt.RevengeWindow != 20*time.Minute {
+		t.Fatalf("custom tilt = %+v", custom.Tilt)
+	}
+
+	// Validation errors matching Rust crates/config/src/runtime.rs.
+	invalid := []struct {
+		name string
+		toml string
+	}{
+		{"bad_sleep_eq_medium", "[condition]\nmedium_sleep_minutes = 240\nbad_sleep_minutes = 240\n"},
+		{"bad_sleep_gt_medium", "[condition]\nmedium_sleep_minutes = 240\nbad_sleep_minutes = 300\n"},
+		{"bad_scorecard_eq_medium", "[condition]\nmedium_scorecard_below = 4\nbad_scorecard_below = 4\n"},
+		{"bad_scorecard_gt_medium", "[condition]\nmedium_scorecard_below = 3\nbad_scorecard_below = 5\n"},
+		{"zero_bad_consecutive_losses", "[condition]\nbad_consecutive_losses = 0\n"},
+		{"zero_cooldown_after_stops", "[tilt]\ncooldown_after_stops = 0\n"},
+		{"zero_cooldown", "[tilt]\ncooldown = \"0s\"\n"},
+		{"negative_cooldown", "[tilt]\ncooldown = \"-5m\"\n"},
+		{"zero_revenge_window", "[tilt]\nrevenge_window = \"0s\"\n"},
+		{"invalid_duration", "[tilt]\ncooldown = \"notaduration\"\n"},
+	}
+	for _, tc := range invalid {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := config.ParseGuardRuntime([]byte(tc.toml)); err == nil {
+				t.Fatalf("expected error for %s", tc.name)
+			}
+		})
+	}
+}
