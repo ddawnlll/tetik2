@@ -1,0 +1,792 @@
+{
+  "meta": {
+    "commit": "3e46a04494f42dc9934a762e3993c89794152943",
+    "command": "go run ./cmd/lab stage-b --out docs/lab --trials docs/lab/trials.jsonl --workers 2 --determinism-check",
+    "trials_sha256": "d926175cc26d25ef8306fb987cab9f97b2f5c6529e4b93820339dcfeea2f1525",
+    "deterministic_digest": "b93d453203ca6d564fcdb353a45ce16f2185a6b9edb05cb5f424ad9973541fb1",
+    "seeds_001": [
+      1100,
+      1101,
+      1102,
+      1103,
+      1104,
+      1105,
+      1106,
+      1107,
+      1108,
+      1109
+    ],
+    "seeds_002": [
+      2100,
+      2101,
+      2102,
+      2103,
+      2104,
+      2105,
+      2106,
+      2107,
+      2108,
+      2109
+    ],
+    "seeds_003": [
+      3100,
+      3101,
+      3102,
+      3103,
+      3104,
+      3105,
+      3106,
+      3107,
+      3108,
+      3109
+    ],
+    "seeds_000": [
+      1000,
+      1001,
+      1002,
+      1003,
+      1004
+    ]
+  },
+  "results": {
+    "broken_learners": [
+      {
+        "learner": "B1",
+        "null_001": [
+          {
+            "variant": "001a",
+            "rows": [
+              {
+                "label": "n=10",
+                "count": 20000,
+                "total": 20000,
+                "rate": 1,
+                "wilson_lower": 0.9998079639438954,
+                "wilson_upper": 0.9999999999999999,
+                "calibration_pass": false,
+                "diff_only_count": 0,
+                "diff_only_rate": 0,
+                "in_pos_count": 0,
+                "in_pos_rate": 0,
+                "in_pos_applicable": false
+              },
+              {
+                "label": "n=30",
+                "count": 20000,
+                "total": 20000,
+                "rate": 1,
+                "wilson_lower": 0.9998079639438954,
+                "wilson_upper": 0.9999999999999999,
+                "calibration_pass": false,
+                "diff_only_count": 0,
+                "diff_only_rate": 0,
+                "in_pos_count": 0,
+                "in_pos_rate": 0,
+                "in_pos_applicable": false
+              },
+              {
+                "label": "n=50",
+                "count": 20000,
+                "total": 20000,
+                "rate": 1,
+                "wilson_lower": 0.9998079639438954,
+                "wilson_upper": 0.9999999999999999,
+                "calibration_pass": false,
+                "diff_only_count": 0,
+                "diff_only_rate": 0,
+                "in_pos_count": 0,
+                "in_pos_rate": 0,
+                "in_pos_applicable": false
+              },
+              {
+                "label": "n=100",
+                "count": 20000,
+                "total": 20000,
+                "rate": 1,
+                "wilson_lower": 0.9998079639438954,
+                "wilson_upper": 0.9999999999999999,
+                "calibration_pass": false,
+                "diff_only_count": 0,
+                "diff_only_rate": 0,
+                "in_pos_count": 0,
+                "in_pos_rate": 0,
+                "in_pos_applicable": false
+              }
+            ],
+            "ever": {
+              "label": "ever[400]",
+              "count": 20000,
+              "total": 20000,
+              "rate": 1,
+              "wilson_lower": 0.9998079639438954,
+              "wilson_upper": 0.9999999999999999,
+              "calibration_pass": false,
+              "diff_only_count": 0,
+              "diff_only_rate": 0,
+              "in_pos_count": 0,
+              "in_pos_rate": 0,
+              "in_pos_applicable": false
+            },
+            "first_crossing": {
+              "count": 20000,
+              "median": 1,
+              "p90": 1,
+              "max": 1
+            },
+            "gate": {
+              "pass": false,
+              "failed": [
+                "001a n=10 Wilson [0.9998,1.0000]",
+                "001a n=30 Wilson [0.9998,1.0000]",
+                "001a n=50 Wilson [0.9998,1.0000]",
+                "001a n=100 Wilson [0.9998,1.0000]",
+                "001a ever[400] Wilson [0.9998,1.0000]"
+              ]
+            }
+          },
+          {
+            "variant": "001b",
+            "rows": [
+              {
+                "label": "n=10",
+                "count": 20000,
+                "total": 20000,
+                "rate": 1,
+                "wilson_lower": 0.9998079639438954,
+                "wilson_upper": 0.9999999999999999,
+                "calibration_pass": false,
+                "diff_only_count": 0,
+                "diff_only_rate": 0,
+                "in_pos_count": 0,
+                "in_pos_rate": 0,
+                "in_pos_applicable": false
+              },
+              {
+                "label": "n=30",
+                "count": 20000,
+                "total": 20000,
+                "rate": 1,
+                "wilson_lower": 0.9998079639438954,
+                "wilson_upper": 0.9999999999999999,
+                "calibration_pass": false,
+                "diff_only_count": 0,
+                "diff_only_rate": 0,
+                "in_pos_count": 0,
+                "in_pos_rate": 0,
+                "in_pos_applicable": false
+              },
+              {
+                "label": "n=50",
+                "count": 20000,
+                "total": 20000,
+                "rate": 1,
+                "wilson_lower": 0.9998079639438954,
+                "wilson_upper": 0.9999999999999999,
+                "calibration_pass": false,
+                "diff_only_count": 0,
+                "diff_only_rate": 0,
+                "in_pos_count": 0,
+                "in_pos_rate": 0,
+                "in_pos_applicable": false
+              },
+              {
+                "label": "n=100",
+                "count": 20000,
+                "total": 20000,
+                "rate": 1,
+                "wilson_lower": 0.9998079639438954,
+                "wilson_upper": 0.9999999999999999,
+                "calibration_pass": false,
+                "diff_only_count": 0,
+                "diff_only_rate": 0,
+                "in_pos_count": 0,
+                "in_pos_rate": 0,
+                "in_pos_applicable": false
+              }
+            ],
+            "ever": {
+              "label": "ever[400]",
+              "count": 20000,
+              "total": 20000,
+              "rate": 1,
+              "wilson_lower": 0.9998079639438954,
+              "wilson_upper": 0.9999999999999999,
+              "calibration_pass": false,
+              "diff_only_count": 0,
+              "diff_only_rate": 0,
+              "in_pos_count": 0,
+              "in_pos_rate": 0,
+              "in_pos_applicable": false
+            },
+            "first_crossing": {
+              "count": 20000,
+              "median": 1,
+              "p90": 1,
+              "max": 1
+            },
+            "gate": {
+              "pass": false,
+              "failed": [
+                "001b n=10 Wilson [0.9998,1.0000]",
+                "001b n=30 Wilson [0.9998,1.0000]",
+                "001b n=50 Wilson [0.9998,1.0000]",
+                "001b n=100 Wilson [0.9998,1.0000]",
+                "001b ever[400] Wilson [0.9998,1.0000]"
+              ]
+            }
+          }
+        ],
+        "worlds_002": [
+          {
+            "k": 0,
+            "detection": {
+              "label": "detection",
+              "count": 3000,
+              "total": 3000,
+              "rate": 1,
+              "wilson_lower": 0.9987211512746742,
+              "wilson_upper": 1,
+              "calibration_pass": false,
+              "diff_only_count": 0,
+              "diff_only_rate": 0,
+              "in_pos_count": 0,
+              "in_pos_rate": 0,
+              "in_pos_applicable": false
+            },
+            "median_trades": 1,
+            "median_clusters": 1,
+            "gates": [
+              {
+                "name": "k=0 control: Wilson 95% lower \u003c= 0.05 and upper \u003c= 0.065",
+                "pass": false,
+                "detail": "rate 1.0000 Wilson [0.9987, 1.0000]"
+              }
+            ],
+            "pass": false
+          },
+          {
+            "k": 0.25,
+            "detection": {
+              "label": "detection",
+              "count": 1000,
+              "total": 1000,
+              "rate": 1,
+              "wilson_lower": 0.996173241514445,
+              "wilson_upper": 1,
+              "calibration_pass": false,
+              "diff_only_count": 0,
+              "diff_only_rate": 0,
+              "in_pos_count": 0,
+              "in_pos_rate": 0,
+              "in_pos_applicable": false
+            },
+            "median_trades": 1,
+            "median_clusters": 1,
+            "gates": [
+              {
+                "name": "k=0.25 detection \u003e= 0.20",
+                "pass": true,
+                "detail": "rate 1.0000"
+              }
+            ],
+            "pass": true
+          },
+          {
+            "k": 0.5,
+            "detection": {
+              "label": "detection",
+              "count": 1000,
+              "total": 1000,
+              "rate": 1,
+              "wilson_lower": 0.996173241514445,
+              "wilson_upper": 1,
+              "calibration_pass": false,
+              "diff_only_count": 0,
+              "diff_only_rate": 0,
+              "in_pos_count": 0,
+              "in_pos_rate": 0,
+              "in_pos_applicable": false
+            },
+            "median_trades": 1,
+            "median_clusters": 1,
+            "gates": [
+              {
+                "name": "k=0.50 detection \u003e= 0.50",
+                "pass": true,
+                "detail": "rate 1.0000"
+              }
+            ],
+            "pass": true
+          },
+          {
+            "k": 1,
+            "detection": {
+              "label": "detection",
+              "count": 1000,
+              "total": 1000,
+              "rate": 1,
+              "wilson_lower": 0.996173241514445,
+              "wilson_upper": 1,
+              "calibration_pass": false,
+              "diff_only_count": 0,
+              "diff_only_rate": 0,
+              "in_pos_count": 0,
+              "in_pos_rate": 0,
+              "in_pos_applicable": false
+            },
+            "median_trades": 1,
+            "median_clusters": 1,
+            "gates": [
+              {
+                "name": "k=1.00 detection \u003e= 0.80",
+                "pass": true,
+                "detail": "rate 1.0000"
+              }
+            ],
+            "pass": true
+          }
+        ],
+        "pass_001": false,
+        "pass_002": false,
+        "valid": false,
+        "failed": [
+          "001 001a n=10 Wilson [0.9998,1.0000]",
+          "001 001a n=30 Wilson [0.9998,1.0000]",
+          "001 001a n=50 Wilson [0.9998,1.0000]",
+          "001 001a n=100 Wilson [0.9998,1.0000]",
+          "001 001a ever[400] Wilson [0.9998,1.0000]",
+          "001 001b n=10 Wilson [0.9998,1.0000]",
+          "001 001b n=30 Wilson [0.9998,1.0000]",
+          "001 001b n=50 Wilson [0.9998,1.0000]",
+          "001 001b n=100 Wilson [0.9998,1.0000]",
+          "001 001b ever[400] Wilson [0.9998,1.0000]",
+          "002 k=0 control: Wilson 95% lower \u003c= 0.05 and upper \u003c= 0.065 (rate 1.0000 Wilson [0.9987, 1.0000])"
+        ]
+      },
+      {
+        "learner": "B2",
+        "null_001": [
+          {
+            "variant": "001a",
+            "rows": [
+              {
+                "label": "n=10",
+                "count": 19986,
+                "total": 20000,
+                "rate": 0.9993,
+                "wilson_lower": 0.9988252697172566,
+                "wilson_upper": 0.9995829630771171,
+                "calibration_pass": false,
+                "diff_only_count": 0,
+                "diff_only_rate": 0,
+                "in_pos_count": 0,
+                "in_pos_rate": 0,
+                "in_pos_applicable": false
+              },
+              {
+                "label": "n=30",
+                "count": 20000,
+                "total": 20000,
+                "rate": 1,
+                "wilson_lower": 0.9998079639438954,
+                "wilson_upper": 0.9999999999999999,
+                "calibration_pass": false,
+                "diff_only_count": 0,
+                "diff_only_rate": 0,
+                "in_pos_count": 0,
+                "in_pos_rate": 0,
+                "in_pos_applicable": false
+              },
+              {
+                "label": "n=50",
+                "count": 20000,
+                "total": 20000,
+                "rate": 1,
+                "wilson_lower": 0.9998079639438954,
+                "wilson_upper": 0.9999999999999999,
+                "calibration_pass": false,
+                "diff_only_count": 0,
+                "diff_only_rate": 0,
+                "in_pos_count": 0,
+                "in_pos_rate": 0,
+                "in_pos_applicable": false
+              },
+              {
+                "label": "n=100",
+                "count": 20000,
+                "total": 20000,
+                "rate": 1,
+                "wilson_lower": 0.9998079639438954,
+                "wilson_upper": 0.9999999999999999,
+                "calibration_pass": false,
+                "diff_only_count": 0,
+                "diff_only_rate": 0,
+                "in_pos_count": 0,
+                "in_pos_rate": 0,
+                "in_pos_applicable": false
+              }
+            ],
+            "ever": {
+              "label": "ever[400]",
+              "count": 20000,
+              "total": 20000,
+              "rate": 1,
+              "wilson_lower": 0.9998079639438954,
+              "wilson_upper": 0.9999999999999999,
+              "calibration_pass": false,
+              "diff_only_count": 0,
+              "diff_only_rate": 0,
+              "in_pos_count": 0,
+              "in_pos_rate": 0,
+              "in_pos_applicable": false
+            },
+            "first_crossing": {
+              "count": 20000,
+              "median": 1.5,
+              "p90": 4,
+              "max": 16
+            },
+            "gate": {
+              "pass": false,
+              "failed": [
+                "001a n=10 Wilson [0.9988,0.9996]",
+                "001a n=30 Wilson [0.9998,1.0000]",
+                "001a n=50 Wilson [0.9998,1.0000]",
+                "001a n=100 Wilson [0.9998,1.0000]",
+                "001a ever[400] Wilson [0.9998,1.0000]"
+              ]
+            }
+          },
+          {
+            "variant": "001b",
+            "rows": [
+              {
+                "label": "n=10",
+                "count": 19989,
+                "total": 20000,
+                "rate": 0.99945,
+                "wilson_lower": 0.9990153237654903,
+                "wilson_upper": 0.9996928514180666,
+                "calibration_pass": false,
+                "diff_only_count": 0,
+                "diff_only_rate": 0,
+                "in_pos_count": 0,
+                "in_pos_rate": 0,
+                "in_pos_applicable": false
+              },
+              {
+                "label": "n=30",
+                "count": 20000,
+                "total": 20000,
+                "rate": 1,
+                "wilson_lower": 0.9998079639438954,
+                "wilson_upper": 0.9999999999999999,
+                "calibration_pass": false,
+                "diff_only_count": 0,
+                "diff_only_rate": 0,
+                "in_pos_count": 0,
+                "in_pos_rate": 0,
+                "in_pos_applicable": false
+              },
+              {
+                "label": "n=50",
+                "count": 20000,
+                "total": 20000,
+                "rate": 1,
+                "wilson_lower": 0.9998079639438954,
+                "wilson_upper": 0.9999999999999999,
+                "calibration_pass": false,
+                "diff_only_count": 0,
+                "diff_only_rate": 0,
+                "in_pos_count": 0,
+                "in_pos_rate": 0,
+                "in_pos_applicable": false
+              },
+              {
+                "label": "n=100",
+                "count": 20000,
+                "total": 20000,
+                "rate": 1,
+                "wilson_lower": 0.9998079639438954,
+                "wilson_upper": 0.9999999999999999,
+                "calibration_pass": false,
+                "diff_only_count": 0,
+                "diff_only_rate": 0,
+                "in_pos_count": 0,
+                "in_pos_rate": 0,
+                "in_pos_applicable": false
+              }
+            ],
+            "ever": {
+              "label": "ever[400]",
+              "count": 20000,
+              "total": 20000,
+              "rate": 1,
+              "wilson_lower": 0.9998079639438954,
+              "wilson_upper": 0.9999999999999999,
+              "calibration_pass": false,
+              "diff_only_count": 0,
+              "diff_only_rate": 0,
+              "in_pos_count": 0,
+              "in_pos_rate": 0,
+              "in_pos_applicable": false
+            },
+            "first_crossing": {
+              "count": 20000,
+              "median": 2,
+              "p90": 4,
+              "max": 12
+            },
+            "gate": {
+              "pass": false,
+              "failed": [
+                "001b n=10 Wilson [0.9990,0.9997]",
+                "001b n=30 Wilson [0.9998,1.0000]",
+                "001b n=50 Wilson [0.9998,1.0000]",
+                "001b n=100 Wilson [0.9998,1.0000]",
+                "001b ever[400] Wilson [0.9998,1.0000]"
+              ]
+            }
+          }
+        ],
+        "worlds_002": [
+          {
+            "k": 0,
+            "detection": {
+              "label": "detection",
+              "count": 3000,
+              "total": 3000,
+              "rate": 1,
+              "wilson_lower": 0.9987211512746742,
+              "wilson_upper": 1,
+              "calibration_pass": false,
+              "diff_only_count": 0,
+              "diff_only_rate": 0,
+              "in_pos_count": 0,
+              "in_pos_rate": 0,
+              "in_pos_applicable": false
+            },
+            "median_trades": 2,
+            "median_clusters": 1,
+            "gates": [
+              {
+                "name": "k=0 control: Wilson 95% lower \u003c= 0.05 and upper \u003c= 0.065",
+                "pass": false,
+                "detail": "rate 1.0000 Wilson [0.9987, 1.0000]"
+              }
+            ],
+            "pass": false
+          },
+          {
+            "k": 0.25,
+            "detection": {
+              "label": "detection",
+              "count": 1000,
+              "total": 1000,
+              "rate": 1,
+              "wilson_lower": 0.996173241514445,
+              "wilson_upper": 1,
+              "calibration_pass": false,
+              "diff_only_count": 0,
+              "diff_only_rate": 0,
+              "in_pos_count": 0,
+              "in_pos_rate": 0,
+              "in_pos_applicable": false
+            },
+            "median_trades": 1,
+            "median_clusters": 1,
+            "gates": [
+              {
+                "name": "k=0.25 detection \u003e= 0.20",
+                "pass": true,
+                "detail": "rate 1.0000"
+              }
+            ],
+            "pass": true
+          },
+          {
+            "k": 0.5,
+            "detection": {
+              "label": "detection",
+              "count": 1000,
+              "total": 1000,
+              "rate": 1,
+              "wilson_lower": 0.996173241514445,
+              "wilson_upper": 1,
+              "calibration_pass": false,
+              "diff_only_count": 0,
+              "diff_only_rate": 0,
+              "in_pos_count": 0,
+              "in_pos_rate": 0,
+              "in_pos_applicable": false
+            },
+            "median_trades": 1,
+            "median_clusters": 1,
+            "gates": [
+              {
+                "name": "k=0.50 detection \u003e= 0.50",
+                "pass": true,
+                "detail": "rate 1.0000"
+              }
+            ],
+            "pass": true
+          },
+          {
+            "k": 1,
+            "detection": {
+              "label": "detection",
+              "count": 1000,
+              "total": 1000,
+              "rate": 1,
+              "wilson_lower": 0.996173241514445,
+              "wilson_upper": 1,
+              "calibration_pass": false,
+              "diff_only_count": 0,
+              "diff_only_rate": 0,
+              "in_pos_count": 0,
+              "in_pos_rate": 0,
+              "in_pos_applicable": false
+            },
+            "median_trades": 2,
+            "median_clusters": 1,
+            "gates": [
+              {
+                "name": "k=1.00 detection \u003e= 0.80",
+                "pass": true,
+                "detail": "rate 1.0000"
+              }
+            ],
+            "pass": true
+          }
+        ],
+        "pass_001": false,
+        "pass_002": false,
+        "valid": false,
+        "failed": [
+          "001 001a n=10 Wilson [0.9988,0.9996]",
+          "001 001a n=30 Wilson [0.9998,1.0000]",
+          "001 001a n=50 Wilson [0.9998,1.0000]",
+          "001 001a n=100 Wilson [0.9998,1.0000]",
+          "001 001a ever[400] Wilson [0.9998,1.0000]",
+          "001 001b n=10 Wilson [0.9990,0.9997]",
+          "001 001b n=30 Wilson [0.9998,1.0000]",
+          "001 001b n=50 Wilson [0.9998,1.0000]",
+          "001 001b n=100 Wilson [0.9998,1.0000]",
+          "001 001b ever[400] Wilson [0.9998,1.0000]",
+          "002 k=0 control: Wilson 95% lower \u003c= 0.05 and upper \u003c= 0.065 (rate 1.0000 Wilson [0.9987, 1.0000])"
+        ]
+      }
+    ],
+    "broken_valid_count": 0,
+    "broken_pass_any_experiment": 0,
+    "baseline_checks": [
+      {
+        "experiment": "001",
+        "rule": "R0",
+        "variant": "001a",
+        "present": true,
+        "never_enter_zero": true,
+        "detail": "never-enter promotion count=0"
+      },
+      {
+        "experiment": "001",
+        "rule": "R0",
+        "variant": "001b",
+        "present": true,
+        "never_enter_zero": true,
+        "detail": "never-enter promotion count=0"
+      },
+      {
+        "experiment": "002",
+        "rule": "R0",
+        "variant": "k=0.00",
+        "present": true,
+        "never_enter_zero": true,
+        "detail": "never-enter detection count=0"
+      },
+      {
+        "experiment": "002",
+        "rule": "R0",
+        "variant": "k=0.25",
+        "present": true,
+        "never_enter_zero": true,
+        "detail": "never-enter detection count=0"
+      },
+      {
+        "experiment": "002",
+        "rule": "R0",
+        "variant": "k=0.50",
+        "present": true,
+        "never_enter_zero": true,
+        "detail": "never-enter detection count=0"
+      },
+      {
+        "experiment": "002",
+        "rule": "R0",
+        "variant": "k=1.00",
+        "present": true,
+        "never_enter_zero": true,
+        "detail": "never-enter detection count=0"
+      },
+      {
+        "experiment": "003",
+        "rule": "all",
+        "variant": "001a",
+        "present": true,
+        "never_enter_zero": true,
+        "detail": "never-enter promotion count=0"
+      },
+      {
+        "experiment": "003",
+        "rule": "all",
+        "variant": "001b",
+        "present": true,
+        "never_enter_zero": true,
+        "detail": "never-enter promotion count=0"
+      },
+      {
+        "experiment": "003",
+        "rule": "all",
+        "variant": "k=0.00",
+        "present": true,
+        "never_enter_zero": true,
+        "detail": "never-enter detection count=0"
+      },
+      {
+        "experiment": "003",
+        "rule": "all",
+        "variant": "k=0.25",
+        "present": true,
+        "never_enter_zero": true,
+        "detail": "never-enter detection count=0"
+      },
+      {
+        "experiment": "003",
+        "rule": "all",
+        "variant": "k=0.50",
+        "present": true,
+        "never_enter_zero": true,
+        "detail": "never-enter detection count=0"
+      },
+      {
+        "experiment": "003",
+        "rule": "all",
+        "variant": "k=1.00",
+        "present": true,
+        "never_enter_zero": true,
+        "detail": "never-enter detection count=0"
+      }
+    ],
+    "baseline_checks_pass": true,
+    "determinism": {
+      "performed": true,
+      "identical": true,
+      "digest1": "b93d453203ca6d564fcdb353a45ce16f2185a6b9edb05cb5f424ad9973541fb1",
+      "digest2": "b93d453203ca6d564fcdb353a45ce16f2185a6b9edb05cb5f424ad9973541fb1"
+    },
+    "gate": {
+      "pass": true
+    },
+    "verdict": "PASS"
+  }
+}

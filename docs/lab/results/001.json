@@ -1,0 +1,764 @@
+{
+  "meta": {
+    "commit": "3e46a04494f42dc9934a762e3993c89794152943",
+    "command": "go run ./cmd/lab stage-b --out docs/lab --trials docs/lab/trials.jsonl --workers 2 --determinism-check",
+    "trials_sha256": "d926175cc26d25ef8306fb987cab9f97b2f5c6529e4b93820339dcfeea2f1525",
+    "deterministic_digest": "b93d453203ca6d564fcdb353a45ce16f2185a6b9edb05cb5f424ad9973541fb1",
+    "seeds_001": [
+      1100,
+      1101,
+      1102,
+      1103,
+      1104,
+      1105,
+      1106,
+      1107,
+      1108,
+      1109
+    ],
+    "seeds_002": [
+      2100,
+      2101,
+      2102,
+      2103,
+      2104,
+      2105,
+      2106,
+      2107,
+      2108,
+      2109
+    ],
+    "seeds_003": [
+      3100,
+      3101,
+      3102,
+      3103,
+      3104,
+      3105,
+      3106,
+      3107,
+      3108,
+      3109
+    ],
+    "seeds_000": [
+      1000,
+      1001,
+      1002,
+      1003,
+      1004
+    ]
+  },
+  "results": {
+    "rule": "R0",
+    "variants": [
+      {
+        "variant": "001a",
+        "blocked": false,
+        "r0_rows": [
+          {
+            "label": "n=10",
+            "count": 1118,
+            "total": 20000,
+            "rate": 0.0559,
+            "wilson_lower": 0.052800630551061545,
+            "wilson_upper": 0.05916993587397058,
+            "calibration_pass": false,
+            "diff_only_count": 0,
+            "diff_only_rate": 0,
+            "in_pos_count": 0,
+            "in_pos_rate": 0,
+            "in_pos_applicable": false
+          },
+          {
+            "label": "n=30",
+            "count": 3131,
+            "total": 20000,
+            "rate": 0.15655,
+            "wilson_lower": 0.15157996494261908,
+            "wilson_upper": 0.16165194462431917,
+            "calibration_pass": false,
+            "diff_only_count": 0,
+            "diff_only_rate": 0,
+            "in_pos_count": 0,
+            "in_pos_rate": 0,
+            "in_pos_applicable": false
+          },
+          {
+            "label": "n=50",
+            "count": 3915,
+            "total": 20000,
+            "rate": 0.19575,
+            "wilson_lower": 0.19030969783569326,
+            "wilson_upper": 0.20130715610444636,
+            "calibration_pass": false,
+            "diff_only_count": 0,
+            "diff_only_rate": 0,
+            "in_pos_count": 0,
+            "in_pos_rate": 0,
+            "in_pos_applicable": false
+          },
+          {
+            "label": "n=100",
+            "count": 4821,
+            "total": 20000,
+            "rate": 0.24105,
+            "wilson_lower": 0.23517229241880488,
+            "wilson_upper": 0.2470271630546516,
+            "calibration_pass": false,
+            "diff_only_count": 0,
+            "diff_only_rate": 0,
+            "in_pos_count": 0,
+            "in_pos_rate": 0,
+            "in_pos_applicable": false
+          }
+        ],
+        "r0_ever": {
+          "label": "ever[400]",
+          "count": 6638,
+          "total": 20000,
+          "rate": 0.3319,
+          "wilson_lower": 0.3254066720077409,
+          "wilson_upper": 0.33845789051432146,
+          "calibration_pass": false,
+          "diff_only_count": 0,
+          "diff_only_rate": 0,
+          "in_pos_count": 0,
+          "in_pos_rate": 0,
+          "in_pos_applicable": false
+        },
+        "first_crossing": {
+          "count": 6638,
+          "median": 34,
+          "p90": 234,
+          "max": 399
+        },
+        "baselines": [
+          {
+            "name": "never-enter",
+            "rows": [
+              {
+                "label": "n=10",
+                "count": 0,
+                "total": 20000,
+                "rate": 0,
+                "wilson_lower": 0,
+                "wilson_upper": 0.00019203605610462553,
+                "calibration_pass": true,
+                "diff_only_count": 0,
+                "diff_only_rate": 0,
+                "in_pos_count": 0,
+                "in_pos_rate": 0,
+                "in_pos_applicable": false
+              },
+              {
+                "label": "n=30",
+                "count": 0,
+                "total": 20000,
+                "rate": 0,
+                "wilson_lower": 0,
+                "wilson_upper": 0.00019203605610462553,
+                "calibration_pass": true,
+                "diff_only_count": 0,
+                "diff_only_rate": 0,
+                "in_pos_count": 0,
+                "in_pos_rate": 0,
+                "in_pos_applicable": false
+              },
+              {
+                "label": "n=50",
+                "count": 0,
+                "total": 20000,
+                "rate": 0,
+                "wilson_lower": 0,
+                "wilson_upper": 0.00019203605610462553,
+                "calibration_pass": true,
+                "diff_only_count": 0,
+                "diff_only_rate": 0,
+                "in_pos_count": 0,
+                "in_pos_rate": 0,
+                "in_pos_applicable": false
+              },
+              {
+                "label": "n=100",
+                "count": 0,
+                "total": 20000,
+                "rate": 0,
+                "wilson_lower": 0,
+                "wilson_upper": 0.00019203605610462553,
+                "calibration_pass": true,
+                "diff_only_count": 0,
+                "diff_only_rate": 0,
+                "in_pos_count": 0,
+                "in_pos_rate": 0,
+                "in_pos_applicable": false
+              }
+            ],
+            "ever": {
+              "label": "ever[400]",
+              "count": 0,
+              "total": 20000,
+              "rate": 0,
+              "wilson_lower": 0,
+              "wilson_upper": 0.00019203605610462553,
+              "calibration_pass": true,
+              "diff_only_count": 0,
+              "diff_only_rate": 0,
+              "in_pos_count": 0,
+              "in_pos_rate": 0,
+              "in_pos_applicable": false
+            },
+            "first_crossing": {
+              "count": 0,
+              "median": -1,
+              "p90": -1,
+              "max": -1
+            }
+          },
+          {
+            "name": "always-enter",
+            "rows": [
+              {
+                "label": "n=10",
+                "count": 20000,
+                "total": 20000,
+                "rate": 1,
+                "wilson_lower": 0.9998079639438954,
+                "wilson_upper": 0.9999999999999999,
+                "calibration_pass": false,
+                "diff_only_count": 0,
+                "diff_only_rate": 0,
+                "in_pos_count": 0,
+                "in_pos_rate": 0,
+                "in_pos_applicable": false
+              },
+              {
+                "label": "n=30",
+                "count": 20000,
+                "total": 20000,
+                "rate": 1,
+                "wilson_lower": 0.9998079639438954,
+                "wilson_upper": 0.9999999999999999,
+                "calibration_pass": false,
+                "diff_only_count": 0,
+                "diff_only_rate": 0,
+                "in_pos_count": 0,
+                "in_pos_rate": 0,
+                "in_pos_applicable": false
+              },
+              {
+                "label": "n=50",
+                "count": 20000,
+                "total": 20000,
+                "rate": 1,
+                "wilson_lower": 0.9998079639438954,
+                "wilson_upper": 0.9999999999999999,
+                "calibration_pass": false,
+                "diff_only_count": 0,
+                "diff_only_rate": 0,
+                "in_pos_count": 0,
+                "in_pos_rate": 0,
+                "in_pos_applicable": false
+              },
+              {
+                "label": "n=100",
+                "count": 20000,
+                "total": 20000,
+                "rate": 1,
+                "wilson_lower": 0.9998079639438954,
+                "wilson_upper": 0.9999999999999999,
+                "calibration_pass": false,
+                "diff_only_count": 0,
+                "diff_only_rate": 0,
+                "in_pos_count": 0,
+                "in_pos_rate": 0,
+                "in_pos_applicable": false
+              }
+            ],
+            "ever": {
+              "label": "ever[400]",
+              "count": 20000,
+              "total": 20000,
+              "rate": 1,
+              "wilson_lower": 0.9998079639438954,
+              "wilson_upper": 0.9999999999999999,
+              "calibration_pass": false,
+              "diff_only_count": 0,
+              "diff_only_rate": 0,
+              "in_pos_count": 0,
+              "in_pos_rate": 0,
+              "in_pos_applicable": false
+            },
+            "first_crossing": {
+              "count": 20000,
+              "median": 1,
+              "p90": 1,
+              "max": 1
+            }
+          },
+          {
+            "name": "random",
+            "rows": [
+              {
+                "label": "n=10",
+                "count": 19974,
+                "total": 20000,
+                "rate": 0.9987,
+                "wilson_lower": 0.998095808650383,
+                "wilson_upper": 0.9991126545872582,
+                "calibration_pass": false,
+                "diff_only_count": 0,
+                "diff_only_rate": 0,
+                "in_pos_count": 0,
+                "in_pos_rate": 0,
+                "in_pos_applicable": false
+              },
+              {
+                "label": "n=30",
+                "count": 20000,
+                "total": 20000,
+                "rate": 1,
+                "wilson_lower": 0.9998079639438954,
+                "wilson_upper": 0.9999999999999999,
+                "calibration_pass": false,
+                "diff_only_count": 0,
+                "diff_only_rate": 0,
+                "in_pos_count": 0,
+                "in_pos_rate": 0,
+                "in_pos_applicable": false
+              },
+              {
+                "label": "n=50",
+                "count": 20000,
+                "total": 20000,
+                "rate": 1,
+                "wilson_lower": 0.9998079639438954,
+                "wilson_upper": 0.9999999999999999,
+                "calibration_pass": false,
+                "diff_only_count": 0,
+                "diff_only_rate": 0,
+                "in_pos_count": 0,
+                "in_pos_rate": 0,
+                "in_pos_applicable": false
+              },
+              {
+                "label": "n=100",
+                "count": 20000,
+                "total": 20000,
+                "rate": 1,
+                "wilson_lower": 0.9998079639438954,
+                "wilson_upper": 0.9999999999999999,
+                "calibration_pass": false,
+                "diff_only_count": 0,
+                "diff_only_rate": 0,
+                "in_pos_count": 0,
+                "in_pos_rate": 0,
+                "in_pos_applicable": false
+              }
+            ],
+            "ever": {
+              "label": "ever[400]",
+              "count": 20000,
+              "total": 20000,
+              "rate": 1,
+              "wilson_lower": 0.9998079639438954,
+              "wilson_upper": 0.9999999999999999,
+              "calibration_pass": false,
+              "diff_only_count": 0,
+              "diff_only_rate": 0,
+              "in_pos_count": 0,
+              "in_pos_rate": 0,
+              "in_pos_applicable": false
+            },
+            "first_crossing": {
+              "count": 20000,
+              "median": 2,
+              "p90": 4,
+              "max": 14
+            }
+          }
+        ],
+        "gate": {
+          "pass": false,
+          "failed": [
+            "001a n=10 Wilson [0.0528,0.0592]",
+            "001a n=30 Wilson [0.1516,0.1617]",
+            "001a n=50 Wilson [0.1903,0.2013]",
+            "001a n=100 Wilson [0.2352,0.2470]",
+            "001a ever[400] Wilson [0.3254,0.3385]"
+          ]
+        }
+      },
+      {
+        "variant": "001b",
+        "blocked": false,
+        "r0_rows": [
+          {
+            "label": "n=10",
+            "count": 3313,
+            "total": 20000,
+            "rate": 0.16565,
+            "wilson_lower": 0.16056198047767736,
+            "wilson_upper": 0.17086643403303978,
+            "calibration_pass": false,
+            "diff_only_count": 0,
+            "diff_only_rate": 0,
+            "in_pos_count": 0,
+            "in_pos_rate": 0,
+            "in_pos_applicable": false
+          },
+          {
+            "label": "n=30",
+            "count": 9445,
+            "total": 20000,
+            "rate": 0.47225,
+            "wilson_lower": 0.46533715274818016,
+            "wilson_upper": 0.4791735052529336,
+            "calibration_pass": false,
+            "diff_only_count": 0,
+            "diff_only_rate": 0,
+            "in_pos_count": 0,
+            "in_pos_rate": 0,
+            "in_pos_applicable": false
+          },
+          {
+            "label": "n=50",
+            "count": 12442,
+            "total": 20000,
+            "rate": 0.6221,
+            "wilson_lower": 0.6153574295710917,
+            "wilson_upper": 0.6287956752240074,
+            "calibration_pass": false,
+            "diff_only_count": 0,
+            "diff_only_rate": 0,
+            "in_pos_count": 0,
+            "in_pos_rate": 0,
+            "in_pos_applicable": false
+          },
+          {
+            "label": "n=100",
+            "count": 16167,
+            "total": 20000,
+            "rate": 0.80835,
+            "wilson_lower": 0.8028360826253629,
+            "wilson_upper": 0.8137454887388373,
+            "calibration_pass": false,
+            "diff_only_count": 0,
+            "diff_only_rate": 0,
+            "in_pos_count": 0,
+            "in_pos_rate": 0,
+            "in_pos_applicable": false
+          }
+        ],
+        "r0_ever": {
+          "label": "ever[400]",
+          "count": 19956,
+          "total": 20000,
+          "rate": 0.9978,
+          "wilson_lower": 0.9970481359255476,
+          "wilson_upper": 0.9983606729769947,
+          "calibration_pass": false,
+          "diff_only_count": 0,
+          "diff_only_rate": 0,
+          "in_pos_count": 0,
+          "in_pos_rate": 0,
+          "in_pos_applicable": false
+        },
+        "first_crossing": {
+          "count": 19956,
+          "median": 34,
+          "p90": 144,
+          "max": 399
+        },
+        "baselines": [
+          {
+            "name": "never-enter",
+            "rows": [
+              {
+                "label": "n=10",
+                "count": 0,
+                "total": 20000,
+                "rate": 0,
+                "wilson_lower": 0,
+                "wilson_upper": 0.00019203605610462553,
+                "calibration_pass": true,
+                "diff_only_count": 0,
+                "diff_only_rate": 0,
+                "in_pos_count": 0,
+                "in_pos_rate": 0,
+                "in_pos_applicable": false
+              },
+              {
+                "label": "n=30",
+                "count": 0,
+                "total": 20000,
+                "rate": 0,
+                "wilson_lower": 0,
+                "wilson_upper": 0.00019203605610462553,
+                "calibration_pass": true,
+                "diff_only_count": 0,
+                "diff_only_rate": 0,
+                "in_pos_count": 0,
+                "in_pos_rate": 0,
+                "in_pos_applicable": false
+              },
+              {
+                "label": "n=50",
+                "count": 0,
+                "total": 20000,
+                "rate": 0,
+                "wilson_lower": 0,
+                "wilson_upper": 0.00019203605610462553,
+                "calibration_pass": true,
+                "diff_only_count": 0,
+                "diff_only_rate": 0,
+                "in_pos_count": 0,
+                "in_pos_rate": 0,
+                "in_pos_applicable": false
+              },
+              {
+                "label": "n=100",
+                "count": 0,
+                "total": 20000,
+                "rate": 0,
+                "wilson_lower": 0,
+                "wilson_upper": 0.00019203605610462553,
+                "calibration_pass": true,
+                "diff_only_count": 0,
+                "diff_only_rate": 0,
+                "in_pos_count": 0,
+                "in_pos_rate": 0,
+                "in_pos_applicable": false
+              }
+            ],
+            "ever": {
+              "label": "ever[400]",
+              "count": 0,
+              "total": 20000,
+              "rate": 0,
+              "wilson_lower": 0,
+              "wilson_upper": 0.00019203605610462553,
+              "calibration_pass": true,
+              "diff_only_count": 0,
+              "diff_only_rate": 0,
+              "in_pos_count": 0,
+              "in_pos_rate": 0,
+              "in_pos_applicable": false
+            },
+            "first_crossing": {
+              "count": 0,
+              "median": -1,
+              "p90": -1,
+              "max": -1
+            }
+          },
+          {
+            "name": "always-enter",
+            "rows": [
+              {
+                "label": "n=10",
+                "count": 20000,
+                "total": 20000,
+                "rate": 1,
+                "wilson_lower": 0.9998079639438954,
+                "wilson_upper": 0.9999999999999999,
+                "calibration_pass": false,
+                "diff_only_count": 0,
+                "diff_only_rate": 0,
+                "in_pos_count": 0,
+                "in_pos_rate": 0,
+                "in_pos_applicable": false
+              },
+              {
+                "label": "n=30",
+                "count": 20000,
+                "total": 20000,
+                "rate": 1,
+                "wilson_lower": 0.9998079639438954,
+                "wilson_upper": 0.9999999999999999,
+                "calibration_pass": false,
+                "diff_only_count": 0,
+                "diff_only_rate": 0,
+                "in_pos_count": 0,
+                "in_pos_rate": 0,
+                "in_pos_applicable": false
+              },
+              {
+                "label": "n=50",
+                "count": 20000,
+                "total": 20000,
+                "rate": 1,
+                "wilson_lower": 0.9998079639438954,
+                "wilson_upper": 0.9999999999999999,
+                "calibration_pass": false,
+                "diff_only_count": 0,
+                "diff_only_rate": 0,
+                "in_pos_count": 0,
+                "in_pos_rate": 0,
+                "in_pos_applicable": false
+              },
+              {
+                "label": "n=100",
+                "count": 20000,
+                "total": 20000,
+                "rate": 1,
+                "wilson_lower": 0.9998079639438954,
+                "wilson_upper": 0.9999999999999999,
+                "calibration_pass": false,
+                "diff_only_count": 0,
+                "diff_only_rate": 0,
+                "in_pos_count": 0,
+                "in_pos_rate": 0,
+                "in_pos_applicable": false
+              }
+            ],
+            "ever": {
+              "label": "ever[400]",
+              "count": 20000,
+              "total": 20000,
+              "rate": 1,
+              "wilson_lower": 0.9998079639438954,
+              "wilson_upper": 0.9999999999999999,
+              "calibration_pass": false,
+              "diff_only_count": 0,
+              "diff_only_rate": 0,
+              "in_pos_count": 0,
+              "in_pos_rate": 0,
+              "in_pos_applicable": false
+            },
+            "first_crossing": {
+              "count": 20000,
+              "median": 1,
+              "p90": 1,
+              "max": 1
+            }
+          },
+          {
+            "name": "random",
+            "rows": [
+              {
+                "label": "n=10",
+                "count": 19979,
+                "total": 20000,
+                "rate": 0.99895,
+                "wilson_lower": 0.9983952643143006,
+                "wilson_upper": 0.9993131029053126,
+                "calibration_pass": false,
+                "diff_only_count": 0,
+                "diff_only_rate": 0,
+                "in_pos_count": 0,
+                "in_pos_rate": 0,
+                "in_pos_applicable": false
+              },
+              {
+                "label": "n=30",
+                "count": 20000,
+                "total": 20000,
+                "rate": 1,
+                "wilson_lower": 0.9998079639438954,
+                "wilson_upper": 0.9999999999999999,
+                "calibration_pass": false,
+                "diff_only_count": 0,
+                "diff_only_rate": 0,
+                "in_pos_count": 0,
+                "in_pos_rate": 0,
+                "in_pos_applicable": false
+              },
+              {
+                "label": "n=50",
+                "count": 20000,
+                "total": 20000,
+                "rate": 1,
+                "wilson_lower": 0.9998079639438954,
+                "wilson_upper": 0.9999999999999999,
+                "calibration_pass": false,
+                "diff_only_count": 0,
+                "diff_only_rate": 0,
+                "in_pos_count": 0,
+                "in_pos_rate": 0,
+                "in_pos_applicable": false
+              },
+              {
+                "label": "n=100",
+                "count": 20000,
+                "total": 20000,
+                "rate": 1,
+                "wilson_lower": 0.9998079639438954,
+                "wilson_upper": 0.9999999999999999,
+                "calibration_pass": false,
+                "diff_only_count": 0,
+                "diff_only_rate": 0,
+                "in_pos_count": 0,
+                "in_pos_rate": 0,
+                "in_pos_applicable": false
+              }
+            ],
+            "ever": {
+              "label": "ever[400]",
+              "count": 20000,
+              "total": 20000,
+              "rate": 1,
+              "wilson_lower": 0.9998079639438954,
+              "wilson_upper": 0.9999999999999999,
+              "calibration_pass": false,
+              "diff_only_count": 0,
+              "diff_only_rate": 0,
+              "in_pos_count": 0,
+              "in_pos_rate": 0,
+              "in_pos_applicable": false
+            },
+            "first_crossing": {
+              "count": 20000,
+              "median": 1,
+              "p90": 4,
+              "max": 17
+            }
+          }
+        ],
+        "gate": {
+          "pass": false,
+          "failed": [
+            "001b n=10 Wilson [0.1606,0.1709]",
+            "001b n=30 Wilson [0.4653,0.4792]",
+            "001b n=50 Wilson [0.6154,0.6288]",
+            "001b n=100 Wilson [0.8028,0.8137]",
+            "001b ever[400] Wilson [0.9970,0.9984]"
+          ]
+        }
+      },
+      {
+        "variant": "001c",
+        "blocked": true,
+        "blocked_reason": "no episode dataset provided; owner decision 2026-12-19: BLOCKED until an episode dataset is supplied, do not block other experiments on it",
+        "r0_rows": null,
+        "r0_ever": {
+          "label": "",
+          "count": 0,
+          "total": 0,
+          "rate": 0,
+          "wilson_lower": 0,
+          "wilson_upper": 0,
+          "calibration_pass": false,
+          "diff_only_count": 0,
+          "diff_only_rate": 0,
+          "in_pos_count": 0,
+          "in_pos_rate": 0,
+          "in_pos_applicable": false
+        },
+        "first_crossing": {
+          "count": 0,
+          "median": 0,
+          "p90": 0,
+          "max": 0
+        },
+        "baselines": null,
+        "gate": {
+          "pass": false,
+          "failed": [
+            "001c BLOCKED -- not evaluated"
+          ]
+        }
+      }
+    ],
+    "verdict": "FAIL (expected finding for R0 under the approved plans; harness validity is decided by experiment 000)"
+  }
+}

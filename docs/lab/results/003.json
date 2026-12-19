@@ -1,0 +1,2857 @@
+{
+  "meta": {
+    "commit": "3e46a04494f42dc9934a762e3993c89794152943",
+    "command": "go run ./cmd/lab stage-b --out docs/lab --trials docs/lab/trials.jsonl --workers 2 --determinism-check",
+    "trials_sha256": "d926175cc26d25ef8306fb987cab9f97b2f5c6529e4b93820339dcfeea2f1525",
+    "deterministic_digest": "b93d453203ca6d564fcdb353a45ce16f2185a6b9edb05cb5f424ad9973541fb1",
+    "seeds_001": [
+      1100,
+      1101,
+      1102,
+      1103,
+      1104,
+      1105,
+      1106,
+      1107,
+      1108,
+      1109
+    ],
+    "seeds_002": [
+      2100,
+      2101,
+      2102,
+      2103,
+      2104,
+      2105,
+      2106,
+      2107,
+      2108,
+      2109
+    ],
+    "seeds_003": [
+      3100,
+      3101,
+      3102,
+      3103,
+      3104,
+      3105,
+      3106,
+      3107,
+      3108,
+      3109
+    ],
+    "seeds_000": [
+      1000,
+      1001,
+      1002,
+      1003,
+      1004
+    ]
+  },
+  "results": {
+    "rules": [
+      "R0",
+      "R1",
+      "R2",
+      "R3",
+      "R4"
+    ],
+    "null_calibration": [
+      {
+        "rule": "R0",
+        "variants": [
+          {
+            "variant": "001a",
+            "blocked": false,
+            "rows": [
+              {
+                "label": "n=10",
+                "count": 1121,
+                "total": 20000,
+                "rate": 0.05605,
+                "wilson_lower": 0.05294658880773115,
+                "wilson_upper": 0.05932392000648415,
+                "calibration_pass": false,
+                "diff_only_count": 0,
+                "diff_only_rate": 0,
+                "in_pos_count": 0,
+                "in_pos_rate": 0,
+                "in_pos_applicable": false
+              },
+              {
+                "label": "n=30",
+                "count": 3093,
+                "total": 20000,
+                "rate": 0.15465,
+                "wilson_lower": 0.1497053396567477,
+                "wilson_upper": 0.15972729964720372,
+                "calibration_pass": false,
+                "diff_only_count": 0,
+                "diff_only_rate": 0,
+                "in_pos_count": 0,
+                "in_pos_rate": 0,
+                "in_pos_applicable": false
+              },
+              {
+                "label": "n=50",
+                "count": 3863,
+                "total": 20000,
+                "rate": 0.19315,
+                "wilson_lower": 0.18773800657158157,
+                "wilson_upper": 0.19867984595604976,
+                "calibration_pass": false,
+                "diff_only_count": 0,
+                "diff_only_rate": 0,
+                "in_pos_count": 0,
+                "in_pos_rate": 0,
+                "in_pos_applicable": false
+              },
+              {
+                "label": "n=100",
+                "count": 4771,
+                "total": 20000,
+                "rate": 0.23855,
+                "wilson_lower": 0.2326938808364919,
+                "wilson_upper": 0.2445065348172452,
+                "calibration_pass": false,
+                "diff_only_count": 0,
+                "diff_only_rate": 0,
+                "in_pos_count": 0,
+                "in_pos_rate": 0,
+                "in_pos_applicable": false
+              }
+            ],
+            "ever": {
+              "label": "ever[400]",
+              "count": 6470,
+              "total": 20000,
+              "rate": 0.3235,
+              "wilson_lower": 0.3170510086156207,
+              "wilson_upper": 0.3300167801121843,
+              "calibration_pass": false,
+              "diff_only_count": 0,
+              "diff_only_rate": 0,
+              "in_pos_count": 0,
+              "in_pos_rate": 0,
+              "in_pos_applicable": false
+            },
+            "first_crossing": {
+              "count": 6470,
+              "median": 34,
+              "p90": 227,
+              "max": 399
+            },
+            "gate": {
+              "pass": false,
+              "failed": [
+                "001a n=10 Wilson [0.0529,0.0593]",
+                "001a n=30 Wilson [0.1497,0.1597]",
+                "001a n=50 Wilson [0.1877,0.1987]",
+                "001a n=100 Wilson [0.2327,0.2445]",
+                "001a ever[400] Wilson [0.3171,0.3300]"
+              ]
+            }
+          },
+          {
+            "variant": "001b",
+            "blocked": false,
+            "rows": [
+              {
+                "label": "n=10",
+                "count": 3332,
+                "total": 20000,
+                "rate": 0.1666,
+                "wilson_lower": 0.16149999172212412,
+                "wilson_upper": 0.1718280579200864,
+                "calibration_pass": false,
+                "diff_only_count": 0,
+                "diff_only_rate": 0,
+                "in_pos_count": 0,
+                "in_pos_rate": 0,
+                "in_pos_applicable": false
+              },
+              {
+                "label": "n=30",
+                "count": 9497,
+                "total": 20000,
+                "rate": 0.47485,
+                "wilson_lower": 0.46793474515343114,
+                "wilson_upper": 0.4817749142601909,
+                "calibration_pass": false,
+                "diff_only_count": 0,
+                "diff_only_rate": 0,
+                "in_pos_count": 0,
+                "in_pos_rate": 0,
+                "in_pos_applicable": false
+              },
+              {
+                "label": "n=50",
+                "count": 12462,
+                "total": 20000,
+                "rate": 0.6231,
+                "wilson_lower": 0.6163607417482518,
+                "wilson_upper": 0.6297919789747352,
+                "calibration_pass": false,
+                "diff_only_count": 0,
+                "diff_only_rate": 0,
+                "in_pos_count": 0,
+                "in_pos_rate": 0,
+                "in_pos_applicable": false
+              },
+              {
+                "label": "n=100",
+                "count": 16237,
+                "total": 20000,
+                "rate": 0.81185,
+                "wilson_lower": 0.8063737482782535,
+                "wilson_upper": 0.8172064788335539,
+                "calibration_pass": false,
+                "diff_only_count": 0,
+                "diff_only_rate": 0,
+                "in_pos_count": 0,
+                "in_pos_rate": 0,
+                "in_pos_applicable": false
+              }
+            ],
+            "ever": {
+              "label": "ever[400]",
+              "count": 19954,
+              "total": 20000,
+              "rate": 0.9977,
+              "wilson_lower": 0.9969337509358469,
+              "wilson_upper": 0.9982750963739067,
+              "calibration_pass": false,
+              "diff_only_count": 0,
+              "diff_only_rate": 0,
+              "in_pos_count": 0,
+              "in_pos_rate": 0,
+              "in_pos_applicable": false
+            },
+            "first_crossing": {
+              "count": 19954,
+              "median": 34,
+              "p90": 142,
+              "max": 399
+            },
+            "gate": {
+              "pass": false,
+              "failed": [
+                "001b n=10 Wilson [0.1615,0.1718]",
+                "001b n=30 Wilson [0.4679,0.4818]",
+                "001b n=50 Wilson [0.6164,0.6298]",
+                "001b n=100 Wilson [0.8064,0.8172]",
+                "001b ever[400] Wilson [0.9969,0.9983]"
+              ]
+            }
+          },
+          {
+            "variant": "001c",
+            "blocked": true,
+            "blocked_reason": "no episode dataset provided; owner decision 2026-12-19: BLOCKED until an episode dataset is supplied, do not block other experiments on it",
+            "rows": null,
+            "ever": {
+              "label": "",
+              "count": 0,
+              "total": 0,
+              "rate": 0,
+              "wilson_lower": 0,
+              "wilson_upper": 0,
+              "calibration_pass": false,
+              "diff_only_count": 0,
+              "diff_only_rate": 0,
+              "in_pos_count": 0,
+              "in_pos_rate": 0,
+              "in_pos_applicable": false
+            },
+            "first_crossing": {
+              "count": 0,
+              "median": 0,
+              "p90": 0,
+              "max": 0
+            },
+            "gate": {
+              "pass": false,
+              "failed": [
+                "001c BLOCKED -- not evaluated"
+              ]
+            }
+          }
+        ],
+        "gate": {
+          "pass": false,
+          "failed": [
+            "001a n=10 Wilson [0.0529,0.0593]",
+            "001a n=30 Wilson [0.1497,0.1597]",
+            "001a n=50 Wilson [0.1877,0.1987]",
+            "001a n=100 Wilson [0.2327,0.2445]",
+            "001a ever[400] Wilson [0.3171,0.3300]",
+            "001b n=10 Wilson [0.1615,0.1718]",
+            "001b n=30 Wilson [0.4679,0.4818]",
+            "001b n=50 Wilson [0.6164,0.6298]",
+            "001b n=100 Wilson [0.8064,0.8172]",
+            "001b ever[400] Wilson [0.9969,0.9983]"
+          ]
+        }
+      },
+      {
+        "rule": "R1",
+        "variants": [
+          {
+            "variant": "001a",
+            "blocked": false,
+            "rows": [
+              {
+                "label": "decision n=250",
+                "count": 152,
+                "total": 20000,
+                "rate": 0.0076,
+                "wilson_lower": 0.006487362072945053,
+                "wilson_upper": 0.008901755035106783,
+                "calibration_pass": true,
+                "diff_only_count": 1007,
+                "diff_only_rate": 0.05035,
+                "in_pos_count": 171,
+                "in_pos_rate": 0.00855,
+                "in_pos_applicable": true
+              }
+            ],
+            "ever": {
+              "label": "ever[400]",
+              "count": 152,
+              "total": 20000,
+              "rate": 0.0076,
+              "wilson_lower": 0.006487362072945053,
+              "wilson_upper": 0.008901755035106783,
+              "calibration_pass": true,
+              "diff_only_count": 0,
+              "diff_only_rate": 0,
+              "in_pos_count": 0,
+              "in_pos_rate": 0,
+              "in_pos_applicable": false
+            },
+            "first_crossing": {
+              "count": 152,
+              "median": 250,
+              "p90": 250,
+              "max": 250
+            },
+            "gate": {
+              "pass": true
+            }
+          },
+          {
+            "variant": "001b",
+            "blocked": false,
+            "rows": [
+              {
+                "label": "decision n=250",
+                "count": 980,
+                "total": 20000,
+                "rate": 0.049,
+                "wilson_lower": 0.04609391897416605,
+                "wilson_upper": 0.05207929754844033,
+                "calibration_pass": true,
+                "diff_only_count": 980,
+                "diff_only_rate": 0.049,
+                "in_pos_count": 3643,
+                "in_pos_rate": 0.18215,
+                "in_pos_applicable": false
+              }
+            ],
+            "ever": {
+              "label": "ever[400]",
+              "count": 980,
+              "total": 20000,
+              "rate": 0.049,
+              "wilson_lower": 0.04609391897416605,
+              "wilson_upper": 0.05207929754844033,
+              "calibration_pass": true,
+              "diff_only_count": 0,
+              "diff_only_rate": 0,
+              "in_pos_count": 0,
+              "in_pos_rate": 0,
+              "in_pos_applicable": false
+            },
+            "first_crossing": {
+              "count": 980,
+              "median": 250,
+              "p90": 250,
+              "max": 250
+            },
+            "gate": {
+              "pass": true
+            }
+          },
+          {
+            "variant": "001c",
+            "blocked": true,
+            "blocked_reason": "no episode dataset provided; owner decision 2026-12-19: BLOCKED until an episode dataset is supplied, do not block other experiments on it",
+            "rows": null,
+            "ever": {
+              "label": "",
+              "count": 0,
+              "total": 0,
+              "rate": 0,
+              "wilson_lower": 0,
+              "wilson_upper": 0,
+              "calibration_pass": false,
+              "diff_only_count": 0,
+              "diff_only_rate": 0,
+              "in_pos_count": 0,
+              "in_pos_rate": 0,
+              "in_pos_applicable": false
+            },
+            "first_crossing": {
+              "count": 0,
+              "median": 0,
+              "p90": 0,
+              "max": 0
+            },
+            "gate": {
+              "pass": false,
+              "failed": [
+                "001c BLOCKED -- not evaluated"
+              ]
+            }
+          }
+        ],
+        "gate": {
+          "pass": true
+        }
+      },
+      {
+        "rule": "R2",
+        "variants": [
+          {
+            "variant": "001a",
+            "blocked": false,
+            "rows": [
+              {
+                "label": "look n=100",
+                "count": 0,
+                "total": 20000,
+                "rate": 0,
+                "wilson_lower": 0,
+                "wilson_upper": 0.00019203605610462553,
+                "calibration_pass": true,
+                "diff_only_count": 2,
+                "diff_only_rate": 0.0001,
+                "in_pos_count": 1,
+                "in_pos_rate": 0.00005,
+                "in_pos_applicable": true
+              },
+              {
+                "label": "look n=150",
+                "count": 3,
+                "total": 20000,
+                "rate": 0.00015,
+                "wilson_lower": 0.00005101481799495055,
+                "wilson_upper": 0.0004409636272928435,
+                "calibration_pass": true,
+                "diff_only_count": 25,
+                "diff_only_rate": 0.00125,
+                "in_pos_count": 4,
+                "in_pos_rate": 0.0002,
+                "in_pos_applicable": true
+              },
+              {
+                "label": "look n=200",
+                "count": 9,
+                "total": 20000,
+                "rate": 0.00045,
+                "wilson_lower": 0.00023677111614002104,
+                "wilson_upper": 0.0008550921075141102,
+                "calibration_pass": true,
+                "diff_only_count": 88,
+                "diff_only_rate": 0.0044,
+                "in_pos_count": 9,
+                "in_pos_rate": 0.00045,
+                "in_pos_applicable": true
+              },
+              {
+                "label": "look n=250",
+                "count": 23,
+                "total": 20000,
+                "rate": 0.00115,
+                "wilson_lower": 0.0007664595208507281,
+                "wilson_upper": 0.0017251348523248562,
+                "calibration_pass": true,
+                "diff_only_count": 168,
+                "diff_only_rate": 0.0084,
+                "in_pos_count": 24,
+                "in_pos_rate": 0.0012,
+                "in_pos_applicable": true
+              },
+              {
+                "label": "look n=300",
+                "count": 33,
+                "total": 20000,
+                "rate": 0.00165,
+                "wilson_lower": 0.0011751791373693686,
+                "wilson_upper": 0.0023162231997501115,
+                "calibration_pass": true,
+                "diff_only_count": 270,
+                "diff_only_rate": 0.0135,
+                "in_pos_count": 34,
+                "in_pos_rate": 0.0017,
+                "in_pos_applicable": true
+              },
+              {
+                "label": "look n=350",
+                "count": 41,
+                "total": 20000,
+                "rate": 0.00205,
+                "wilson_lower": 0.0015115810586180745,
+                "wilson_upper": 0.0027796676496565226,
+                "calibration_pass": true,
+                "diff_only_count": 383,
+                "diff_only_rate": 0.01915,
+                "in_pos_count": 43,
+                "in_pos_rate": 0.00215,
+                "in_pos_applicable": true
+              },
+              {
+                "label": "look n=400",
+                "count": 45,
+                "total": 20000,
+                "rate": 0.00225,
+                "wilson_lower": 0.001682075873942153,
+                "wilson_upper": 0.0030090960199100018,
+                "calibration_pass": true,
+                "diff_only_count": 479,
+                "diff_only_rate": 0.02395,
+                "in_pos_count": 46,
+                "in_pos_rate": 0.0023,
+                "in_pos_applicable": true
+              }
+            ],
+            "ever": {
+              "label": "ever[400]",
+              "count": 45,
+              "total": 20000,
+              "rate": 0.00225,
+              "wilson_lower": 0.001682075873942153,
+              "wilson_upper": 0.0030090960199100018,
+              "calibration_pass": true,
+              "diff_only_count": 0,
+              "diff_only_rate": 0,
+              "in_pos_count": 0,
+              "in_pos_rate": 0,
+              "in_pos_applicable": false
+            },
+            "first_crossing": {
+              "count": 45,
+              "median": 250,
+              "p90": 350,
+              "max": 400
+            },
+            "gate": {
+              "pass": true
+            }
+          },
+          {
+            "variant": "001b",
+            "blocked": false,
+            "rows": [
+              {
+                "label": "look n=100",
+                "count": 0,
+                "total": 20000,
+                "rate": 0,
+                "wilson_lower": 0,
+                "wilson_upper": 0.00019203605610462553,
+                "calibration_pass": true,
+                "diff_only_count": 0,
+                "diff_only_rate": 0,
+                "in_pos_count": 2,
+                "in_pos_rate": 0.0001,
+                "in_pos_applicable": false
+              },
+              {
+                "label": "look n=150",
+                "count": 17,
+                "total": 20000,
+                "rate": 0.00085,
+                "wilson_lower": 0.0005307884848425495,
+                "wilson_upper": 0.001360921109966698,
+                "calibration_pass": true,
+                "diff_only_count": 17,
+                "diff_only_rate": 0.00085,
+                "in_pos_count": 112,
+                "in_pos_rate": 0.0056,
+                "in_pos_applicable": false
+              },
+              {
+                "label": "look n=200",
+                "count": 81,
+                "total": 20000,
+                "rate": 0.00405,
+                "wilson_lower": 0.003259990674776548,
+                "wilson_upper": 0.0050304898892736295,
+                "calibration_pass": true,
+                "diff_only_count": 81,
+                "diff_only_rate": 0.00405,
+                "in_pos_count": 480,
+                "in_pos_rate": 0.024,
+                "in_pos_applicable": false
+              },
+              {
+                "label": "look n=250",
+                "count": 174,
+                "total": 20000,
+                "rate": 0.0087,
+                "wilson_lower": 0.007503967566091849,
+                "wilson_upper": 0.010084727062636556,
+                "calibration_pass": true,
+                "diff_only_count": 174,
+                "diff_only_rate": 0.0087,
+                "in_pos_count": 1005,
+                "in_pos_rate": 0.05025,
+                "in_pos_applicable": false
+              },
+              {
+                "label": "look n=300",
+                "count": 264,
+                "total": 20000,
+                "rate": 0.0132,
+                "wilson_lower": 0.011709136385177758,
+                "wilson_upper": 0.014877829919045705,
+                "calibration_pass": true,
+                "diff_only_count": 264,
+                "diff_only_rate": 0.0132,
+                "in_pos_count": 1556,
+                "in_pos_rate": 0.0778,
+                "in_pos_applicable": false
+              },
+              {
+                "label": "look n=350",
+                "count": 374,
+                "total": 20000,
+                "rate": 0.0187,
+                "wilson_lower": 0.01691294194389044,
+                "wilson_upper": 0.020671911963715872,
+                "calibration_pass": true,
+                "diff_only_count": 374,
+                "diff_only_rate": 0.0187,
+                "in_pos_count": 2178,
+                "in_pos_rate": 0.1089,
+                "in_pos_applicable": false
+              },
+              {
+                "label": "look n=400",
+                "count": 463,
+                "total": 20000,
+                "rate": 0.02315,
+                "wilson_lower": 0.021155642442763384,
+                "wilson_upper": 0.02532750234394359,
+                "calibration_pass": true,
+                "diff_only_count": 463,
+                "diff_only_rate": 0.02315,
+                "in_pos_count": 2741,
+                "in_pos_rate": 0.13705,
+                "in_pos_applicable": false
+              }
+            ],
+            "ever": {
+              "label": "ever[400]",
+              "count": 463,
+              "total": 20000,
+              "rate": 0.02315,
+              "wilson_lower": 0.021155642442763384,
+              "wilson_upper": 0.02532750234394359,
+              "calibration_pass": true,
+              "diff_only_count": 0,
+              "diff_only_rate": 0,
+              "in_pos_count": 0,
+              "in_pos_rate": 0,
+              "in_pos_applicable": false
+            },
+            "first_crossing": {
+              "count": 463,
+              "median": 300,
+              "p90": 400,
+              "max": 400
+            },
+            "gate": {
+              "pass": true
+            }
+          },
+          {
+            "variant": "001c",
+            "blocked": true,
+            "blocked_reason": "no episode dataset provided; owner decision 2026-12-19: BLOCKED until an episode dataset is supplied, do not block other experiments on it",
+            "rows": null,
+            "ever": {
+              "label": "",
+              "count": 0,
+              "total": 0,
+              "rate": 0,
+              "wilson_lower": 0,
+              "wilson_upper": 0,
+              "calibration_pass": false,
+              "diff_only_count": 0,
+              "diff_only_rate": 0,
+              "in_pos_count": 0,
+              "in_pos_rate": 0,
+              "in_pos_applicable": false
+            },
+            "first_crossing": {
+              "count": 0,
+              "median": 0,
+              "p90": 0,
+              "max": 0
+            },
+            "gate": {
+              "pass": false,
+              "failed": [
+                "001c BLOCKED -- not evaluated"
+              ]
+            }
+          }
+        ],
+        "gate": {
+          "pass": true
+        }
+      },
+      {
+        "rule": "R3",
+        "variants": [
+          {
+            "variant": "001a",
+            "blocked": false,
+            "rows": [
+              {
+                "label": "decision n=250 (BH)",
+                "count": 0,
+                "total": 20000,
+                "rate": 0,
+                "wilson_lower": 0,
+                "wilson_upper": 0.00019203605610462553,
+                "calibration_pass": true,
+                "diff_only_count": 0,
+                "diff_only_rate": 0,
+                "in_pos_count": 171,
+                "in_pos_rate": 0.00855,
+                "in_pos_applicable": true
+              }
+            ],
+            "ever": {
+              "label": "ever[400]",
+              "count": 0,
+              "total": 20000,
+              "rate": 0,
+              "wilson_lower": 0,
+              "wilson_upper": 0.00019203605610462553,
+              "calibration_pass": true,
+              "diff_only_count": 0,
+              "diff_only_rate": 0,
+              "in_pos_count": 0,
+              "in_pos_rate": 0,
+              "in_pos_applicable": false
+            },
+            "first_crossing": {
+              "count": 0,
+              "median": -1,
+              "p90": -1,
+              "max": -1
+            },
+            "gate": {
+              "pass": true
+            }
+          },
+          {
+            "variant": "001b",
+            "blocked": false,
+            "rows": [
+              {
+                "label": "decision n=250 (BH)",
+                "count": 0,
+                "total": 20000,
+                "rate": 0,
+                "wilson_lower": 0,
+                "wilson_upper": 0.00019203605610462553,
+                "calibration_pass": true,
+                "diff_only_count": 0,
+                "diff_only_rate": 0,
+                "in_pos_count": 3643,
+                "in_pos_rate": 0.18215,
+                "in_pos_applicable": false
+              }
+            ],
+            "ever": {
+              "label": "ever[400]",
+              "count": 0,
+              "total": 20000,
+              "rate": 0,
+              "wilson_lower": 0,
+              "wilson_upper": 0.00019203605610462553,
+              "calibration_pass": true,
+              "diff_only_count": 0,
+              "diff_only_rate": 0,
+              "in_pos_count": 0,
+              "in_pos_rate": 0,
+              "in_pos_applicable": false
+            },
+            "first_crossing": {
+              "count": 0,
+              "median": -1,
+              "p90": -1,
+              "max": -1
+            },
+            "gate": {
+              "pass": true
+            }
+          },
+          {
+            "variant": "001c",
+            "blocked": true,
+            "blocked_reason": "no episode dataset provided; owner decision 2026-12-19: BLOCKED until an episode dataset is supplied, do not block other experiments on it",
+            "rows": null,
+            "ever": {
+              "label": "",
+              "count": 0,
+              "total": 0,
+              "rate": 0,
+              "wilson_lower": 0,
+              "wilson_upper": 0,
+              "calibration_pass": false,
+              "diff_only_count": 0,
+              "diff_only_rate": 0,
+              "in_pos_count": 0,
+              "in_pos_rate": 0,
+              "in_pos_applicable": false
+            },
+            "first_crossing": {
+              "count": 0,
+              "median": 0,
+              "p90": 0,
+              "max": 0
+            },
+            "gate": {
+              "pass": false,
+              "failed": [
+                "001c BLOCKED -- not evaluated"
+              ]
+            }
+          }
+        ],
+        "gate": {
+          "pass": true
+        }
+      },
+      {
+        "rule": "R4",
+        "variants": [
+          {
+            "variant": "001a",
+            "blocked": false,
+            "rows": [
+              {
+                "label": "decision n=250 (BH + 2 windows)",
+                "count": 0,
+                "total": 20000,
+                "rate": 0,
+                "wilson_lower": 0,
+                "wilson_upper": 0.00019203605610462553,
+                "calibration_pass": true,
+                "diff_only_count": 0,
+                "diff_only_rate": 0,
+                "in_pos_count": 171,
+                "in_pos_rate": 0.00855,
+                "in_pos_applicable": true
+              }
+            ],
+            "ever": {
+              "label": "ever[400]",
+              "count": 0,
+              "total": 20000,
+              "rate": 0,
+              "wilson_lower": 0,
+              "wilson_upper": 0.00019203605610462553,
+              "calibration_pass": true,
+              "diff_only_count": 0,
+              "diff_only_rate": 0,
+              "in_pos_count": 0,
+              "in_pos_rate": 0,
+              "in_pos_applicable": false
+            },
+            "first_crossing": {
+              "count": 0,
+              "median": -1,
+              "p90": -1,
+              "max": -1
+            },
+            "gate": {
+              "pass": true
+            }
+          },
+          {
+            "variant": "001b",
+            "blocked": false,
+            "rows": [
+              {
+                "label": "decision n=250 (BH + 2 windows)",
+                "count": 0,
+                "total": 20000,
+                "rate": 0,
+                "wilson_lower": 0,
+                "wilson_upper": 0.00019203605610462553,
+                "calibration_pass": true,
+                "diff_only_count": 0,
+                "diff_only_rate": 0,
+                "in_pos_count": 3643,
+                "in_pos_rate": 0.18215,
+                "in_pos_applicable": false
+              }
+            ],
+            "ever": {
+              "label": "ever[400]",
+              "count": 0,
+              "total": 20000,
+              "rate": 0,
+              "wilson_lower": 0,
+              "wilson_upper": 0.00019203605610462553,
+              "calibration_pass": true,
+              "diff_only_count": 0,
+              "diff_only_rate": 0,
+              "in_pos_count": 0,
+              "in_pos_rate": 0,
+              "in_pos_applicable": false
+            },
+            "first_crossing": {
+              "count": 0,
+              "median": -1,
+              "p90": -1,
+              "max": -1
+            },
+            "gate": {
+              "pass": true
+            }
+          },
+          {
+            "variant": "001c",
+            "blocked": true,
+            "blocked_reason": "no episode dataset provided; owner decision 2026-12-19: BLOCKED until an episode dataset is supplied, do not block other experiments on it",
+            "rows": null,
+            "ever": {
+              "label": "",
+              "count": 0,
+              "total": 0,
+              "rate": 0,
+              "wilson_lower": 0,
+              "wilson_upper": 0,
+              "calibration_pass": false,
+              "diff_only_count": 0,
+              "diff_only_rate": 0,
+              "in_pos_count": 0,
+              "in_pos_rate": 0,
+              "in_pos_applicable": false
+            },
+            "first_crossing": {
+              "count": 0,
+              "median": 0,
+              "p90": 0,
+              "max": 0
+            },
+            "gate": {
+              "pass": false,
+              "failed": [
+                "001c BLOCKED -- not evaluated"
+              ]
+            }
+          }
+        ],
+        "gate": {
+          "pass": true
+        }
+      }
+    ],
+    "planted_pattern": [
+      {
+        "rule": "R0",
+        "rows": [
+          {
+            "k": 0,
+            "k_label": "0.00",
+            "detection": {
+              "label": "detection",
+              "count": 279,
+              "total": 3000,
+              "rate": 0.093,
+              "wilson_lower": 0.08312130491687247,
+              "wilson_upper": 0.10391967794554285,
+              "calibration_pass": false,
+              "diff_only_count": 279,
+              "diff_only_rate": 0.093,
+              "in_pos_count": 0,
+              "in_pos_rate": 0,
+              "in_pos_applicable": false
+            },
+            "median_trades": 15,
+            "median_clusters": 2,
+            "clustered_detection": {
+              "label": "clustered detection",
+              "count": 2,
+              "total": 3000,
+              "rate": 0.0006666666666666666,
+              "wilson_lower": 0.00018284308780954395,
+              "wilson_upper": 0.0024276338392159843,
+              "calibration_pass": true,
+              "diff_only_count": 0,
+              "diff_only_rate": 0,
+              "in_pos_count": 0,
+              "in_pos_rate": 0,
+              "in_pos_applicable": false
+            },
+            "clustered_median_clusters": 10,
+            "gates": null,
+            "reversal_flag": false
+          },
+          {
+            "k": 0.25,
+            "k_label": "0.25",
+            "detection": {
+              "label": "detection",
+              "count": 182,
+              "total": 1000,
+              "rate": 0.182,
+              "wilson_lower": 0.15931725722829052,
+              "wilson_upper": 0.2071165611685226,
+              "calibration_pass": false,
+              "diff_only_count": 182,
+              "diff_only_rate": 0.182,
+              "in_pos_count": 0,
+              "in_pos_rate": 0,
+              "in_pos_applicable": false
+            },
+            "median_trades": 22,
+            "median_clusters": 2,
+            "clustered_detection": {
+              "label": "clustered detection",
+              "count": 13,
+              "total": 1000,
+              "rate": 0.013,
+              "wilson_lower": 0.0076128203893510256,
+              "wilson_upper": 0.022114442375579666,
+              "calibration_pass": true,
+              "diff_only_count": 0,
+              "diff_only_rate": 0,
+              "in_pos_count": 0,
+              "in_pos_rate": 0,
+              "in_pos_applicable": false
+            },
+            "clustered_median_clusters": 10,
+            "gates": null,
+            "reversal_flag": false
+          },
+          {
+            "k": 0.5,
+            "k_label": "0.50",
+            "detection": {
+              "label": "detection",
+              "count": 335,
+              "total": 1000,
+              "rate": 0.335,
+              "wilson_lower": 0.30642688114062866,
+              "wilson_upper": 0.3648359491596046,
+              "calibration_pass": false,
+              "diff_only_count": 335,
+              "diff_only_rate": 0.335,
+              "in_pos_count": 0,
+              "in_pos_rate": 0,
+              "in_pos_applicable": false
+            },
+            "median_trades": 41,
+            "median_clusters": 2,
+            "clustered_detection": {
+              "label": "clustered detection",
+              "count": 67,
+              "total": 1000,
+              "rate": 0.067,
+              "wilson_lower": 0.05310191960662385,
+              "wilson_upper": 0.08421205324186688,
+              "calibration_pass": false,
+              "diff_only_count": 0,
+              "diff_only_rate": 0,
+              "in_pos_count": 0,
+              "in_pos_rate": 0,
+              "in_pos_applicable": false
+            },
+            "clustered_median_clusters": 10,
+            "gates": null,
+            "reversal_flag": false
+          },
+          {
+            "k": 1,
+            "k_label": "1.00",
+            "detection": {
+              "label": "detection",
+              "count": 624,
+              "total": 1000,
+              "rate": 0.624,
+              "wilson_lower": 0.5935575899582508,
+              "wilson_upper": 0.6534933739373314,
+              "calibration_pass": false,
+              "diff_only_count": 624,
+              "diff_only_rate": 0.624,
+              "in_pos_count": 0,
+              "in_pos_rate": 0,
+              "in_pos_applicable": false
+            },
+            "median_trades": 62.5,
+            "median_clusters": 3,
+            "clustered_detection": {
+              "label": "clustered detection",
+              "count": 424,
+              "total": 1000,
+              "rate": 0.424,
+              "wilson_lower": 0.3937184466169774,
+              "wilson_upper": 0.4548632206728269,
+              "calibration_pass": false,
+              "diff_only_count": 0,
+              "diff_only_rate": 0,
+              "in_pos_count": 0,
+              "in_pos_rate": 0,
+              "in_pos_applicable": false
+            },
+            "clustered_median_clusters": 10,
+            "gates": null,
+            "reversal_flag": false
+          }
+        ],
+        "gate_checks": [
+          {
+            "name": "k=0 control: Wilson 95% lower \u003c= 0.05 and upper \u003c= 0.065",
+            "pass": false,
+            "detail": "rate 0.0930 Wilson [0.0831, 0.1039]"
+          },
+          {
+            "name": "k=0.25 detection \u003e= 0.20",
+            "pass": false,
+            "detail": "rate 0.1820"
+          },
+          {
+            "name": "k=0.50 detection \u003e= 0.50",
+            "pass": false,
+            "detail": "rate 0.3350"
+          },
+          {
+            "name": "k=1.00 detection \u003e= 0.80",
+            "pass": false,
+            "detail": "rate 0.6240"
+          },
+          {
+            "name": "detection non-decreasing in k",
+            "pass": true,
+            "detail": "0.0930 \u003c= 0.1820 \u003c= 0.3350 \u003c= 0.6240"
+          },
+          {
+            "name": "baseline sanity: never-enter detection 0 for every k",
+            "pass": true,
+            "detail": "k=0.00:never-enter detection count 0; k=0.25:never-enter detection count 0; k=0.50:never-enter detection count 0; k=1.00:never-enter detection count 0"
+          }
+        ],
+        "gate": {
+          "pass": false,
+          "failed": [
+            "k=0 control: Wilson 95% lower \u003c= 0.05 and upper \u003c= 0.065 (rate 0.0930 Wilson [0.0831, 0.1039])",
+            "k=0.25 detection \u003e= 0.20 (rate 0.1820)",
+            "k=0.50 detection \u003e= 0.50 (rate 0.3350)",
+            "k=1.00 detection \u003e= 0.80 (rate 0.6240)"
+          ]
+        }
+      },
+      {
+        "rule": "R1",
+        "rows": [
+          {
+            "k": 0,
+            "k_label": "0.00",
+            "detection": {
+              "label": "detection",
+              "count": 26,
+              "total": 3000,
+              "rate": 0.008666666666666666,
+              "wilson_lower": 0.005921269051362266,
+              "wilson_upper": 0.012668746296058048,
+              "calibration_pass": true,
+              "diff_only_count": 140,
+              "diff_only_rate": 0.04666666666666667,
+              "in_pos_count": 28,
+              "in_pos_rate": 0.009333333333333334,
+              "in_pos_applicable": true
+            },
+            "median_trades": 257,
+            "median_clusters": 7,
+            "clustered_detection": {
+              "label": "clustered detection",
+              "count": 0,
+              "total": 3000,
+              "rate": 0,
+              "wilson_lower": 0,
+              "wilson_upper": 0.0012788487253259629,
+              "calibration_pass": true,
+              "diff_only_count": 0,
+              "diff_only_rate": 0,
+              "in_pos_count": 0,
+              "in_pos_rate": 0,
+              "in_pos_applicable": false
+            },
+            "clustered_median_clusters": -1,
+            "gates": null,
+            "reversal_flag": false
+          },
+          {
+            "k": 0.25,
+            "k_label": "0.25",
+            "detection": {
+              "label": "detection",
+              "count": 268,
+              "total": 1000,
+              "rate": 0.268,
+              "wilson_lower": 0.24147419135844106,
+              "wilson_upper": 0.29630142457885655,
+              "calibration_pass": false,
+              "diff_only_count": 431,
+              "diff_only_rate": 0.431,
+              "in_pos_count": 284,
+              "in_pos_rate": 0.284,
+              "in_pos_applicable": true
+            },
+            "median_trades": 259,
+            "median_clusters": 8,
+            "clustered_detection": {
+              "label": "clustered detection",
+              "count": 0,
+              "total": 1000,
+              "rate": 0,
+              "wilson_lower": 0,
+              "wilson_upper": 0.0038267584855551234,
+              "calibration_pass": true,
+              "diff_only_count": 0,
+              "diff_only_rate": 0,
+              "in_pos_count": 0,
+              "in_pos_rate": 0,
+              "in_pos_applicable": false
+            },
+            "clustered_median_clusters": -1,
+            "gates": null,
+            "reversal_flag": false
+          },
+          {
+            "k": 0.5,
+            "k_label": "0.50",
+            "detection": {
+              "label": "detection",
+              "count": 750,
+              "total": 1000,
+              "rate": 0.75,
+              "wilson_lower": 0.7222397197409139,
+              "wilson_upper": 0.7758469010163086,
+              "calibration_pass": false,
+              "diff_only_count": 838,
+              "diff_only_rate": 0.838,
+              "in_pos_count": 761,
+              "in_pos_rate": 0.761,
+              "in_pos_applicable": true
+            },
+            "median_trades": 259,
+            "median_clusters": 8,
+            "clustered_detection": {
+              "label": "clustered detection",
+              "count": 0,
+              "total": 1000,
+              "rate": 0,
+              "wilson_lower": 0,
+              "wilson_upper": 0.0038267584855551234,
+              "calibration_pass": true,
+              "diff_only_count": 0,
+              "diff_only_rate": 0,
+              "in_pos_count": 0,
+              "in_pos_rate": 0,
+              "in_pos_applicable": false
+            },
+            "clustered_median_clusters": -1,
+            "gates": null,
+            "reversal_flag": false
+          },
+          {
+            "k": 1,
+            "k_label": "1.00",
+            "detection": {
+              "label": "detection",
+              "count": 989,
+              "total": 1000,
+              "rate": 0.989,
+              "wilson_lower": 0.9804106042992137,
+              "wilson_upper": 0.9938468259019134,
+              "calibration_pass": false,
+              "diff_only_count": 993,
+              "diff_only_rate": 0.993,
+              "in_pos_count": 991,
+              "in_pos_rate": 0.991,
+              "in_pos_applicable": true
+            },
+            "median_trades": 259,
+            "median_clusters": 8,
+            "clustered_detection": {
+              "label": "clustered detection",
+              "count": 0,
+              "total": 1000,
+              "rate": 0,
+              "wilson_lower": 0,
+              "wilson_upper": 0.0038267584855551234,
+              "calibration_pass": true,
+              "diff_only_count": 0,
+              "diff_only_rate": 0,
+              "in_pos_count": 0,
+              "in_pos_rate": 0,
+              "in_pos_applicable": false
+            },
+            "clustered_median_clusters": -1,
+            "gates": null,
+            "reversal_flag": true
+          }
+        ],
+        "gate_checks": [
+          {
+            "name": "k=0 control: Wilson 95% lower \u003c= 0.05 and upper \u003c= 0.065",
+            "pass": true,
+            "detail": "rate 0.0087 Wilson [0.0059, 0.0127]"
+          },
+          {
+            "name": "k=0.25 detection \u003e= 0.20",
+            "pass": true,
+            "detail": "rate 0.2680"
+          },
+          {
+            "name": "k=0.50 detection \u003e= 0.50",
+            "pass": true,
+            "detail": "rate 0.7500"
+          },
+          {
+            "name": "k=1.00 detection \u003e= 0.80",
+            "pass": true,
+            "detail": "rate 0.9890"
+          },
+          {
+            "name": "detection non-decreasing in k",
+            "pass": true,
+            "detail": "0.0087 \u003c= 0.2680 \u003c= 0.7500 \u003c= 0.9890"
+          },
+          {
+            "name": "baseline sanity: never-enter detection 0 for every k",
+            "pass": true,
+            "detail": "k=0.00:never-enter detection count 0; k=0.25:never-enter detection count 0; k=0.50:never-enter detection count 0; k=1.00:never-enter detection count 0"
+          }
+        ],
+        "gate": {
+          "pass": true
+        }
+      },
+      {
+        "rule": "R2",
+        "rows": [
+          {
+            "k": 0,
+            "k_label": "0.00",
+            "detection": {
+              "label": "detection",
+              "count": 8,
+              "total": 3000,
+              "rate": 0.0026666666666666666,
+              "wilson_lower": 0.0013518647401935516,
+              "wilson_upper": 0.005253496791930672,
+              "calibration_pass": true,
+              "diff_only_count": 61,
+              "diff_only_rate": 0.02033333333333333,
+              "in_pos_count": 8,
+              "in_pos_rate": 0.0026666666666666666,
+              "in_pos_applicable": true
+            },
+            "median_trades": 325,
+            "median_clusters": 9.5,
+            "clustered_detection": {
+              "label": "clustered detection",
+              "count": 0,
+              "total": 3000,
+              "rate": 0,
+              "wilson_lower": 0,
+              "wilson_upper": 0.0012788487253259629,
+              "calibration_pass": true,
+              "diff_only_count": 0,
+              "diff_only_rate": 0,
+              "in_pos_count": 0,
+              "in_pos_rate": 0,
+              "in_pos_applicable": false
+            },
+            "clustered_median_clusters": -1,
+            "gates": null,
+            "reversal_flag": false
+          },
+          {
+            "k": 0.25,
+            "k_label": "0.25",
+            "detection": {
+              "label": "detection",
+              "count": 221,
+              "total": 1000,
+              "rate": 0.221,
+              "wilson_lower": 0.1963781575648541,
+              "wilson_upper": 0.2477571736700857,
+              "calibration_pass": false,
+              "diff_only_count": 405,
+              "diff_only_rate": 0.405,
+              "in_pos_count": 238,
+              "in_pos_rate": 0.238,
+              "in_pos_applicable": true
+            },
+            "median_trades": 300,
+            "median_clusters": 9,
+            "clustered_detection": {
+              "label": "clustered detection",
+              "count": 0,
+              "total": 1000,
+              "rate": 0,
+              "wilson_lower": 0,
+              "wilson_upper": 0.0038267584855551234,
+              "calibration_pass": true,
+              "diff_only_count": 0,
+              "diff_only_rate": 0,
+              "in_pos_count": 0,
+              "in_pos_rate": 0,
+              "in_pos_applicable": false
+            },
+            "clustered_median_clusters": -1,
+            "gates": null,
+            "reversal_flag": false
+          },
+          {
+            "k": 0.5,
+            "k_label": "0.50",
+            "detection": {
+              "label": "detection",
+              "count": 773,
+              "total": 1000,
+              "rate": 0.773,
+              "wilson_lower": 0.7460212141343303,
+              "wilson_upper": 0.7978893757325567,
+              "calibration_pass": false,
+              "diff_only_count": 874,
+              "diff_only_rate": 0.874,
+              "in_pos_count": 782,
+              "in_pos_rate": 0.782,
+              "in_pos_applicable": true
+            },
+            "median_trades": 250,
+            "median_clusters": 7,
+            "clustered_detection": {
+              "label": "clustered detection",
+              "count": 0,
+              "total": 1000,
+              "rate": 0,
+              "wilson_lower": 0,
+              "wilson_upper": 0.0038267584855551234,
+              "calibration_pass": true,
+              "diff_only_count": 0,
+              "diff_only_rate": 0,
+              "in_pos_count": 0,
+              "in_pos_rate": 0,
+              "in_pos_applicable": false
+            },
+            "clustered_median_clusters": -1,
+            "gates": null,
+            "reversal_flag": false
+          },
+          {
+            "k": 1,
+            "k_label": "1.00",
+            "detection": {
+              "label": "detection",
+              "count": 997,
+              "total": 1000,
+              "rate": 0.997,
+              "wilson_lower": 0.9912169859464969,
+              "wilson_upper": 0.9989792161188614,
+              "calibration_pass": false,
+              "diff_only_count": 997,
+              "diff_only_rate": 0.997,
+              "in_pos_count": 997,
+              "in_pos_rate": 0.997,
+              "in_pos_applicable": true
+            },
+            "median_trades": 150,
+            "median_clusters": 5,
+            "clustered_detection": {
+              "label": "clustered detection",
+              "count": 0,
+              "total": 1000,
+              "rate": 0,
+              "wilson_lower": 0,
+              "wilson_upper": 0.0038267584855551234,
+              "calibration_pass": true,
+              "diff_only_count": 0,
+              "diff_only_rate": 0,
+              "in_pos_count": 0,
+              "in_pos_rate": 0,
+              "in_pos_applicable": false
+            },
+            "clustered_median_clusters": -1,
+            "gates": null,
+            "reversal_flag": true
+          }
+        ],
+        "gate_checks": [
+          {
+            "name": "k=0 control: Wilson 95% lower \u003c= 0.05 and upper \u003c= 0.065",
+            "pass": true,
+            "detail": "rate 0.0027 Wilson [0.0014, 0.0053]"
+          },
+          {
+            "name": "k=0.25 detection \u003e= 0.20",
+            "pass": true,
+            "detail": "rate 0.2210"
+          },
+          {
+            "name": "k=0.50 detection \u003e= 0.50",
+            "pass": true,
+            "detail": "rate 0.7730"
+          },
+          {
+            "name": "k=1.00 detection \u003e= 0.80",
+            "pass": true,
+            "detail": "rate 0.9970"
+          },
+          {
+            "name": "R2 only: k=1.00 median trades \u003c= 100",
+            "pass": false,
+            "detail": "median trades 150.00"
+          },
+          {
+            "name": "detection non-decreasing in k",
+            "pass": true,
+            "detail": "0.0027 \u003c= 0.2210 \u003c= 0.7730 \u003c= 0.9970"
+          },
+          {
+            "name": "R2 only: median trades non-increasing across k where defined",
+            "pass": true,
+            "detail": "medians [325 300 250 150]"
+          },
+          {
+            "name": "baseline sanity: never-enter detection 0 for every k",
+            "pass": true,
+            "detail": "k=0.00:never-enter detection count 0; k=0.25:never-enter detection count 0; k=0.50:never-enter detection count 0; k=1.00:never-enter detection count 0"
+          }
+        ],
+        "gate": {
+          "pass": false,
+          "failed": [
+            "R2 only: k=1.00 median trades \u003c= 100 (median trades 150.00)"
+          ]
+        }
+      },
+      {
+        "rule": "R3",
+        "rows": [
+          {
+            "k": 0,
+            "k_label": "0.00",
+            "detection": {
+              "label": "detection",
+              "count": 21,
+              "total": 3000,
+              "rate": 0.007,
+              "wilson_lower": 0.004583051714804159,
+              "wilson_upper": 0.010677893128367241,
+              "calibration_pass": true,
+              "diff_only_count": 42,
+              "diff_only_rate": 0.014,
+              "in_pos_count": 28,
+              "in_pos_rate": 0.009333333333333334,
+              "in_pos_applicable": true
+            },
+            "median_trades": 258,
+            "median_clusters": 7,
+            "clustered_detection": {
+              "label": "clustered detection",
+              "count": 0,
+              "total": 3000,
+              "rate": 0,
+              "wilson_lower": 0,
+              "wilson_upper": 0.0012788487253259629,
+              "calibration_pass": true,
+              "diff_only_count": 0,
+              "diff_only_rate": 0,
+              "in_pos_count": 0,
+              "in_pos_rate": 0,
+              "in_pos_applicable": false
+            },
+            "clustered_median_clusters": -1,
+            "gates": null,
+            "reversal_flag": false
+          },
+          {
+            "k": 0.25,
+            "k_label": "0.25",
+            "detection": {
+              "label": "detection",
+              "count": 226,
+              "total": 1000,
+              "rate": 0.226,
+              "wilson_lower": 0.2011546846733466,
+              "wilson_upper": 0.25294237897673766,
+              "calibration_pass": false,
+              "diff_only_count": 279,
+              "diff_only_rate": 0.279,
+              "in_pos_count": 284,
+              "in_pos_rate": 0.284,
+              "in_pos_applicable": true
+            },
+            "median_trades": 259,
+            "median_clusters": 8,
+            "clustered_detection": {
+              "label": "clustered detection",
+              "count": 0,
+              "total": 1000,
+              "rate": 0,
+              "wilson_lower": 0,
+              "wilson_upper": 0.0038267584855551234,
+              "calibration_pass": true,
+              "diff_only_count": 0,
+              "diff_only_rate": 0,
+              "in_pos_count": 0,
+              "in_pos_rate": 0,
+              "in_pos_applicable": false
+            },
+            "clustered_median_clusters": -1,
+            "gates": null,
+            "reversal_flag": false
+          },
+          {
+            "k": 0.5,
+            "k_label": "0.50",
+            "detection": {
+              "label": "detection",
+              "count": 691,
+              "total": 1000,
+              "rate": 0.691,
+              "wilson_lower": 0.6616750359751813,
+              "wilson_upper": 0.7188631422833365,
+              "calibration_pass": false,
+              "diff_only_count": 720,
+              "diff_only_rate": 0.72,
+              "in_pos_count": 761,
+              "in_pos_rate": 0.761,
+              "in_pos_applicable": true
+            },
+            "median_trades": 259,
+            "median_clusters": 8,
+            "clustered_detection": {
+              "label": "clustered detection",
+              "count": 0,
+              "total": 1000,
+              "rate": 0,
+              "wilson_lower": 0,
+              "wilson_upper": 0.0038267584855551234,
+              "calibration_pass": true,
+              "diff_only_count": 0,
+              "diff_only_rate": 0,
+              "in_pos_count": 0,
+              "in_pos_rate": 0,
+              "in_pos_applicable": false
+            },
+            "clustered_median_clusters": -1,
+            "gates": null,
+            "reversal_flag": false
+          },
+          {
+            "k": 1,
+            "k_label": "1.00",
+            "detection": {
+              "label": "detection",
+              "count": 983,
+              "total": 1000,
+              "rate": 0.983,
+              "wilson_lower": 0.9729440411597701,
+              "wilson_upper": 0.9893593101431837,
+              "calibration_pass": false,
+              "diff_only_count": 983,
+              "diff_only_rate": 0.983,
+              "in_pos_count": 991,
+              "in_pos_rate": 0.991,
+              "in_pos_applicable": true
+            },
+            "median_trades": 259,
+            "median_clusters": 8,
+            "clustered_detection": {
+              "label": "clustered detection",
+              "count": 0,
+              "total": 1000,
+              "rate": 0,
+              "wilson_lower": 0,
+              "wilson_upper": 0.0038267584855551234,
+              "calibration_pass": true,
+              "diff_only_count": 0,
+              "diff_only_rate": 0,
+              "in_pos_count": 0,
+              "in_pos_rate": 0,
+              "in_pos_applicable": false
+            },
+            "clustered_median_clusters": -1,
+            "gates": null,
+            "reversal_flag": true
+          }
+        ],
+        "gate_checks": [
+          {
+            "name": "k=0 control: Wilson 95% lower \u003c= 0.05 and upper \u003c= 0.065",
+            "pass": true,
+            "detail": "rate 0.0070 Wilson [0.0046, 0.0107]"
+          },
+          {
+            "name": "k=0.25 detection \u003e= 0.20",
+            "pass": true,
+            "detail": "rate 0.2260"
+          },
+          {
+            "name": "k=0.50 detection \u003e= 0.50",
+            "pass": true,
+            "detail": "rate 0.6910"
+          },
+          {
+            "name": "k=1.00 detection \u003e= 0.80",
+            "pass": true,
+            "detail": "rate 0.9830"
+          },
+          {
+            "name": "detection non-decreasing in k",
+            "pass": true,
+            "detail": "0.0070 \u003c= 0.2260 \u003c= 0.6910 \u003c= 0.9830"
+          },
+          {
+            "name": "baseline sanity: never-enter detection 0 for every k",
+            "pass": true,
+            "detail": "k=0.00:never-enter detection count 0; k=0.25:never-enter detection count 0; k=0.50:never-enter detection count 0; k=1.00:never-enter detection count 0"
+          }
+        ],
+        "gate": {
+          "pass": true
+        }
+      },
+      {
+        "rule": "R4",
+        "rows": [
+          {
+            "k": 0,
+            "k_label": "0.00",
+            "detection": {
+              "label": "detection",
+              "count": 0,
+              "total": 3000,
+              "rate": 0,
+              "wilson_lower": 0,
+              "wilson_upper": 0.0012788487253259629,
+              "calibration_pass": true,
+              "diff_only_count": 42,
+              "diff_only_rate": 0.014,
+              "in_pos_count": 28,
+              "in_pos_rate": 0.009333333333333334,
+              "in_pos_applicable": true
+            },
+            "median_trades": -1,
+            "median_clusters": -1,
+            "clustered_detection": {
+              "label": "clustered detection",
+              "count": 0,
+              "total": 3000,
+              "rate": 0,
+              "wilson_lower": 0,
+              "wilson_upper": 0.0012788487253259629,
+              "calibration_pass": true,
+              "diff_only_count": 0,
+              "diff_only_rate": 0,
+              "in_pos_count": 0,
+              "in_pos_rate": 0,
+              "in_pos_applicable": false
+            },
+            "clustered_median_clusters": -1,
+            "gates": null,
+            "reversal_flag": false
+          },
+          {
+            "k": 0.25,
+            "k_label": "0.25",
+            "detection": {
+              "label": "detection",
+              "count": 35,
+              "total": 1000,
+              "rate": 0.035,
+              "wilson_lower": 0.02527226301711295,
+              "wilson_upper": 0.04828662237445333,
+              "calibration_pass": true,
+              "diff_only_count": 279,
+              "diff_only_rate": 0.279,
+              "in_pos_count": 284,
+              "in_pos_rate": 0.284,
+              "in_pos_applicable": true
+            },
+            "median_trades": 257,
+            "median_clusters": 7,
+            "clustered_detection": {
+              "label": "clustered detection",
+              "count": 0,
+              "total": 1000,
+              "rate": 0,
+              "wilson_lower": 0,
+              "wilson_upper": 0.0038267584855551234,
+              "calibration_pass": true,
+              "diff_only_count": 0,
+              "diff_only_rate": 0,
+              "in_pos_count": 0,
+              "in_pos_rate": 0,
+              "in_pos_applicable": false
+            },
+            "clustered_median_clusters": -1,
+            "gates": null,
+            "reversal_flag": false
+          },
+          {
+            "k": 0.5,
+            "k_label": "0.50",
+            "detection": {
+              "label": "detection",
+              "count": 261,
+              "total": 1000,
+              "rate": 0.261,
+              "wilson_lower": 0.23473118426217232,
+              "wilson_upper": 0.289098006293923,
+              "calibration_pass": false,
+              "diff_only_count": 720,
+              "diff_only_rate": 0.72,
+              "in_pos_count": 761,
+              "in_pos_rate": 0.761,
+              "in_pos_applicable": true
+            },
+            "median_trades": 257,
+            "median_clusters": 7,
+            "clustered_detection": {
+              "label": "clustered detection",
+              "count": 0,
+              "total": 1000,
+              "rate": 0,
+              "wilson_lower": 0,
+              "wilson_upper": 0.0038267584855551234,
+              "calibration_pass": true,
+              "diff_only_count": 0,
+              "diff_only_rate": 0,
+              "in_pos_count": 0,
+              "in_pos_rate": 0,
+              "in_pos_applicable": false
+            },
+            "clustered_median_clusters": -1,
+            "gates": null,
+            "reversal_flag": false
+          },
+          {
+            "k": 1,
+            "k_label": "1.00",
+            "detection": {
+              "label": "detection",
+              "count": 695,
+              "total": 1000,
+              "rate": 0.695,
+              "wilson_lower": 0.6657628366716069,
+              "wilson_upper": 0.7227447275190266,
+              "calibration_pass": false,
+              "diff_only_count": 983,
+              "diff_only_rate": 0.983,
+              "in_pos_count": 991,
+              "in_pos_rate": 0.991,
+              "in_pos_applicable": true
+            },
+            "median_trades": 257,
+            "median_clusters": 7,
+            "clustered_detection": {
+              "label": "clustered detection",
+              "count": 0,
+              "total": 1000,
+              "rate": 0,
+              "wilson_lower": 0,
+              "wilson_upper": 0.0038267584855551234,
+              "calibration_pass": true,
+              "diff_only_count": 0,
+              "diff_only_rate": 0,
+              "in_pos_count": 0,
+              "in_pos_rate": 0,
+              "in_pos_applicable": false
+            },
+            "clustered_median_clusters": -1,
+            "gates": null,
+            "reversal_flag": false
+          }
+        ],
+        "gate_checks": [
+          {
+            "name": "k=0 control: Wilson 95% lower \u003c= 0.05 and upper \u003c= 0.065",
+            "pass": true,
+            "detail": "rate 0.0000 Wilson [0.0000, 0.0013]"
+          },
+          {
+            "name": "k=0.25 detection \u003e= 0.20",
+            "pass": false,
+            "detail": "rate 0.0350"
+          },
+          {
+            "name": "k=0.50 detection \u003e= 0.50",
+            "pass": false,
+            "detail": "rate 0.2610"
+          },
+          {
+            "name": "k=1.00 detection \u003e= 0.80",
+            "pass": false,
+            "detail": "rate 0.6950"
+          },
+          {
+            "name": "detection non-decreasing in k",
+            "pass": true,
+            "detail": "0.0000 \u003c= 0.0350 \u003c= 0.2610 \u003c= 0.6950"
+          },
+          {
+            "name": "baseline sanity: never-enter detection 0 for every k",
+            "pass": true,
+            "detail": "k=0.00:never-enter detection count 0; k=0.25:never-enter detection count 0; k=0.50:never-enter detection count 0; k=1.00:never-enter detection count 0"
+          }
+        ],
+        "gate": {
+          "pass": false,
+          "failed": [
+            "k=0.25 detection \u003e= 0.20 (rate 0.0350)",
+            "k=0.50 detection \u003e= 0.50 (rate 0.2610)",
+            "k=1.00 detection \u003e= 0.80 (rate 0.6950)"
+          ]
+        }
+      }
+    ],
+    "bh_families": [
+      {
+        "name": "001 (001a+001b)",
+        "m": 40000,
+        "r_star": 0,
+        "critical_p": 0,
+        "threshold_at_r_star": 0,
+        "promoted_candidates": 0
+      },
+      {
+        "name": "002 (all k)",
+        "m": 6000,
+        "r_star": 2024,
+        "critical_p": 0.01683401643012288,
+        "threshold_at_r_star": 0.016866666666666665,
+        "promoted_candidates": 2024
+      },
+      {
+        "name": "002 (all k, clustered companion)",
+        "m": 6000,
+        "r_star": 0,
+        "critical_p": 0,
+        "threshold_at_r_star": 0,
+        "promoted_candidates": 0
+      }
+    ],
+    "baselines_null": [
+      {
+        "name": "001a:never-enter",
+        "rows": [
+          {
+            "label": "n=10",
+            "count": 0,
+            "total": 20000,
+            "rate": 0,
+            "wilson_lower": 0,
+            "wilson_upper": 0.00019203605610462553,
+            "calibration_pass": true,
+            "diff_only_count": 0,
+            "diff_only_rate": 0,
+            "in_pos_count": 0,
+            "in_pos_rate": 0,
+            "in_pos_applicable": false
+          },
+          {
+            "label": "n=30",
+            "count": 0,
+            "total": 20000,
+            "rate": 0,
+            "wilson_lower": 0,
+            "wilson_upper": 0.00019203605610462553,
+            "calibration_pass": true,
+            "diff_only_count": 0,
+            "diff_only_rate": 0,
+            "in_pos_count": 0,
+            "in_pos_rate": 0,
+            "in_pos_applicable": false
+          },
+          {
+            "label": "n=50",
+            "count": 0,
+            "total": 20000,
+            "rate": 0,
+            "wilson_lower": 0,
+            "wilson_upper": 0.00019203605610462553,
+            "calibration_pass": true,
+            "diff_only_count": 0,
+            "diff_only_rate": 0,
+            "in_pos_count": 0,
+            "in_pos_rate": 0,
+            "in_pos_applicable": false
+          },
+          {
+            "label": "n=100",
+            "count": 0,
+            "total": 20000,
+            "rate": 0,
+            "wilson_lower": 0,
+            "wilson_upper": 0.00019203605610462553,
+            "calibration_pass": true,
+            "diff_only_count": 0,
+            "diff_only_rate": 0,
+            "in_pos_count": 0,
+            "in_pos_rate": 0,
+            "in_pos_applicable": false
+          }
+        ],
+        "ever": {
+          "label": "ever[400]",
+          "count": 0,
+          "total": 20000,
+          "rate": 0,
+          "wilson_lower": 0,
+          "wilson_upper": 0.00019203605610462553,
+          "calibration_pass": true,
+          "diff_only_count": 0,
+          "diff_only_rate": 0,
+          "in_pos_count": 0,
+          "in_pos_rate": 0,
+          "in_pos_applicable": false
+        },
+        "first_crossing": {
+          "count": 0,
+          "median": -1,
+          "p90": -1,
+          "max": -1
+        }
+      },
+      {
+        "name": "001a:always-enter",
+        "rows": [
+          {
+            "label": "n=10",
+            "count": 20000,
+            "total": 20000,
+            "rate": 1,
+            "wilson_lower": 0.9998079639438954,
+            "wilson_upper": 0.9999999999999999,
+            "calibration_pass": false,
+            "diff_only_count": 0,
+            "diff_only_rate": 0,
+            "in_pos_count": 0,
+            "in_pos_rate": 0,
+            "in_pos_applicable": false
+          },
+          {
+            "label": "n=30",
+            "count": 20000,
+            "total": 20000,
+            "rate": 1,
+            "wilson_lower": 0.9998079639438954,
+            "wilson_upper": 0.9999999999999999,
+            "calibration_pass": false,
+            "diff_only_count": 0,
+            "diff_only_rate": 0,
+            "in_pos_count": 0,
+            "in_pos_rate": 0,
+            "in_pos_applicable": false
+          },
+          {
+            "label": "n=50",
+            "count": 20000,
+            "total": 20000,
+            "rate": 1,
+            "wilson_lower": 0.9998079639438954,
+            "wilson_upper": 0.9999999999999999,
+            "calibration_pass": false,
+            "diff_only_count": 0,
+            "diff_only_rate": 0,
+            "in_pos_count": 0,
+            "in_pos_rate": 0,
+            "in_pos_applicable": false
+          },
+          {
+            "label": "n=100",
+            "count": 20000,
+            "total": 20000,
+            "rate": 1,
+            "wilson_lower": 0.9998079639438954,
+            "wilson_upper": 0.9999999999999999,
+            "calibration_pass": false,
+            "diff_only_count": 0,
+            "diff_only_rate": 0,
+            "in_pos_count": 0,
+            "in_pos_rate": 0,
+            "in_pos_applicable": false
+          }
+        ],
+        "ever": {
+          "label": "ever[400]",
+          "count": 20000,
+          "total": 20000,
+          "rate": 1,
+          "wilson_lower": 0.9998079639438954,
+          "wilson_upper": 0.9999999999999999,
+          "calibration_pass": false,
+          "diff_only_count": 0,
+          "diff_only_rate": 0,
+          "in_pos_count": 0,
+          "in_pos_rate": 0,
+          "in_pos_applicable": false
+        },
+        "first_crossing": {
+          "count": 20000,
+          "median": 1,
+          "p90": 1,
+          "max": 1
+        }
+      },
+      {
+        "name": "001a:random",
+        "rows": [
+          {
+            "label": "n=10",
+            "count": 19980,
+            "total": 20000,
+            "rate": 0.999,
+            "wilson_lower": 0.9984558140624349,
+            "wilson_upper": 0.9993525339535727,
+            "calibration_pass": false,
+            "diff_only_count": 0,
+            "diff_only_rate": 0,
+            "in_pos_count": 0,
+            "in_pos_rate": 0,
+            "in_pos_applicable": false
+          },
+          {
+            "label": "n=30",
+            "count": 20000,
+            "total": 20000,
+            "rate": 1,
+            "wilson_lower": 0.9998079639438954,
+            "wilson_upper": 0.9999999999999999,
+            "calibration_pass": false,
+            "diff_only_count": 0,
+            "diff_only_rate": 0,
+            "in_pos_count": 0,
+            "in_pos_rate": 0,
+            "in_pos_applicable": false
+          },
+          {
+            "label": "n=50",
+            "count": 20000,
+            "total": 20000,
+            "rate": 1,
+            "wilson_lower": 0.9998079639438954,
+            "wilson_upper": 0.9999999999999999,
+            "calibration_pass": false,
+            "diff_only_count": 0,
+            "diff_only_rate": 0,
+            "in_pos_count": 0,
+            "in_pos_rate": 0,
+            "in_pos_applicable": false
+          },
+          {
+            "label": "n=100",
+            "count": 20000,
+            "total": 20000,
+            "rate": 1,
+            "wilson_lower": 0.9998079639438954,
+            "wilson_upper": 0.9999999999999999,
+            "calibration_pass": false,
+            "diff_only_count": 0,
+            "diff_only_rate": 0,
+            "in_pos_count": 0,
+            "in_pos_rate": 0,
+            "in_pos_applicable": false
+          }
+        ],
+        "ever": {
+          "label": "ever[400]",
+          "count": 20000,
+          "total": 20000,
+          "rate": 1,
+          "wilson_lower": 0.9998079639438954,
+          "wilson_upper": 0.9999999999999999,
+          "calibration_pass": false,
+          "diff_only_count": 0,
+          "diff_only_rate": 0,
+          "in_pos_count": 0,
+          "in_pos_rate": 0,
+          "in_pos_applicable": false
+        },
+        "first_crossing": {
+          "count": 20000,
+          "median": 2,
+          "p90": 4,
+          "max": 15
+        }
+      },
+      {
+        "name": "001b:never-enter",
+        "rows": [
+          {
+            "label": "n=10",
+            "count": 0,
+            "total": 20000,
+            "rate": 0,
+            "wilson_lower": 0,
+            "wilson_upper": 0.00019203605610462553,
+            "calibration_pass": true,
+            "diff_only_count": 0,
+            "diff_only_rate": 0,
+            "in_pos_count": 0,
+            "in_pos_rate": 0,
+            "in_pos_applicable": false
+          },
+          {
+            "label": "n=30",
+            "count": 0,
+            "total": 20000,
+            "rate": 0,
+            "wilson_lower": 0,
+            "wilson_upper": 0.00019203605610462553,
+            "calibration_pass": true,
+            "diff_only_count": 0,
+            "diff_only_rate": 0,
+            "in_pos_count": 0,
+            "in_pos_rate": 0,
+            "in_pos_applicable": false
+          },
+          {
+            "label": "n=50",
+            "count": 0,
+            "total": 20000,
+            "rate": 0,
+            "wilson_lower": 0,
+            "wilson_upper": 0.00019203605610462553,
+            "calibration_pass": true,
+            "diff_only_count": 0,
+            "diff_only_rate": 0,
+            "in_pos_count": 0,
+            "in_pos_rate": 0,
+            "in_pos_applicable": false
+          },
+          {
+            "label": "n=100",
+            "count": 0,
+            "total": 20000,
+            "rate": 0,
+            "wilson_lower": 0,
+            "wilson_upper": 0.00019203605610462553,
+            "calibration_pass": true,
+            "diff_only_count": 0,
+            "diff_only_rate": 0,
+            "in_pos_count": 0,
+            "in_pos_rate": 0,
+            "in_pos_applicable": false
+          }
+        ],
+        "ever": {
+          "label": "ever[400]",
+          "count": 0,
+          "total": 20000,
+          "rate": 0,
+          "wilson_lower": 0,
+          "wilson_upper": 0.00019203605610462553,
+          "calibration_pass": true,
+          "diff_only_count": 0,
+          "diff_only_rate": 0,
+          "in_pos_count": 0,
+          "in_pos_rate": 0,
+          "in_pos_applicable": false
+        },
+        "first_crossing": {
+          "count": 0,
+          "median": -1,
+          "p90": -1,
+          "max": -1
+        }
+      },
+      {
+        "name": "001b:always-enter",
+        "rows": [
+          {
+            "label": "n=10",
+            "count": 20000,
+            "total": 20000,
+            "rate": 1,
+            "wilson_lower": 0.9998079639438954,
+            "wilson_upper": 0.9999999999999999,
+            "calibration_pass": false,
+            "diff_only_count": 0,
+            "diff_only_rate": 0,
+            "in_pos_count": 0,
+            "in_pos_rate": 0,
+            "in_pos_applicable": false
+          },
+          {
+            "label": "n=30",
+            "count": 20000,
+            "total": 20000,
+            "rate": 1,
+            "wilson_lower": 0.9998079639438954,
+            "wilson_upper": 0.9999999999999999,
+            "calibration_pass": false,
+            "diff_only_count": 0,
+            "diff_only_rate": 0,
+            "in_pos_count": 0,
+            "in_pos_rate": 0,
+            "in_pos_applicable": false
+          },
+          {
+            "label": "n=50",
+            "count": 20000,
+            "total": 20000,
+            "rate": 1,
+            "wilson_lower": 0.9998079639438954,
+            "wilson_upper": 0.9999999999999999,
+            "calibration_pass": false,
+            "diff_only_count": 0,
+            "diff_only_rate": 0,
+            "in_pos_count": 0,
+            "in_pos_rate": 0,
+            "in_pos_applicable": false
+          },
+          {
+            "label": "n=100",
+            "count": 20000,
+            "total": 20000,
+            "rate": 1,
+            "wilson_lower": 0.9998079639438954,
+            "wilson_upper": 0.9999999999999999,
+            "calibration_pass": false,
+            "diff_only_count": 0,
+            "diff_only_rate": 0,
+            "in_pos_count": 0,
+            "in_pos_rate": 0,
+            "in_pos_applicable": false
+          }
+        ],
+        "ever": {
+          "label": "ever[400]",
+          "count": 20000,
+          "total": 20000,
+          "rate": 1,
+          "wilson_lower": 0.9998079639438954,
+          "wilson_upper": 0.9999999999999999,
+          "calibration_pass": false,
+          "diff_only_count": 0,
+          "diff_only_rate": 0,
+          "in_pos_count": 0,
+          "in_pos_rate": 0,
+          "in_pos_applicable": false
+        },
+        "first_crossing": {
+          "count": 20000,
+          "median": 1,
+          "p90": 1,
+          "max": 1
+        }
+      },
+      {
+        "name": "001b:random",
+        "rows": [
+          {
+            "label": "n=10",
+            "count": 19974,
+            "total": 20000,
+            "rate": 0.9987,
+            "wilson_lower": 0.998095808650383,
+            "wilson_upper": 0.9991126545872582,
+            "calibration_pass": false,
+            "diff_only_count": 0,
+            "diff_only_rate": 0,
+            "in_pos_count": 0,
+            "in_pos_rate": 0,
+            "in_pos_applicable": false
+          },
+          {
+            "label": "n=30",
+            "count": 20000,
+            "total": 20000,
+            "rate": 1,
+            "wilson_lower": 0.9998079639438954,
+            "wilson_upper": 0.9999999999999999,
+            "calibration_pass": false,
+            "diff_only_count": 0,
+            "diff_only_rate": 0,
+            "in_pos_count": 0,
+            "in_pos_rate": 0,
+            "in_pos_applicable": false
+          },
+          {
+            "label": "n=50",
+            "count": 20000,
+            "total": 20000,
+            "rate": 1,
+            "wilson_lower": 0.9998079639438954,
+            "wilson_upper": 0.9999999999999999,
+            "calibration_pass": false,
+            "diff_only_count": 0,
+            "diff_only_rate": 0,
+            "in_pos_count": 0,
+            "in_pos_rate": 0,
+            "in_pos_applicable": false
+          },
+          {
+            "label": "n=100",
+            "count": 20000,
+            "total": 20000,
+            "rate": 1,
+            "wilson_lower": 0.9998079639438954,
+            "wilson_upper": 0.9999999999999999,
+            "calibration_pass": false,
+            "diff_only_count": 0,
+            "diff_only_rate": 0,
+            "in_pos_count": 0,
+            "in_pos_rate": 0,
+            "in_pos_applicable": false
+          }
+        ],
+        "ever": {
+          "label": "ever[400]",
+          "count": 20000,
+          "total": 20000,
+          "rate": 1,
+          "wilson_lower": 0.9998079639438954,
+          "wilson_upper": 0.9999999999999999,
+          "calibration_pass": false,
+          "diff_only_count": 0,
+          "diff_only_rate": 0,
+          "in_pos_count": 0,
+          "in_pos_rate": 0,
+          "in_pos_applicable": false
+        },
+        "first_crossing": {
+          "count": 20000,
+          "median": 1,
+          "p90": 4,
+          "max": 18
+        }
+      }
+    ],
+    "baselines_world": [
+      {
+        "k": 0,
+        "rows": [
+          {
+            "name": "never-enter",
+            "detection": {
+              "label": "detection",
+              "count": 0,
+              "total": 3000,
+              "rate": 0,
+              "wilson_lower": 0,
+              "wilson_upper": 0.0012788487253259629,
+              "calibration_pass": true,
+              "diff_only_count": 0,
+              "diff_only_rate": 0,
+              "in_pos_count": 0,
+              "in_pos_rate": 0,
+              "in_pos_applicable": false
+            },
+            "median_trades_to_selection": -1,
+            "median_clusters_to_selection": -1,
+            "mean_net_r_selected": 0,
+            "selected_episodes": 0
+          },
+          {
+            "name": "always-enter",
+            "detection": {
+              "label": "detection",
+              "count": 3000,
+              "total": 3000,
+              "rate": 1,
+              "wilson_lower": 0.9987211512746742,
+              "wilson_upper": 1,
+              "calibration_pass": false,
+              "diff_only_count": 0,
+              "diff_only_rate": 0,
+              "in_pos_count": 0,
+              "in_pos_rate": 0,
+              "in_pos_applicable": false
+            },
+            "median_trades_to_selection": 1,
+            "median_clusters_to_selection": 1,
+            "mean_net_r_selected": -0.10500714533599598,
+            "selected_episodes": 1200000
+          },
+          {
+            "name": "random",
+            "detection": {
+              "label": "detection",
+              "count": 3000,
+              "total": 3000,
+              "rate": 1,
+              "wilson_lower": 0.9987211512746742,
+              "wilson_upper": 1,
+              "calibration_pass": false,
+              "diff_only_count": 0,
+              "diff_only_rate": 0,
+              "in_pos_count": 0,
+              "in_pos_rate": 0,
+              "in_pos_applicable": false
+            },
+            "median_trades_to_selection": 2,
+            "median_clusters_to_selection": 1,
+            "mean_net_r_selected": -0.10485335385283451,
+            "selected_episodes": 600935
+          }
+        ]
+      },
+      {
+        "k": 0.25,
+        "rows": [
+          {
+            "name": "never-enter",
+            "detection": {
+              "label": "detection",
+              "count": 0,
+              "total": 1000,
+              "rate": 0,
+              "wilson_lower": 0,
+              "wilson_upper": 0.0038267584855551234,
+              "calibration_pass": true,
+              "diff_only_count": 0,
+              "diff_only_rate": 0,
+              "in_pos_count": 0,
+              "in_pos_rate": 0,
+              "in_pos_applicable": false
+            },
+            "median_trades_to_selection": -1,
+            "median_clusters_to_selection": -1,
+            "mean_net_r_selected": 0,
+            "selected_episodes": 0
+          },
+          {
+            "name": "always-enter",
+            "detection": {
+              "label": "detection",
+              "count": 1000,
+              "total": 1000,
+              "rate": 1,
+              "wilson_lower": 0.996173241514445,
+              "wilson_upper": 1,
+              "calibration_pass": false,
+              "diff_only_count": 0,
+              "diff_only_rate": 0,
+              "in_pos_count": 0,
+              "in_pos_rate": 0,
+              "in_pos_applicable": false
+            },
+            "median_trades_to_selection": 1,
+            "median_clusters_to_selection": 1,
+            "mean_net_r_selected": -0.054324823639542774,
+            "selected_episodes": 400000
+          },
+          {
+            "name": "random",
+            "detection": {
+              "label": "detection",
+              "count": 1000,
+              "total": 1000,
+              "rate": 1,
+              "wilson_lower": 0.996173241514445,
+              "wilson_upper": 1,
+              "calibration_pass": false,
+              "diff_only_count": 0,
+              "diff_only_rate": 0,
+              "in_pos_count": 0,
+              "in_pos_rate": 0,
+              "in_pos_applicable": false
+            },
+            "median_trades_to_selection": 1,
+            "median_clusters_to_selection": 1,
+            "mean_net_r_selected": -0.04911586458232129,
+            "selected_episodes": 199737
+          }
+        ]
+      },
+      {
+        "k": 0.5,
+        "rows": [
+          {
+            "name": "never-enter",
+            "detection": {
+              "label": "detection",
+              "count": 0,
+              "total": 1000,
+              "rate": 0,
+              "wilson_lower": 0,
+              "wilson_upper": 0.0038267584855551234,
+              "calibration_pass": true,
+              "diff_only_count": 0,
+              "diff_only_rate": 0,
+              "in_pos_count": 0,
+              "in_pos_rate": 0,
+              "in_pos_applicable": false
+            },
+            "median_trades_to_selection": -1,
+            "median_clusters_to_selection": -1,
+            "mean_net_r_selected": 0,
+            "selected_episodes": 0
+          },
+          {
+            "name": "always-enter",
+            "detection": {
+              "label": "detection",
+              "count": 1000,
+              "total": 1000,
+              "rate": 1,
+              "wilson_lower": 0.996173241514445,
+              "wilson_upper": 1,
+              "calibration_pass": false,
+              "diff_only_count": 0,
+              "diff_only_rate": 0,
+              "in_pos_count": 0,
+              "in_pos_rate": 0,
+              "in_pos_applicable": false
+            },
+            "median_trades_to_selection": 1,
+            "median_clusters_to_selection": 1,
+            "mean_net_r_selected": -0.00422482363954288,
+            "selected_episodes": 400000
+          },
+          {
+            "name": "random",
+            "detection": {
+              "label": "detection",
+              "count": 1000,
+              "total": 1000,
+              "rate": 1,
+              "wilson_lower": 0.996173241514445,
+              "wilson_upper": 1,
+              "calibration_pass": false,
+              "diff_only_count": 0,
+              "diff_only_rate": 0,
+              "in_pos_count": 0,
+              "in_pos_rate": 0,
+              "in_pos_applicable": false
+            },
+            "median_trades_to_selection": 2,
+            "median_clusters_to_selection": 1,
+            "mean_net_r_selected": -0.006174585856889942,
+            "selected_episodes": 200078
+          }
+        ]
+      },
+      {
+        "k": 1,
+        "rows": [
+          {
+            "name": "never-enter",
+            "detection": {
+              "label": "detection",
+              "count": 0,
+              "total": 1000,
+              "rate": 0,
+              "wilson_lower": 0,
+              "wilson_upper": 0.0038267584855551234,
+              "calibration_pass": true,
+              "diff_only_count": 0,
+              "diff_only_rate": 0,
+              "in_pos_count": 0,
+              "in_pos_rate": 0,
+              "in_pos_applicable": false
+            },
+            "median_trades_to_selection": -1,
+            "median_clusters_to_selection": -1,
+            "mean_net_r_selected": 0,
+            "selected_episodes": 0
+          },
+          {
+            "name": "always-enter",
+            "detection": {
+              "label": "detection",
+              "count": 1000,
+              "total": 1000,
+              "rate": 1,
+              "wilson_lower": 0.996173241514445,
+              "wilson_upper": 1,
+              "calibration_pass": false,
+              "diff_only_count": 0,
+              "diff_only_rate": 0,
+              "in_pos_count": 0,
+              "in_pos_rate": 0,
+              "in_pos_applicable": false
+            },
+            "median_trades_to_selection": 1,
+            "median_clusters_to_selection": 1,
+            "mean_net_r_selected": 0.09597517636045749,
+            "selected_episodes": 400000
+          },
+          {
+            "name": "random",
+            "detection": {
+              "label": "detection",
+              "count": 1000,
+              "total": 1000,
+              "rate": 1,
+              "wilson_lower": 0.996173241514445,
+              "wilson_upper": 1,
+              "calibration_pass": false,
+              "diff_only_count": 0,
+              "diff_only_rate": 0,
+              "in_pos_count": 0,
+              "in_pos_rate": 0,
+              "in_pos_applicable": false
+            },
+            "median_trades_to_selection": 1,
+            "median_clusters_to_selection": 1,
+            "mean_net_r_selected": 0.09791437599895812,
+            "selected_episodes": 200302
+          }
+        ]
+      }
+    ],
+    "tradeoff": [
+      {
+        "rule": "R0",
+        "false_promotion_001a": 0.3235,
+        "false_promotion_001b": 0.9977,
+        "detection_k025": 0.182,
+        "detection_k050": 0.335,
+        "detection_k100": 0.624,
+        "median_trades_k100": 62.5,
+        "clustered_detection_k100": 0.424
+      },
+      {
+        "rule": "R1",
+        "false_promotion_001a": 0.0076,
+        "false_promotion_001b": 0.049,
+        "detection_k025": 0.268,
+        "detection_k050": 0.75,
+        "detection_k100": 0.989,
+        "median_trades_k100": 259,
+        "clustered_detection_k100": 0
+      },
+      {
+        "rule": "R2",
+        "false_promotion_001a": 0.00225,
+        "false_promotion_001b": 0.02315,
+        "detection_k025": 0.221,
+        "detection_k050": 0.773,
+        "detection_k100": 0.997,
+        "median_trades_k100": 150,
+        "clustered_detection_k100": 0
+      },
+      {
+        "rule": "R3",
+        "false_promotion_001a": 0,
+        "false_promotion_001b": 0,
+        "detection_k025": 0.226,
+        "detection_k050": 0.691,
+        "detection_k100": 0.983,
+        "median_trades_k100": 259,
+        "clustered_detection_k100": 0
+      },
+      {
+        "rule": "R4",
+        "false_promotion_001a": 0,
+        "false_promotion_001b": 0,
+        "detection_k025": 0.035,
+        "detection_k050": 0.261,
+        "detection_k100": 0.695,
+        "median_trades_k100": 257,
+        "clustered_detection_k100": 0
+      }
+    ],
+    "verdicts": [
+      {
+        "rule": "R0",
+        "null_gate_pass": false,
+        "world_gate_pass": false,
+        "overall_pass": false,
+        "failed": [
+          "null gate: 001a n=10 Wilson [0.0529,0.0593]",
+          "null gate: 001a n=30 Wilson [0.1497,0.1597]",
+          "null gate: 001a n=50 Wilson [0.1877,0.1987]",
+          "null gate: 001a n=100 Wilson [0.2327,0.2445]",
+          "null gate: 001a ever[400] Wilson [0.3171,0.3300]",
+          "null gate: 001b n=10 Wilson [0.1615,0.1718]",
+          "null gate: 001b n=30 Wilson [0.4679,0.4818]",
+          "null gate: 001b n=50 Wilson [0.6164,0.6298]",
+          "null gate: 001b n=100 Wilson [0.8064,0.8172]",
+          "null gate: 001b ever[400] Wilson [0.9969,0.9983]",
+          "002 gate: k=0 control: Wilson 95% lower \u003c= 0.05 and upper \u003c= 0.065 (rate 0.0930 Wilson [0.0831, 0.1039])",
+          "002 gate: k=0.25 detection \u003e= 0.20 (rate 0.1820)",
+          "002 gate: k=0.50 detection \u003e= 0.50 (rate 0.3350)",
+          "002 gate: k=1.00 detection \u003e= 0.80 (rate 0.6240)"
+        ],
+        "decision": "R0: FAIL (null gate: 001a n=10 Wilson [0.0529,0.0593]; null gate: 001a n=30 Wilson [0.1497,0.1597]; null gate: 001a n=50 Wilson [0.1877,0.1987]; null gate: 001a n=100 Wilson [0.2327,0.2445]; null gate: 001a ever[400] Wilson [0.3171,0.3300]; null gate: 001b n=10 Wilson [0.1615,0.1718]; null gate: 001b n=30 Wilson [0.4679,0.4818]; null gate: 001b n=50 Wilson [0.6164,0.6298]; null gate: 001b n=100 Wilson [0.8064,0.8172]; null gate: 001b ever[400] Wilson [0.9969,0.9983]; 002 gate: k=0 control: Wilson 95% lower \u003c= 0.05 and upper \u003c= 0.065 (rate 0.0930 Wilson [0.0831, 0.1039]); 002 gate: k=0.25 detection \u003e= 0.20 (rate 0.1820); 002 gate: k=0.50 detection \u003e= 0.50 (rate 0.3350); 002 gate: k=1.00 detection \u003e= 0.80 (rate 0.6240))"
+      },
+      {
+        "rule": "R1",
+        "null_gate_pass": true,
+        "world_gate_pass": true,
+        "overall_pass": true,
+        "decision": "R1: PASS (null calibration and 002 gates hold)"
+      },
+      {
+        "rule": "R2",
+        "null_gate_pass": true,
+        "world_gate_pass": false,
+        "overall_pass": false,
+        "failed": [
+          "002 gate: R2 only: k=1.00 median trades \u003c= 100 (median trades 150.00)"
+        ],
+        "decision": "R2: FAIL (002 gate: R2 only: k=1.00 median trades \u003c= 100 (median trades 150.00))"
+      },
+      {
+        "rule": "R3",
+        "null_gate_pass": true,
+        "world_gate_pass": true,
+        "overall_pass": true,
+        "decision": "R3: PASS (null calibration and 002 gates hold)"
+      },
+      {
+        "rule": "R4",
+        "null_gate_pass": true,
+        "world_gate_pass": false,
+        "overall_pass": false,
+        "failed": [
+          "002 gate: k=0.25 detection \u003e= 0.20 (rate 0.0350)",
+          "002 gate: k=0.50 detection \u003e= 0.50 (rate 0.2610)",
+          "002 gate: k=1.00 detection \u003e= 0.80 (rate 0.6950)"
+        ],
+        "decision": "R4: FAIL (002 gate: k=0.25 detection \u003e= 0.20 (rate 0.0350); 002 gate: k=0.50 detection \u003e= 0.50 (rate 0.2610); 002 gate: k=1.00 detection \u003e= 0.80 (rate 0.6950))"
+      }
+    ],
+    "trades_gate_scope": "median trades \u003c= 100 at k=1.00 applies only to R2; medians for all other rules are reported without gating",
+    "clustered_note": "A 3,500-bar world spans ~12.2 UTC days. Collapsing each UTC day into one evidence item leaves at most ~13 day-items per world, so R1-R4 fixed-n minima (250 episodes, R4 window minima) cannot be reached on the clustered stream; their clustered detection is reported as 0 with that cause. R0 and baselines can decide on the day stream.",
+    "r2_incremental_thresholds": [
+      0.00008857542695745545,
+      0.0012828051228223082,
+      0.004203215756602229,
+      0.007593881440481047,
+      0.010456642470716713,
+      0.012520131665598379,
+      0.013854746309706706
+    ],
+    "r2_look_ns": [
+      100,
+      150,
+      200,
+      250,
+      300,
+      350,
+      400
+    ]
+  }
+}
