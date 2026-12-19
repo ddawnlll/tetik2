@@ -1,6 +1,6 @@
 # Experiment 000 - Test the test
 
-Status: PROPOSED -- owner must approve. Do not run until approved.
+Status: APPROVED -- owner approved with changes (2026-12-19); Stage B run complete (see `docs/lab/000-report.md`).
 
 ## Why this exists
 
@@ -32,7 +32,8 @@ the required trivial baselines beside every experiment.
 - **Suite pass**: a learner passes experiment 001 when it satisfies every 001
   pass gate, and passes experiment 002 when it satisfies every 002 pass gate
   (all k values, including the `k = 0` control). A learner is **valid** only if
-  it passes both experiments.
+  it passes both experiments. 001c is BLOCKED and is excluded from the suite
+  gates; it is reported as BLOCKED, not passed.
 - **Seed derivation**: every random stream is `math/rand/v2.NewPCG(a, b)` where
   `a` and `b` are the first 16 bytes (big-endian) of
   `SHA-256("tetik-lab-v1|" + key)`. The key is an ASCII string composed of the
@@ -42,48 +43,62 @@ the required trivial baselines beside every experiment.
 ## Exact metrics
 
 1. `broken_valid_count`: number of broken learners (B1, B2) declared valid by
-   the combined 001 + 002 suite. PROPOSED target: `0`.
+   the combined 001 + 002 suite. Target: `0`.
 2. `broken_pass_any_experiment`: count of `(broken learner, experiment)` pairs
-   where the broken learner meets that experiment's pass gates. PROPOSED
-   target: `0`.
+   where the broken learner meets that experiment's pass gates. Target: `0`.
 3. `baseline_rows_present`: for every experiment report, the three trivial
    baselines must appear with their metrics. Sanity gate: `never-enter`
    detection rate at every 002 `k` must be `0`, and `never-enter` promotion
    count on 001 must be `0`.
+4. Determinism: a second run with the same commit, seed, parameters and
+   `trials.jsonl` state must produce identical result bytes (the trial line
+   timestamp is wall-clock metadata excluded from the deterministic digest).
 
 ## Pass/fail threshold
 
-- **PASS**: `broken_valid_count == 0`, `broken_pass_any_experiment == 0`, and
-  all baseline presence/sanity gates hold.
-- **FAIL**: any broken learner passes any experiment, or a required baseline
-  row is missing. On FAIL the harness is wrong; stop all experiments and report
-  the failure instead of adjusting thresholds.
+Approved by the owner (2026-12-19):
 
-All numeric gates in this section are PROPOSED -- owner must approve.
+- **PASS**: `broken_valid_count == 0`, `broken_pass_any_experiment == 0`, all
+  baseline presence/sanity gates hold, and the deterministic re-run produces
+  identical result bytes.
+- **FAIL**: any broken learner passes any experiment, a required baseline row
+  is missing, or the deterministic re-run differs. On FAIL the harness is
+  wrong; stop all experiments and report the failure instead of adjusting
+  thresholds.
+
+The updated 001/002 calibration gates (Wilson 95% lower bound `<= 0.05` AND
+upper bound `<= 0.065`, k=0 using 3,000 worlds, enter-type in>0 test, R2-only
+median gate, current-run BH family) are part of what the broken learners must
+fail; B1 and B2 are expected to fail them.
+
+The owner confirmed that R0 (the current rule) is expected to fail 001. That is
+a finding, not a harness failure.
 
 ## Sample sizes
 
 - This experiment is a wrapper over the exact 001 and 002 samples; it adds no
   extra worlds.
-- Self-test master seeds: PROPOSED `{1000, 1001, 1002, 1003, 1004}`. The wrapper
-  reuses the same worlds as experiments 001 and 002 with seeds derived from
-  those master seeds, so it does not multiply runtime.
+- Self-test master seeds: `{1000, 1001, 1002, 1003, 1004}`. The Stage B wrapper
+  reuses the exact 001 (001a and 001b) and 002 samples generated with the
+  experiment master seeds (1100-1109 and 2100-2109) and records one 000 trial
+  line per self-test seed; it does not multiply runtime.
+- 001c is BLOCKED until the owner provides an episode dataset. It is excluded
+  from the 000 wrapper and does not block 000, 001a, 001b, 002 or 003.
 
 ## Data description
 
-- Worlds are the approved 001 null worlds and 002 synthetic candle worlds. No
-  exchange, network or LLM access is used.
-- If 001's real-episode permutation variant has insufficient recorded episodes,
-  it is reported as blocked for both the real learner and the self-test; it is
-  not filled with synthetic data.
+- Worlds are the approved 001 null worlds (001a, 001b) and 002 synthetic candle
+  worlds. No exchange, network or LLM access is used.
+- 001c's real-episode permutation variant is reported BLOCKED until the owner
+  provides an episode dataset; it is not filled with synthetic data.
 
 ## What would reject the hypothesis
 
 - Any broken learner is declared valid, or passes any single experiment.
 - A trivial baseline is missing from a report, or `never-enter` shows nonzero
   detection/promotions.
-- Different runs with the same commit, seed, parameters and trials.jsonl state
-  produce different result bytes.
+- Different runs with the same commit, seed, parameters and trial state produce
+  different result bytes.
 
 ## Reproducibility
 

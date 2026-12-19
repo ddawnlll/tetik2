@@ -1,6 +1,6 @@
 # Experiment 001 - Null world
 
-Status: PROPOSED -- owner must approve. Do not run until approved.
+Status: APPROVED -- owner approved with changes (2026-12-19); Stage B run complete (see `docs/lab/001-report.md`).
 
 ## Hypothesis
 
@@ -9,73 +9,83 @@ Under a world where lessons have zero true effect, the current lesson rule
 re-checked after every new evidence item) has a false promotion rate no larger
 than the approved false-positive budget. We expect this hypothesis to be
 rejected by the experiment; reporting that rejection plainly is a valid result.
+The owner confirmed that R0 is expected to fail 001. That is a finding, not a
+harness failure.
 
 ## Variants
 
 - **001a (fair null)**: each evidence item agrees (`support`) with probability
   0.5 and contradicts with probability 0.5, independent of every other item,
-  with no relationship between condition and outcome.
+  with no relationship between condition and outcome. Lesson orientation is
+  take-setup (`direction = +1`).
 - **001b (biased-base-rate null)**: 60% of trades lose. The lesson is a
   "skip this setup" lesson; `support` means the skipped setup would have lost,
   so under the null `support` probability is 0.60 and `contradict` is 0.40,
   independent of true edge. Outcomes have zero inside-minus-outside effect.
+  Owner answer 1: 0.60 is correct (support = skipping avoided a loss). This is
+  the trap we want to measure; lesson orientation is skip-setup (`direction = -1`).
 - **001c (real-structure permutation null)**: recorded/replayed episode outcomes
   are shuffled across episodes while timestamps, UTC-day clustering and
-  candidate label membership stay fixed.
+  candidate label membership stay fixed. **Status: BLOCKED** until the owner
+  provides an episode dataset (owner answers 2-3, 2026-12-19). It is excluded
+  from the gates and does not block 001a, 001b, 002 or 003.
 
 ## Exact metrics
 
-For the current rule on 001a, 001b and 001c:
+For the current rule on 001a, 001b and 001c (where not blocked):
 
 1. `false_promotion_rate[n]` for fixed `n` in `{10, 30, 50, 100}`: fraction of
    null lessons whose state after exactly `n` evidence items satisfies
    `n >= 10 && Confidence(support, contradict) > 0.5`. `Confidence` is the
    exported `learning.Confidence` function, unmodified.
-2. `ever_promoted_rate[N]` for `N = 400`: fraction of null lessons that satisfy
-   the promotion rule after at least one evidence item while checking after
+2. `ever_promoted_rate[400]`: fraction of null lessons that satisfy the
+   promotion rule after at least one evidence item while checking after
    every item from 1 through 400.
 3. `promotion_count_at_first_crossing`: distribution of the evidence index of
    the first promotion, conditional on ever promoted (median, p90, max).
 4. For 001c only: `permutation_false_promotion_rate` using the same two
    promotion metrics under shuffled outcomes, plus the unshuffled observed rate
-   as a reference.
+   as a reference. (Not run: 001c BLOCKED.)
 5. Trivial baseline rows (`random`, `always-enter`, `never-enter`) with the same
    metrics where defined.
 
 ## Pass/fail threshold
 
-PROPOSED -- owner must approve:
+Approved by the owner with change 1:
 
-- **PASS**: for the current rule, `false_promotion_rate[n] <= 0.05` at every
-  fixed `n`, and `ever_promoted_rate[400] <= 0.05`, in every null variant,
-  with the 95% Wilson upper bound at or below 0.065.
-- **FAIL** otherwise. Failure is the expected outcome for the current rule
-  based on the motivating simulation and must be reported as such; it does not
-  invalidate the harness if 000 passes.
-
-The same gates apply per candidate rule in experiment 003. A rule that cannot
-meet the null gate does not move on by owner default.
+- **PASS**: for the current rule, at every fixed `n` in `{10, 30, 50, 100}`
+  and for `ever_promoted_rate[400]`, in every non-blocked null variant
+  (001a and 001b), the 95% Wilson interval satisfies
+  **Wilson 95% lower bound `<= 0.05` AND Wilson upper bound `<= 0.065`**
+  (this replaces the earlier point-estimate `<= 0.05` wording). Implemented
+  with `z = 1.959963984540054`.
+- **FAIL** otherwise. Failure is the expected outcome for the current rule and
+  must be reported as such; it does not invalidate the harness if 000 passes.
+- **001c** is BLOCKED and excluded from the gate until the owner provides an
+  episode dataset; it is reported BLOCKED, not PASS.
+- The same gates apply per candidate rule in experiment 003. A rule that cannot
+  meet the null gate does not move on by owner default.
 
 ## Sample sizes
 
-- 001a and 001b: PROPOSED 2,000 independent lessons per master seed, 10 master
-  seeds, 400 evidence items per lesson. Total 20,000 lessons and 8,000,000
-  evidence items per variant.
+- 001a and 001b: 2,000 independent lessons per master seed, 10 master seeds,
+  400 evidence items per lesson. Total 20,000 lessons and 8,000,000 evidence
+  items per variant.
 - Fixed-`n` metrics use the first `n` items of the same lessons (no extra
   samples and no separate RNG draws).
-- 001c: PROPOSED 1,000 random permutations per master seed, 10 master seeds.
-  Only candidate conditions with at least 100 recorded episodes are tested;
-  candidates with 25 to 99 episodes are reported separately as underpowered,
-  not silently pooled. If fewer than 100 total usable episodes exist for 001c,
-  the variant is reported BLOCKED with the observed count and no synthetic
-  substitute is used.
+- 001c: BLOCKED (no episode dataset supplied). Proposed sample if unblocked:
+  1,000 random permutations per master seed, 10 master seeds; candidates with
+  at least 100 recorded episodes tested, 25 to 99 reported separately as
+  underpowered, no synthetic substitute.
 
 ## Seeds
 
-- Master seeds: PROPOSED `{1100, 1101, 1102, 1103, 1104, 1105, 1106, 1107, 1108, 1109}`.
+- Master seeds: `{1100, 1101, 1102, 1103, 1104, 1105, 1106, 1107, 1108, 1109}`.
 - Per lesson stream key:
   `001|variant|seed|lesson_index|rng`, derived as defined in 000-plan.md.
-- Per permutation stream key: `001c|seed|permutation_index`.
+  Stage B uses `variant` = `a` for 001a and `b` for 001b.
+- Per permutation stream key: `001c|seed|permutation_index`. (Not used while
+  001c is BLOCKED.)
 - Same seed, variant, parameters and commit must produce byte-identical result
   metrics.
 
@@ -83,34 +93,55 @@ meet the null gate does not move on by owner default.
 
 - **001a / 001b**: synthetic null streams generated by the lab `World`
   interface. Each evidence item has a lesson id, episode id, timestamp, binary
-  support flag and numeric net return. 001a uses a fair coin for support; 001b
-  uses support probability 0.60 as the biased base rate. Timestamps are
-  synthetic 5-minute steps for determinism; no clustering is required in the
-  synthetic variants. All outcomes are drawn independently of the lesson.
-- **001c**: closed measured episodes from a local Tetik ledger SQLite or a
-  replay report produced by the existing replay code. Required fields:
-  `id`, `setup_id`, `opened_ms`, `closed_ms`, `pnl_micro_usd`, `r_multiple`.
-  Candidate conditions are distinct non-empty `setup_id` values. An episode is
-  in-condition for the candidate when `setup_id` matches; other episodes are
-  outside. The shuffled outcome is the candidate-oriented net return sign
-  (`r_multiple`, or `pnl_micro_usd` sign if `r_multiple` is null). Permutation
-  shuffles outcomes across all usable episodes, keeping timestamps, UTC-day
-  cluster, and `setup_id` labels fixed. The ledger path is an explicit CLI flag
-  and its SHA-256 is recorded in `docs/lab/HASHES.md` and in the report.
-- Because the Go ledger schema does not link an episode to a lesson verdict,
-  001c tests the association between a candidate setup label and permuted
-  outcomes using the binary sign convention above. The exact mapping from
-  owner lesson verdicts to lab evidence is an open question for approval.
+  support flag, condition membership and numeric net return. 001a uses a fair
+  coin for support; 001b uses support probability 0.60 as the biased base rate.
+  All outcomes are drawn independently of the lesson. Owner answer 1 confirms
+  the 0.60 mapping (support = skipping avoided a loss); this is the intended
+  trap. Timestamps are synthetic 5-minute steps for determinism; no clustering
+  is required in the synthetic variants.
+- **001c**: BLOCKED until the owner provides a closed measured episode dataset
+  (required fields `id`, `setup_id`, `opened_ms`, `closed_ms`, `pnl_micro_usd`,
+  `r_multiple`). No ledger or episode dataset path was supplied in Stage B, so
+  no data file was opened and no data hash was added to `docs/lab/HASHES.md`.
+  No synthetic substitute is used. Owner answers 2-3: BLOCKED until an episode
+  dataset is provided; do not block other experiments on it.
+
+### Stage B implementation definitions (001a/001b)
+
+These definitions make the approved synthetic variants executable without
+changing any approved threshold or sample size:
+
+- Each lesson has 400 evidence items. Condition membership is a deterministic
+  1-in-5 pattern (items 5, 10, …, 400 are in-condition), so every lesson has
+  exactly `N_in=50` and `N_out=200` at `n=250`; this matches R1's fixed sample
+  and R4's 125/125 windows (25 in, 100 out per window).
+- Support is an independent coin drawn first: `p=0.5` for 001a, `p=0.60` for
+  001b, per the approved plan.
+- Net return `NetR` is a standardized Student-t variate with `df=4` and unit
+  variance (R units) minus the approved `c=0.10` R round-trip cost, drawn
+  independently of support and condition. Thus the true in-minus-out mean
+  effect is exactly zero for both variants, while the in-condition mean net
+  return under the enter-type null is negative after fees (−0.10 R); the
+  approved enter-type in>0 test therefore matters and is reported.
+- Timestamps are synthetic 5-minute steps starting at 2025-01-06T00:00:00Z.
+  `LessonID`/episode ids are synthetic deterministic ids; no external data is
+  read.
+- Lesson RNG order per item: support coin draw, then the standardized t(4)
+  draw (two exponential draws for chi-square(4), one normal draw).
+- R0 is evaluated through the exported `learning.Confidence` function
+  (memoized into an equivalent monotone support threshold per evidence count,
+  verified against direct calls in tests).
 
 ## What would reject the hypothesis
 
 - The current rule's false promotion rate exceeding the approved budget
   (expected result), or
-- any real-structure permutation result exceeding the same budget, or
+- any real-structure permutation result exceeding the same budget (001c is
+  BLOCKED, so not evaluated), or
 - the harness failing experiment 000.
 
-If the real-data variant is BLOCKED because no ledger with enough episodes is
-provided, that is reported as a blocked check, not as a pass.
+If the real-data variant is BLOCKED because no episode dataset is provided,
+that is reported as a blocked check, not as a pass.
 
 ## Reproducibility
 

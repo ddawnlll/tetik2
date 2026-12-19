@@ -5,7 +5,7 @@
 # missing from this manifest. Data file hashes are added here when that data is
 # used in a report.
 
-4cf3f8db62f7a4515125a2f5b09b5a071fa78110e09c4baa0dd2f6cb3be816be  docs/lab/000-plan.md
-fbe0254f3c3ae34e171339a0646e9230a33a1637d1f2c05871da42ba3e18dae2  docs/lab/001-plan.md
-27f05c1dd3b0ecaaba94c58c9fbaca1bd3a09cb2bd51b5f38af5654f3d5a6b56  docs/lab/002-plan.md
-e3ba51603188660dfb9b16ca53a4ad58fe5c1ef1e8eb36dbdff6bf29586e5675  docs/lab/003-plan.md
+b7759586c2768e8cbe3064665d71c782e29f6ee6a96ceb07ccf68252ee48449a  docs/lab/000-plan.md
+3a11c1934edafd07a12b6acfbcb73893acb42717b9872c0b699f59e262269f63  docs/lab/001-plan.md
+09d5d8100e75464c7457b1245a59ec5dd1dfae06afee0ecc4b485ca7eabc2311  docs/lab/002-plan.md
+7bf7603a3e42803c56d26ef65b2aa652822d0fb824dd243dafc9f8bc3c37fca8  docs/lab/003-plan.md
