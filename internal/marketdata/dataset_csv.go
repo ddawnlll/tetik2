@@ -2,6 +2,7 @@ package marketdata
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 )
@@ -154,8 +155,19 @@ func parsePrice(text string, index int) (int64, error) {
 	return value, nil
 }
 
+// parseQuantity reads a base volume. The archive prints some of them as floats,
+// such as 108824285.69999999, so a value within 1e-7 of four decimals is
+// rounded. Anything else with more decimals is refused.
 func parseQuantity(text string, index int) (int64, error) {
 	value, err := scaledParse(text, 4)
+	if err != nil {
+		if fine, fineErr := parseVolumeE8(text); fineErr == nil && fine >= 0 {
+			const unit, artifact = 10_000, 10
+			if rest := fine % unit; rest <= artifact || rest >= unit-artifact {
+				value, err = (fine+artifact)/unit, nil
+			}
+		}
+	}
 	if err != nil {
 		return 0, fmt.Errorf("decode: line %d: %w", index+1, err)
 	}
@@ -165,8 +177,31 @@ func parseQuantity(text string, index int) (int64, error) {
 	return value, nil
 }
 
+// parseVolumeE8 rounds a volume to eight decimals. The archive prints some as
+// floats with more, such as 10614350.699189998. Prices never come here.
+func parseVolumeE8(text string) (int64, error) {
+	exact, strict := scaledParse(text, scale8)
+	point := strings.IndexByte(text, '.')
+	if strict == nil || point < 0 || len(text)-point-1 <= 8 {
+		return exact, strict
+	}
+	for _, c := range text[point+1:] {
+		if c < '0' || c > '9' {
+			return 0, strict
+		}
+	}
+	value, err := scaledParse(text[:point+9], scale8)
+	if err != nil || value < 0 || value == math.MaxInt64 || strings.HasPrefix(text, "-") {
+		return 0, strict
+	}
+	if text[point+9] >= '5' {
+		value++
+	}
+	return value, nil
+}
+
 func parseScaledField(text string, index int) (int64, error) {
-	value, err := scaledParse(text, scale8)
+	value, err := parseVolumeE8(text)
 	if err != nil {
 		return 0, fmt.Errorf("decode: line %d: %w", index+1, err)
 	}
