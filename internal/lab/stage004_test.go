@@ -2,8 +2,11 @@ package lab
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"math"
@@ -1105,25 +1108,27 @@ func TestHoldoutFinishesTheSameOpening(t *testing.T) {
 	if err != nil || strings.Count(string(finished), "Stage D, holdout") != 1 || !strings.Contains(string(finished), "0 of 80 signals have no result") {
 		t.Fatalf("%v\n%s", err, finished)
 	}
-	discovery := strings.SplitAfter(string(log), "\n")[0]
-	for name, left := range map[string]string{"before the log line": discovery, "after the log line": string(log)} {
+	lines := strings.SplitAfter(string(log), "\n")
+	for name, left := range map[string]string{"before the log line": lines[0] + lines[1], "after the log line": string(log)} {
 		if err := os.Remove(result); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.WriteFile(trials, []byte(left), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		other := w.cfg
-		other.ApprovedBy = "somebody else"
-		if _, err := OpenHoldout(t.Context(), other); err == nil {
-			t.Fatalf("%s: finished for another approver", name)
+		approver, commit := w.cfg, w.cfg
+		approver.ApprovedBy, commit.Commit = "somebody else", strings.Repeat("c", 40)
+		for _, other := range []StageConfig{approver, commit} {
+			if _, err := OpenHoldout(t.Context(), other); err == nil {
+				t.Fatalf("%s: finished by another run", name)
+			}
 		}
 		got, err := OpenHoldout(t.Context(), w.cfg)
 		if err != nil || !reflect.DeepEqual(got, want) {
 			t.Fatalf("%s: %+v, %v", name, got, err)
 		}
 		after, err := os.ReadFile(trials)
-		if err != nil || strings.Count(string(after), "\n") != 2 {
+		if err != nil || strings.Count(string(after), "\n") != 3 {
 			t.Fatalf("%s: %v\n%s", name, err, after)
 		}
 		again, err := os.ReadFile(report)
@@ -1144,6 +1149,24 @@ func TestHoldoutFinishesTheSameOpening(t *testing.T) {
 	if _, err := OpenHoldout(t.Context(), w.cfg); err == nil {
 		t.Fatal("a contradicting log was accepted")
 	}
+	// The same candidates and approver, but other episodes, other survivors in
+	// the database, or an opening that nobody logged.
+	refuse := func(name, left, message string) {
+		t.Helper()
+		if err := os.WriteFile(trials, []byte(left), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := OpenHoldout(t.Context(), w.cfg); err == nil || !strings.Contains(err.Error(), message) {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	refuse("no intent", lines[0], "does not say so")
+	refuse("unfinished Stage C", lines[1], "Stage C is not finished")
+	w.exec(w.db, `UPDATE holdout_opens SET survivors_json = '["other"]'`)
+	refuse("another list", lines[0]+lines[1], "another list")
+	w.exec(w.db, `UPDATE holdout_opens SET survivors_json = '["`+planted+`"]'`)
+	w.batch(w.db, func(tx *sql.Tx) { w.signal(tx, worldStart, "extra", "discovery", true) })
+	refuse("other episodes", lines[0]+lines[1], "episodes changed")
 }
 
 func TestHoldoutRefusesASecondCopy(t *testing.T) {
@@ -1166,8 +1189,20 @@ func TestHoldoutRefusesASecondCopy(t *testing.T) {
 	if err := os.Remove(filepath.Join(w.cfg.OutDir, "results", "004d.json")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := OpenHoldout(t.Context(), copied); err == nil || !strings.Contains(err.Error(), "another copy") {
-		t.Fatalf("a second copy was opened: %v", err)
+	trials := filepath.Join(w.cfg.OutDir, "trials.jsonl")
+	log, err := os.ReadFile(trials)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// With the result line, and after a stop right behind the opening.
+	lines := strings.SplitAfter(string(log), "\n")
+	for _, left := range []string{string(log), lines[0] + lines[1]} {
+		if err := os.WriteFile(trials, []byte(left), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := OpenHoldout(t.Context(), copied); err == nil || !strings.Contains(err.Error(), "another copy") {
+			t.Fatalf("a second copy was opened: %v", err)
+		}
 	}
 	if status, err := edge.ReadHoldout(t.Context(), copied.DB); err != nil || status.Opened {
 		t.Fatalf("%+v %v", status, err)
@@ -1460,5 +1495,60 @@ func TestDriftTestPairsClusters(t *testing.T) {
 	}
 	if _, err := driftTest(trades, 2, map[int64]float64{1: 0, 2: 1}); err == nil {
 		t.Fatal("a trade without random entries was accepted")
+	}
+}
+
+// TestDiscoverFinishesTheSameRun stops the run at every point after the claim.
+func TestDiscoverFinishesTheSameRun(t *testing.T) {
+	w := newWorld(t)
+	w.discovery(1)
+	want := w.mustDiscover()
+	if n := w.count(`PRAGMA user_version`); n != discoveryDone {
+		t.Fatalf("mark %d", n)
+	}
+	result, trials, report := filepath.Join(w.cfg.OutDir, "results", "004c.json"), filepath.Join(w.cfg.OutDir, "trials.jsonl"), filepath.Join(w.cfg.OutDir, "004-report.md")
+	encoded, err := os.ReadFile(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(append([]byte(w.cfg.Commit+"\n"), encoded...))
+	claim := binary.BigEndian.Uint32(sum[:4])>>2 | 1<<30
+	for name, gone := range map[string][]string{"before the files": {trials, report, result}, "before the result": {trials, result}, "before the log line": {trials}} {
+		for _, path := range gone {
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+		}
+		w.exec(w.db, fmt.Sprintf(`PRAGMA user_version = %d`, claim))
+		other := w.cfg
+		other.Commit = strings.Repeat("c", 40)
+		if _, err := Discover(t.Context(), other); err == nil || !strings.Contains(err.Error(), "another commit") {
+			t.Fatalf("%s: another commit: %v", name, err)
+		}
+		got, err := Discover(t.Context(), w.cfg)
+		if err != nil || !reflect.DeepEqual(got, want) {
+			t.Fatalf("%s: %+v, %v", name, got, err)
+		}
+		again, err := os.ReadFile(result)
+		if err != nil || string(again) != string(encoded) {
+			t.Fatalf("%s: other result: %v", name, err)
+		}
+		if n := w.count(`PRAGMA user_version`); n != discoveryDone {
+			t.Fatalf("%s: mark %d", name, n)
+		}
+	}
+	// A run that has not finished cannot continue with other prices.
+	for _, path := range []string{trials, result} {
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w.exec(w.db, fmt.Sprintf(`PRAGMA user_version = %d`, claim))
+	w.exec(w.market, `UPDATE candles SET open_e8 = open_e8 - 100000000, low_e8 = low_e8 - 100000000`)
+	if _, err := Discover(t.Context(), w.cfg); err == nil || !strings.Contains(err.Error(), "other data") {
+		t.Fatalf("other prices: %v", err)
+	}
+	if _, err := os.Stat(result); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("a refused run wrote a result")
 	}
 }

@@ -68,18 +68,24 @@ func createEpisodes(path string) (*sql.DB, error) {
 
 // digestTables lists every table in a fixed order with its primary key. The
 // creation time of a run is metadata and stays out of the digest.
-var digestTables = []struct{ name, columns, key string }{
-	{"runs", "run_id, stage, plan_sha256, dataset_sha256, git_commit, params_json", "run_id"},
-	{"universe", "*", "symbol, from_ms"},
-	{"candidates", "*", "candidate_id"},
-	{"signals", "*", "signal_id"},
-	{"conditions", "*", "signal_id, condition_id"},
-	{"outcomes", "*", "signal_id"},
-	{"holdout_opens", "*", "id"},
+// sealed selects the rows that exist before the holdout is opened.
+var digestTables = []struct{ name, columns, key, sealed string }{
+	{"runs", "run_id, stage, plan_sha256, dataset_sha256, git_commit, params_json", "run_id", "run_id <> 3"},
+	{"universe", "*", "symbol, from_ms", "1"},
+	{"candidates", "*", "candidate_id", "1"},
+	{"signals", "*", "signal_id", "1"},
+	{"conditions", "*", "signal_id, condition_id", "1"},
+	{"outcomes", "*", "signal_id", "run_id <> 3"},
+	{"holdout_opens", "*", "id", "0"},
 }
 
 // Digest returns one SHA-256 over the content of an episode database.
-func Digest(ctx context.Context, path string) (string, error) {
+func Digest(ctx context.Context, path string) (string, error) { return digest(ctx, path, false) }
+
+// SealedDigest is the Digest that the database had before its holdout was opened.
+func SealedDigest(ctx context.Context, path string) (string, error) { return digest(ctx, path, true) }
+
+func digest(ctx context.Context, path string, sealed bool) (string, error) {
 	db, err := openReadOnly(path)
 	if err != nil {
 		return "", err
@@ -87,7 +93,11 @@ func Digest(ctx context.Context, path string) (string, error) {
 	defer db.Close()
 	sum := sha256.New()
 	for _, table := range digestTables {
-		if err := digestTable(ctx, db, sum, table.name, `SELECT `+table.columns+` FROM `+table.name+` ORDER BY `+table.key); err != nil {
+		where := "1"
+		if sealed {
+			where = table.sealed
+		}
+		if err := digestTable(ctx, db, sum, table.name, `SELECT `+table.columns+` FROM `+table.name+` WHERE `+where+` ORDER BY `+table.key); err != nil {
 			return "", fmt.Errorf("edge: digest %s: %w", table.name, err)
 		}
 	}

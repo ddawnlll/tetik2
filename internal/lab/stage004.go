@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -835,7 +836,8 @@ func (cfg StageConfig) checkPlan(ctx context.Context) (edge.Costs, error) {
 }
 
 // Discover is Stage C. It runs once per episode dataset and only after Stage B
-// has passed on the same data.
+// has passed on the same data. When it stopped after the claim, the same commit
+// can finish it, and only with the same result.
 func Discover(ctx context.Context, cfg StageConfig) (Discovery, error) {
 	costs, err := cfg.checkPlan(ctx)
 	if err != nil {
@@ -859,7 +861,12 @@ func Discover(ctx context.Context, cfg StageConfig) (Discovery, error) {
 	if err != nil {
 		return Discovery{}, err
 	}
-	if _, err := os.Stat(resultPath); len(logged) > 0 || !errors.Is(err, os.ErrNotExist) {
+	mark, err := edge.DiscoveryMark(ctx, cfg.DB)
+	if err != nil {
+		return Discovery{}, err
+	}
+	_, missing := os.Stat(resultPath)
+	if len(logged) > 0 || mark == discoveryDone || mark == 0 && !errors.Is(missing, os.ErrNotExist) {
 		return Discovery{}, errors.New("lab: discovery has already run")
 	}
 	out, err := discover(ctx, cfg, costs, digest)
@@ -870,44 +877,55 @@ func Discover(ctx context.Context, cfg StageConfig) (Discovery, error) {
 	if err != nil {
 		return Discovery{}, fmt.Errorf("lab: %w", err)
 	}
-	// Everything is on disk before the run is used up, so that a full disk
-	// cannot lose the result. Nobody is told about it before the claim.
-	files := map[string][]byte{resultPath: append(encoded, '\n'), reportPath: []byte(reportStageC(out, cfg))}
-	undo := func(err error) (Discovery, error) {
-		for path := range files {
-			if gone := os.Remove(path + ".tmp"); !errors.Is(gone, os.ErrNotExist) {
-				err = errors.Join(err, gone)
-			}
+	encoded = append(encoded, '\n')
+	// Nothing can be seen before the claim. The claim names the commit and the
+	// result, so an interrupted run cannot continue as another one.
+	sum := sha256.Sum256(append([]byte(cfg.Commit+"\n"), encoded...))
+	claim := int32(binary.BigEndian.Uint32(sum[:4])>>2 | 1<<30)
+	if mark == 0 {
+		if err := writable(trials, resultPath+".tmp", reportPath+".tmp"); err != nil {
+			return Discovery{}, err
 		}
-		return Discovery{}, err
-	}
-	for path, data := range files {
-		if err := os.WriteFile(path+".tmp", data, 0o644); err != nil {
-			return undo(fmt.Errorf("lab: %w", err))
+		if err := edge.MarkDiscovery(ctx, cfg.DB, 0, claim); err != nil {
+			return Discovery{}, err
 		}
+	} else if mark != claim {
+		return Discovery{}, errors.New("lab: discovery was started with another commit or other data, only the same run can finish it")
 	}
-	log, err := os.OpenFile(trials, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
-	if err != nil {
-		return undo(fmt.Errorf("lab: trial log: %w", err))
+	if err := errors.Join(replaceFile(reportPath, []byte(reportStageC(out, cfg))), replaceFile(resultPath, encoded)); err != nil {
+		return Discovery{}, fmt.Errorf("lab: run the same command again to finish: %w", err)
 	}
-	if err := errors.Join(log.Close(), edge.ClaimDiscovery(ctx, cfg.DB)); err != nil {
-		return undo(err)
-	}
-	stuck := func(err error) (Discovery, error) {
-		return Discovery{}, fmt.Errorf("lab: the run is used up, its complete result is in %s.tmp and %s.tmp: %w", resultPath, reportPath, err)
-	}
+	// The log line comes after the files: it marks the run as finished.
 	runner := Runner{TrialsPath: trials, GitCommit: cfg.Commit}
 	if _, err := runner.Run(ctx, "004c", driftSeed, map[string]any{"episode_digest": digest, "plan_sha256": cfg.PlanSHA256}, func(context.Context) (any, error) {
 		return map[string]any{"survivors": out.Survivors, "survivors_sha256": out.SurvivorsSHA256}, nil
 	}); err != nil {
-		return stuck(err)
+		return Discovery{}, fmt.Errorf("lab: run the same command again to finish: %w", err)
 	}
-	for path := range files {
-		if err := os.Rename(path+".tmp", path); err != nil {
-			return stuck(err)
+	return out, edge.MarkDiscovery(ctx, cfg.DB, claim, discoveryDone)
+}
+
+// discoveryDone is the mark of a finished discovery run. Claims are larger.
+const discoveryDone = 4
+
+// writable proves that files can be written, and leaves no new ones behind.
+func writable(paths ...string) error {
+	for _, path := range paths {
+		_, missing := os.Stat(path)
+		file, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+		if err != nil {
+			return fmt.Errorf("lab: %w", err)
+		}
+		if err := file.Close(); err != nil {
+			return fmt.Errorf("lab: %w", err)
+		}
+		if errors.Is(missing, os.ErrNotExist) {
+			if err := os.Remove(path); err != nil {
+				return fmt.Errorf("lab: %w", err)
+			}
 		}
 	}
-	return out, nil
+	return nil
 }
 
 func discover(ctx context.Context, cfg StageConfig, costs edge.Costs, digest string) (Discovery, error) {
@@ -1101,27 +1119,65 @@ func OpenHoldout(ctx context.Context, cfg StageConfig) (Holdout, error) {
 	if err != nil {
 		return Holdout{}, err
 	}
+	finished, err := loggedRuns(trials, "004c", c.EpisodeDigest)
+	if err != nil {
+		return Holdout{}, err
+	}
+	if len(finished) != 1 {
+		return Holdout{}, errors.New("lab: Stage C is not finished, run it again")
+	}
+	opened, err := loggedRuns(trials, "004d-open", c.EpisodeDigest)
+	if err != nil {
+		return Holdout{}, err
+	}
+	digest, err := edge.SealedDigest(ctx, cfg.DB)
+	if err != nil {
+		return Holdout{}, err
+	}
+	if digest != c.EpisodeDigest {
+		return Holdout{}, errors.New("lab: the episodes changed since Stage C")
+	}
+	database, err := databaseName(cfg)
+	if err != nil {
+		return Holdout{}, err
+	}
+	// The intent is logged before the opening. From then on only the same run
+	// on the same file can go on.
+	parameters := map[string]any{"episode_digest": c.EpisodeDigest, "survivors_sha256": hash, "approved_by": cfg.ApprovedBy, "database": database}
+	intent, intended := opened[0]
+	if intended {
+		same, err := sameJSON(intent.Parameters, parameters)
+		if err != nil {
+			return Holdout{}, err
+		}
+		if !same || intent.GitCommit != cfg.Commit {
+			return Holdout{}, errors.New("lab: the holdout of these episodes was already opened with another copy, commit, list or approver")
+		}
+	}
 	status, err := edge.ReadHoldout(ctx, cfg.DB)
 	if err != nil {
 		return Holdout{}, err
 	}
+	runner := Runner{TrialsPath: trials, GitCommit: cfg.Commit}
 	if status.Opened {
+		if !intended {
+			return Holdout{}, errors.New("lab: the holdout is open, but the trial log does not say so")
+		}
 		if !slices.Equal(status.Survivors, c.Survivors) || status.ApprovedBy != cfg.ApprovedBy {
 			return Holdout{}, errors.New("lab: the holdout was opened for another list or by somebody else")
 		}
 	} else {
 		if len(logged) > 0 {
-			return Holdout{}, errors.New("lab: the holdout of these episodes was already opened in another copy of the database")
-		}
-		digest, err := edge.Digest(ctx, cfg.DB)
-		if err != nil {
-			return Holdout{}, err
-		}
-		if digest != c.EpisodeDigest {
-			return Holdout{}, errors.New("lab: the episodes changed since Stage C")
+			return Holdout{}, errors.New("lab: the holdout has a logged result, but this database is not open")
 		}
 		if err := edge.OpenHoldout(ctx, edge.HoldoutConfig{Market: cfg.Market, DB: cfg.DB, PlanSHA256: cfg.PlanSHA256, Commit: cfg.Commit,
-			Survivors: c.Survivors, ApprovedBy: cfg.ApprovedBy, Now: time.Now()}); err != nil {
+			Survivors: c.Survivors, ApprovedBy: cfg.ApprovedBy, Now: time.Now(), Intent: func() error {
+				if intended {
+					return nil
+				}
+				_, err := runner.Run(ctx, "004d-open", 0, parameters, func(context.Context) (any, error) { return nil, nil })
+				return err
+			}}); err != nil {
 			return Holdout{}, err
 		}
 		if status, err = edge.ReadHoldout(ctx, cfg.DB); err != nil {
@@ -1145,8 +1201,6 @@ func OpenHoldout(ctx context.Context, cfg StageConfig) (Holdout, error) {
 			return Holdout{}, errors.New("lab: the trial log holds another holdout result")
 		}
 	} else {
-		runner := Runner{TrialsPath: trials, GitCommit: cfg.Commit}
-		parameters := map[string]any{"episode_digest": c.EpisodeDigest, "survivors_sha256": hash, "approved_by": cfg.ApprovedBy}
 		if _, err := runner.Run(ctx, "004d", 0, parameters, func(context.Context) (any, error) { return out.Results, nil }); err != nil {
 			return Holdout{}, err
 		}
@@ -1168,6 +1222,26 @@ func OpenHoldout(ctx context.Context, cfg StageConfig) (Holdout, error) {
 		return Holdout{}, fmt.Errorf("lab: %w", err)
 	}
 	return out, nil
+}
+
+// databaseName is the path of the database file, relative to the results.
+func databaseName(cfg StageConfig) (string, error) {
+	var paths [2]string
+	for i, path := range []string{cfg.OutDir, cfg.DB} {
+		full, err := filepath.Abs(path)
+		if err == nil {
+			full, err = filepath.EvalSymlinks(full)
+		}
+		if err != nil {
+			return "", fmt.Errorf("lab: %w", err)
+		}
+		paths[i] = full
+	}
+	name, err := filepath.Rel(paths[0], paths[1])
+	if err != nil {
+		return "", fmt.Errorf("lab: %w", err)
+	}
+	return name, nil
 }
 
 // confirm applies Stage D. A survivor with too few items stays in the family

@@ -18,6 +18,9 @@ type HoldoutConfig struct {
 	Survivors          []string
 	ApprovedBy         string
 	Now                time.Time
+	// Intent is called when nothing but the write is left. An error keeps the
+	// holdout sealed.
+	Intent func() error
 }
 
 // maxNoData is the largest share of holdout signals without a result, in
@@ -117,6 +120,11 @@ func OpenHoldout(ctx context.Context, cfg HoldoutConfig) error {
 	}
 	run := SettleConfig{DB: cfg.DB, PlanSHA256: plan, Commit: cfg.Commit, Now: cfg.Now}
 	return writeOutcomes(ctx, run, 3, data, signals, outcomes, params, func(tx *sql.Tx) error {
+		if cfg.Intent != nil {
+			if err := cfg.Intent(); err != nil {
+				return err
+			}
+		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO holdout_opens VALUES (1, ?, ?, ?)`, cfg.Now.UnixMilli(), string(survivors), cfg.ApprovedBy); err != nil {
 			return fmt.Errorf("edge: open holdout: %w", err)
 		}
@@ -145,9 +153,24 @@ func DiscoveryRun(ctx context.Context, path string) (string, Costs, error) {
 	return plan, params.Costs, nil
 }
 
-// ClaimDiscovery marks the database as used by the single discovery run. The
-// mark is outside the tables, so the digest does not change.
-func ClaimDiscovery(ctx context.Context, path string) error {
+// DiscoveryMark returns the state of the single discovery run: 0 before it, else
+// the last value of MarkDiscovery.
+func DiscoveryMark(ctx context.Context, path string) (int32, error) {
+	db, err := openReadOnly(path)
+	if err != nil {
+		return 0, err
+	}
+	defer db.Close()
+	var mark int32
+	if err := db.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&mark); err != nil {
+		return 0, fmt.Errorf("edge: read discovery mark: %w", err)
+	}
+	return mark, nil
+}
+
+// MarkDiscovery changes the mark from one value to another. The mark is outside
+// the tables, so the digest does not change.
+func MarkDiscovery(ctx context.Context, path string, from, to int32) error {
 	db, err := openWritable(path)
 	if err != nil {
 		return err
@@ -155,21 +178,21 @@ func ClaimDiscovery(ctx context.Context, path string) error {
 	defer db.Close()
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
-		return fmt.Errorf("edge: claim discovery: %w", err)
+		return fmt.Errorf("edge: mark discovery: %w", err)
 	}
 	defer tx.Rollback()
-	var mark int
+	var mark int32
 	if err := tx.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&mark); err != nil {
-		return fmt.Errorf("edge: claim discovery: %w", err)
+		return fmt.Errorf("edge: mark discovery: %w", err)
 	}
-	if mark != 0 {
+	if mark != from {
 		return errors.New("edge: discovery has already run on this database")
 	}
-	if _, err := tx.ExecContext(ctx, `PRAGMA user_version = 4`); err != nil {
-		return fmt.Errorf("edge: claim discovery: %w", err)
+	if _, err := tx.ExecContext(ctx, fmt.Sprintf(`PRAGMA user_version = %d`, to)); err != nil {
+		return fmt.Errorf("edge: mark discovery: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("edge: claim discovery: %w", err)
+		return fmt.Errorf("edge: mark discovery: %w", err)
 	}
 	return nil
 }
