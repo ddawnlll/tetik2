@@ -30,6 +30,17 @@ type paper struct {
 	ToolsMode    bool               `json:"tools_mode,omitempty"`
 	ReviewOpen   *paperReviewOpen   `json:"review_open,omitempty"`
 	ReviewOutbox *paperReviewClosed `json:"review_outbox,omitempty"`
+	Day          int64              `json:"day_utc,omitempty"`
+	RealizedDay  int64              `json:"realized_day_micro_usdt,omitempty"` // PnL minus fees since 00:00 UTC
+}
+
+const utcDayMS = 86_400_000
+
+// rollDay resets RealizedDay when at falls on a later UTC day than p.Day.
+func (p *paper) rollDay(at int64) {
+	if day := at / utcDayMS; day > p.Day {
+		p.Day, p.RealizedDay = day, 0
+	}
 }
 
 type paperReviewOpen struct {
@@ -61,7 +72,7 @@ func (p *paper) completeReview(at int64) error {
 }
 
 func (p paper) validCheckpoint(now time.Time) bool {
-	if p.Mark < 0 || p.Fees < 0 || p.LastCandle < 0 || p.LastCandle > now.UnixMilli() || p.Observed.After(now) || p.Pending != nil && p.Position != nil {
+	if p.Mark < 0 || p.Fees < 0 || p.LastCandle < 0 || p.LastCandle > now.UnixMilli() || p.Observed.After(now) || p.Day < 0 || p.Day > now.UnixMilli()/utcDayMS || p.Pending != nil && p.Position != nil {
 		return false
 	}
 	if x := p.Position; x != nil && (x.Lots == 0 || x.Lots == math.MinInt64 || x.Entry <= 0 || x.Stop <= 0 || x.Target < 0 || x.Leverage == 0 || x.Leverage > guard.MaxLeverage || x.OpenedAfter < 0 || x.OpenedAfter > now.UnixMilli()) {
@@ -144,7 +155,11 @@ func (p *paper) enter(o guard.Order, price int64, maker bool) error {
 	if err != nil {
 		return err
 	}
-	p.Wallet, p.Fees = wallet, fees
+	day, err := sum(p.RealizedDay, -fee)
+	if err != nil {
+		return err
+	}
+	p.Wallet, p.Fees, p.RealizedDay = wallet, fees, day
 	p.Position = &position{Lots: o.Direction * o.Lots, Entry: price, Stop: stop, Target: o.Target, Leverage: o.Leverage}
 	p.Fills++
 	return nil
@@ -180,7 +195,11 @@ func (p *paper) close(price, qty int64) error {
 	if err != nil {
 		return err
 	}
-	p.Wallet, p.Realized, p.Fees = wallet, real, fees
+	day, err := sum(p.RealizedDay, pnl, -fee)
+	if err != nil {
+		return err
+	}
+	p.Wallet, p.Realized, p.Fees, p.RealizedDay = wallet, real, fees, day
 	next := *pos
 	next.Lots -= qty * direction
 	if next.Lots == 0 {
@@ -199,6 +218,8 @@ func (p *paper) apply(c candle) error {
 		return nil
 	}
 	next := *p
+	next.rollDay(c.At)
+	today := next.RealizedDay
 	next.Mark = c.Close
 	if o := next.Pending; o != nil && c.At-59_999 >= next.PendingAfter && (o.Direction > 0 && c.Low < o.Entry || o.Direction < 0 && c.High > o.Entry) {
 		wallet := next.Wallet
@@ -233,6 +254,11 @@ func (p *paper) apply(c candle) error {
 				return err
 			}
 		}
+	}
+	if c.At/utcDayMS < next.Day {
+		// The day already rolled during a model call. A profit from the previous
+		// day must not offset today's losses; a loss still counts.
+		next.RealizedDay = min(next.RealizedDay, today)
 	}
 	next.LastCandle = c.At
 	*p = next

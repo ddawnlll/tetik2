@@ -160,7 +160,8 @@ func (s *shadow) paperTool(ctx context.Context, call llm.ToolCall) (any, error) 
 		p := *next.Position
 		next.Position = &p
 	}
-	account := guard.Account{Balance: next.Wallet, Realized: next.Realized}
+	next.rollDay(s.now().UnixMilli())
+	account := guard.Account{Balance: next.Wallet, Realized: next.RealizedDay}
 	if next.Position != nil {
 		account.Position, account.Entry = next.Position.Lots, next.Position.Entry
 	}
