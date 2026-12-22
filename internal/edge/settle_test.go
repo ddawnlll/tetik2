@@ -1,11 +1,15 @@
 package edge
 
 import (
+	"database/sql"
 	"fmt"
+	"math"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -182,6 +186,18 @@ func TestSettleOverlap(t *testing.T) {
 	}
 	if got := fmt.Sprint(settleAll(t, []Signal{at(0), late}, settleBars(path))); got != "[filled overlap]" {
 		t.Errorf("late signal: %s", got)
+	}
+	// A trade that runs into a hole has no result, but it was open. Its end is
+	// unknown, so it blocks until its latest possible exit.
+	quietHole := [][]float64{{101, 101, 99, 100}, {100, 101, 99.5, 100, 36}, nil, {100, 101, 99, 100, 800}}
+	if got := fmt.Sprint(settleAll(t, []Signal{at(0), at(12), at(200), at(288)}, settleBars(quietHole))); got != "[no_data overlap overlap filled]" {
+		t.Errorf("a trade with a hole: %s", got)
+	}
+	// An order that had not filled before the hole blocks nothing.
+	unfilled := at(0)
+	unfilled.Entry, unfilled.Stop = e8(90), e8(88)
+	if got := fmt.Sprint(settleAll(t, []Signal{unfilled, at(40)}, settleBars(quietHole))); got != "[no_data filled]" {
+		t.Errorf("an unfilled order with a hole: %s", got)
 	}
 	// A time exit is at the open of its bar, so a signal at that moment is free.
 	quiet := settleBars([][]float64{{101, 101, 99, 100}, {100, 101, 99.5, 100, 800}})
@@ -497,5 +513,308 @@ func TestSettleReport(t *testing.T) {
 	}
 	if !reflect.DeepEqual(read(dir), read(again)) {
 		t.Fatal("the sample is not fixed")
+	}
+}
+
+func execMarket(t *testing.T, path string, queries ...string) {
+	t.Helper()
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	for _, query := range queries {
+		if _, err := db.Exec(query); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// TestSettleStoresWhatSettleReturns repeats every stored result with the raw
+// candles and rates of the market and the documented costs.
+func TestSettleStoresWhatSettleReturns(t *testing.T) {
+	t.Parallel()
+	cfg := settleConfig(t)
+	cfg.Fees = Fees{MakerBPS: 2, TakerBPS: 5}
+	// Some rates are missing. Impossible candles far away must not be read.
+	execMarket(t, cfg.Market, "DELETE FROM funding WHERE symbol = 'AAAUSDT' AND funding_ms / 28800000 % 5 = 0",
+		"INSERT INTO candles SELECT symbol, interval, open_ms + 200*86400000, close_ms + 200*86400000, 5, 1, 9, 5, 0, 0, 0, 0, 0 FROM candles WHERE interval = '5m' AND open_ms % 86400000 = 0")
+	if err := SettleAll(t.Context(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	m, err := openMarket(cfg.Market)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.db.Close()
+	db, err := openReadOnly(cfg.DB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	signals, err := armedDiscovery(t.Context(), db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bars, funding := map[string][]Bar{}, map[string][]Funding{}
+	seen := map[string]int{}
+	for _, s := range signals {
+		if bars[s.Symbol] == nil {
+			if bars[s.Symbol], err = m.bars(t.Context(), s.Symbol, "5m", m5MS, 0, ms(t, "2025-07-26T00:00:00Z")); err != nil {
+				t.Fatal(err)
+			}
+			if funding[s.Symbol], err = m.settled(t.Context(), s.Symbol, 0, holdoutStartMS); err != nil {
+				t.Fatal(err)
+			}
+		}
+		want, err := Settle(s.Signal, bars[s.Symbol], funding[s.Symbol], testCosts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var fill, reason string
+		got := Outcome{}
+		if err := db.QueryRow(`SELECT fill, COALESCE(opened_ms,0), COALESCE(closed_ms,0), COALESCE(exit_e8,0), COALESCE(exit_reason,''), COALESCE(gross_r_ppm,0), COALESCE(fee_r_ppm,0),
+			COALESCE(slip_r_ppm,0), COALESCE(funding_r_ppm,0), COALESCE(mae_r_ppm,0), COALESCE(mfe_r_ppm,0) FROM outcomes WHERE signal_id = ?`, s.id).
+			Scan(&fill, &got.OpenedMS, &got.ClosedMS, &got.Exit, &reason, &got.GrossPPM, &got.FeePPM, &got.SlipPPM, &got.FundingPPM, &got.MAEPPM, &got.MFEPPM); err != nil {
+			t.Fatal(err)
+		}
+		got.Fill, got.ExitReason = fill, reason
+		if fill == "overlap" {
+			seen["overlap"]++
+			continue
+		}
+		if want.Fill == "filled" && !fundingKnown(funding[s.Symbol], want.OpenedMS, want.ClosedMS) {
+			seen["unknown funding"]++
+			want = Outcome{Fill: "no_data"}
+		}
+		seen[want.Fill]++
+		seen[s.Symbol+" "+want.ExitReason]++
+		if got != want {
+			t.Errorf("%s %s: stored %+v, want %+v", s.Symbol, minuteOf(s.DecisionMS), got, want)
+		}
+	}
+	var params string
+	if err := db.QueryRow(`SELECT params_json FROM runs WHERE stage = 'settle'`).Scan(&params); err != nil {
+		t.Fatal(err)
+	}
+	if seen["filled"] < 10 || seen["unknown funding"] == 0 || seen["BTCUSDT stop"] == 0 || seen["AAAUSDT stop"] == 0 || !strings.Contains(params, fmt.Sprintf(`"trades_with_unknown_funding":%d`, seen["unknown funding"])) {
+		t.Fatalf("the fixture is too weak: %v, %s", seen, params)
+	}
+}
+
+func TestSettleRefusesOtherInputs(t *testing.T) {
+	t.Parallel()
+	cfg := settleConfig(t)
+	refuse := func(name string, c SettleConfig) {
+		t.Helper()
+		if err := SettleAll(t.Context(), c); err == nil {
+			t.Fatalf("%s was accepted", name)
+		}
+	}
+	other := cfg
+	other.PlanSHA256 = strings.Repeat("c", 64)
+	refuse("another plan", other)
+	other = cfg
+	other.Fees.TakerBPS++
+	refuse("another fee", other)
+	db, err := openReadOnly(cfg.DB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signals, err := armedDiscovery(t.Context(), db)
+	db.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := signals[len(signals)/2]
+	execMarket(t, cfg.Market, fmt.Sprintf("UPDATE candles SET high_e8 = low_e8 - 1 WHERE symbol = '%s' AND interval = '5m' AND open_ms = %d", s.Symbol, s.DecisionMS))
+	refuse("an impossible candle", cfg)
+}
+
+func TestSettleIgnoresOtherSplits(t *testing.T) {
+	t.Parallel()
+	cfg := settleConfig(t)
+	db, err := openWritable(cfg.DB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO signals SELECT 1000000 + signal_id, run_id, symbol, setup_id, timeframe, side, decision_ms + 1, expires_ms, cluster_key, 'embargo', entry_e8, stop_e8, target_e8, atr_e8, status, reject_reason, evidence_json FROM signals WHERE status = 'armed'`); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	if err := SettleAll(t.Context(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	if db, err = openReadOnly(cfg.DB); err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var n int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM outcomes WHERE signal_id > 1000000`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("%d outcomes outside discovery, %v", n, err)
+	}
+}
+
+func TestSettleTruncationReportsDifferences(t *testing.T) {
+	t.Parallel()
+	cfg := settleConfig(t)
+	// Candles of the holdout are impossible, so reading one is an error.
+	execMarket(t, cfg.Market, fmt.Sprintf("INSERT INTO candles SELECT symbol, interval, %d, %d, 5, 1, 9, 5, 0, 0, 0, 0, 0 FROM candles WHERE interval = '5m' GROUP BY symbol", holdoutStartMS, holdoutStartMS+m5MS-1))
+	db, err := openWritable(cfg.DB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for _, query := range []string{"DROP TRIGGER signals_immutable", "UPDATE signals SET target_e8 = target_e8 + 1 WHERE side = 'long'", "UPDATE universe SET to_ms = 1790000000000"} {
+		if _, err := db.Exec(query); err != nil {
+			t.Fatal(err)
+		}
+	}
+	checked, failed, err := VerifyTruncation(t.Context(), cfg.Market, cfg.DB, 30)
+	if err != nil || checked != 30 || len(failed) == 0 || len(failed) == checked {
+		t.Fatalf("%d checked, %d different, %v", checked, len(failed), err)
+	}
+}
+
+// TestSettleChartsShowNothingLater changes every candle from a decision on. The
+// chart of that signal must stay the same.
+func TestSettleChartsShowNothingLater(t *testing.T) {
+	t.Parallel()
+	cfg := settleConfig(t)
+	db, err := openReadOnly(cfg.DB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signals, err := armedDiscovery(t.Context(), db)
+	db.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := signals[len(signals)/2].Signal
+	draw := func() string {
+		t.Helper()
+		m, err := openMarket(cfg.Market)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer m.db.Close()
+		chart, err := reviewChart(t.Context(), m, s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return chart
+	}
+	before := draw()
+	execMarket(t, cfg.Market, fmt.Sprintf("UPDATE candles SET high_e8 = 9 * high_e8, close_e8 = 9 * close_e8 WHERE open_ms >= %d", s.DecisionMS))
+	if draw() != before {
+		t.Fatal("the chart shows prices after the decision")
+	}
+	execMarket(t, cfg.Market, fmt.Sprintf("UPDATE candles SET high_e8 = 9 * high_e8 WHERE interval = '5m' AND open_ms = %d", s.DecisionMS-m5MS))
+	if draw() == before {
+		t.Fatal("the chart misses the last bar before the decision")
+	}
+}
+
+// TestSettleChartGeometry reads the drawn positions back as prices.
+func TestSettleChartGeometry(t *testing.T) {
+	const step = hourMS
+	bars := buildBars([][]float64{{100, 101, 99, 100}, {100, 102, 98, 101}, {101, 103, 97, 102}, {102, 104, 100, 103}, {103, 109, 102.5, 108}, {108, 111, 106, 110}}, settleStart-6*step, step)
+	e := evidence{FVGMS: bars[5].OpenMS, PoolMS: []int64{bars[0].OpenMS, bars[1].OpenMS}, SweepMS: bars[2].OpenMS, Target: "equal_pool", TargetMS: []int64{bars[3].OpenMS, bars[4].OpenMS}}
+	for _, side := range []string{"long", "short"} {
+		s := Signal{Symbol: "XUSDT", Setup: setupSweep, Timeframe: "1h", Side: side, DecisionMS: settleStart, Entry: e8(105), Stop: e8(96), Target: e8(115)}
+		shown, around := bars, e8(210)
+		if side == "short" {
+			shown = mirrorBars(bars, around)
+			s.Entry, s.Stop, s.Target = around-s.Entry, around-s.Stop, around-s.Target
+		}
+		svg := drawChart(s, e, shown, step)
+		number := func(pattern string, group int) float64 {
+			t.Helper()
+			match := regexp.MustCompile(pattern).FindAllStringSubmatch(svg, -1)
+			if len(match) != 1 {
+				t.Fatalf("%s: %d matches of %s in\n%s", side, len(match), pattern, svg)
+			}
+			v, err := strconv.ParseFloat(match[0][group], 64)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return v
+		}
+		line := func(colour string) float64 {
+			return number(`<line [^>]*y1="([0-9.]+)" y2="[0-9.]+" stroke="`+colour+`" stroke-width="2"/>`, 1)
+		}
+		// Two known prices give the scale: stop and target are the extremes.
+		target, stop := line("#008a17"), line("#dc3c3d")
+		price := func(y float64) float64 {
+			return float64(s.Target)/1e8 + (y-target)/(stop-target)*float64(s.Stop-s.Target)/1e8
+		}
+		view := func(v float64) float64 { // in the prices of the long case
+			if side == "short" {
+				return 210 - v
+			}
+			return v
+		}
+		near := func(name string, y, want float64) {
+			t.Helper()
+			if got := view(price(y)); math.Abs(got-want) > 0.03 {
+				t.Errorf("%s: %s is drawn at %.2f, want %.2f", side, name, got, want)
+			}
+		}
+		near("entry", line("#257de0"), 105)
+		// The gap is between the high of bar 3 and the low of bar 5.
+		y, height := number(`<rect x="[0-9.]+" y="([0-9.]+)" width="[0-9.]+" height="([0-9.]+)" fill="#257de0"`, 1), number(`<rect x="[0-9.]+" y="([0-9.]+)" width="[0-9.]+" height="([0-9.]+)" fill="#257de0"`, 2)
+		near("one edge of the gap", y+(map[string]float64{"long": 0, "short": height})[side], 106)
+		near("the other edge of the gap", y+(map[string]float64{"long": height, "short": 0})[side], 104)
+		pools := regexp.MustCompile(`<line [^>]*y1="([0-9.]+)" y2="[0-9.]+" stroke="#f47230"`).FindAllStringSubmatch(svg, -1)
+		if len(pools) != 2 {
+			t.Fatalf("%s: %d pool lines", side, len(pools))
+		}
+		for i, want := range []float64{98, 109} { // lows of bars 0 and 1, highs of bars 3 and 4
+			at, err := strconv.ParseFloat(pools[i][1], 64)
+			if err != nil {
+				t.Fatal(err)
+			}
+			near([]string{"pool", "target pool"}[i], at, want)
+		}
+		// Labels lie on top of the candles.
+		if strings.LastIndex(svg, `stroke="#666666"/>`) > strings.Index(svg, ">FVG<") {
+			t.Errorf("%s: candles hide the FVG label", side)
+		}
+	}
+}
+
+func TestSettleFundingIntervals(t *testing.T) {
+	at := func(hours ...int64) (out []Funding) {
+		for _, h := range hours {
+			out = append(out, Funding{AtMS: h * hourMS})
+		}
+		return out
+	}
+	for _, c := range []struct {
+		name    string
+		settled []Funding
+		want    bool
+	}{
+		{"every 8 hours", at(0, 8, 16, 24, 32, 40), true},
+		{"every 4 hours", at(8, 12, 16, 20, 24, 28, 32), true},
+		{"one of the 4 hour rates is missing", at(8, 12, 16, 24, 28, 32), false},
+		{"one of the 8 hour rates is missing", at(0, 8, 24, 32), false},
+		{"changes from 8 to 4 hours", at(0, 8, 16, 20, 24, 28), true},
+		{"changes from 4 to 8 hours", at(8, 12, 16, 24, 32), true},
+		{"hourly", at(15, 16, 17, 18, 19, 20, 21, 22, 23, 24), true},
+		{"hourly with a hole", at(15, 16, 17, 18, 20, 21, 22, 23, 24), false},
+	} {
+		if got := fundingKnown(c.settled, 17*hourMS, 21*hourMS); got != c.want {
+			t.Errorf("%s: %v", c.name, got)
+		}
+	}
+}
+
+func TestSettleTruncationStaysInDiscovery(t *testing.T) {
+	october, year := utc(2025, 10, 1), utc(2026, 10, 1)
+	got := discoverySpans([]span{{october, holdoutStartMS + 31*dayMS}, {year, year + 90*dayMS}})
+	if len(got) != 1 || got[0].from >= october || got[0].to != embargoStartMS {
+		t.Fatalf("%+v", got)
 	}
 }
