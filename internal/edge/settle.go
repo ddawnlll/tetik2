@@ -80,22 +80,33 @@ func ratio(a, b, d int64, up bool) (int64, error) {
 // MAE and MFE leave out what is ambiguous in the good direction: the favourable
 // side of the fill bar and of a stop bar.
 func Settle(s Signal, m5 []Bar, funding []Funding, c Costs) (Outcome, error) {
+	out, _, err := settle(s, m5, funding, c)
+	return out, err
+}
+
+// position is the time in which a trade may be open. from is -1 when the entry
+// is not known to have filled.
+type position struct{ from, to int64 }
+
+func settle(s Signal, m5 []Bar, funding []Funding, c Costs) (Outcome, position, error) {
+	none := position{from: -1}
+	fail := func(err error) (Outcome, position, error) { return Outcome{}, none, err }
 	step, err := setupStep(s.Timeframe)
 	if err != nil {
-		return Outcome{}, err
+		return fail(err)
 	}
 	side := slices.Index(sideNames[:], s.Side)
 	if side < 0 {
-		return Outcome{}, fmt.Errorf("edge: unknown side %q", s.Side)
+		return fail(fmt.Errorf("edge: unknown side %q", s.Side))
 	}
 	if min(c.MakerBPS, c.TakerBPS, c.SlipBTCBPS, c.SlipAltBPS) < 0 || max(c.MakerBPS, c.TakerBPS, c.SlipBTCBPS, c.SlipAltBPS) > maxFeeBPS {
-		return Outcome{}, errors.New("edge: costs out of range")
+		return fail(errors.New("edge: costs out of range"))
 	}
 	sign := signs[side]
 	entry, stop, target := sign*s.Entry, sign*s.Stop, sign*s.Target
 	risk := entry - stop
 	if s.RejectReason != "" || min(s.Entry, s.Stop, s.Target) <= 0 || max(s.Entry, s.Stop, s.Target) > maxPrice || risk <= 0 || target <= entry || s.ExpiresMS <= s.DecisionMS {
-		return Outcome{}, fmt.Errorf("edge: %s %d cannot be settled", s.Symbol, s.DecisionMS)
+		return fail(fmt.Errorf("edge: %s %d cannot be settled", s.Symbol, s.DecisionMS))
 	}
 
 	start, _ := slices.BinarySearchFunc(m5, s.DecisionMS, func(b Bar, at int64) int { return cmp.Compare(b.OpenMS, at) })
@@ -104,7 +115,7 @@ func Settle(s Signal, m5 []Bar, funding []Funding, c Costs) (Outcome, error) {
 	exit, reason := int64(0), ""
 	for _, raw := range m5[start:] {
 		if opened < 0 && next >= s.ExpiresMS {
-			return Outcome{Fill: "expired"}, nil
+			return Outcome{Fill: "expired"}, none, nil
 		}
 		if raw.OpenMS != next {
 			break
@@ -134,12 +145,24 @@ func Settle(s Signal, m5 []Bar, funding []Funding, c Costs) (Outcome, error) {
 			continue
 		}
 		worst, best = min(worst, exit), max(best, exit)
-		return cost(s, c, funding, outcomePath{opened, raw.OpenMS, entry, exit, worst, best, risk, sign, reason})
+		out, err := cost(s, c, funding, outcomePath{opened, raw.OpenMS, entry, exit, worst, best, risk, sign, reason})
+		// The time inside a bar is unknown, so a stop or target keeps the trade
+		// open until the end of its bar.
+		held := position{opened, raw.CloseMS}
+		if reason == "time" {
+			held.to = raw.OpenMS
+		}
+		return out, held, err
 	}
-	if opened < 0 && next >= s.ExpiresMS {
-		return Outcome{Fill: "expired"}, nil
+	if opened < 0 {
+		if next >= s.ExpiresMS {
+			return Outcome{Fill: "expired"}, none, nil
+		}
+		return Outcome{Fill: "no_data"}, none, nil
 	}
-	return Outcome{Fill: "no_data"}, nil
+	// The trade was open when the data ended. Its exit is unknown, so it may be
+	// open until the time exit.
+	return Outcome{Fill: "no_data"}, position{opened, opened + timeExitBars*step}, nil
 }
 
 // outcomePath is a finished trade in the side's view.
@@ -180,12 +203,19 @@ func cost(s Signal, c Costs, funding []Funding, p outcomePath) (Outcome, error) 
 func settledAt(f Funding) int64 { return f.AtMS / minuteMS * minuteMS }
 
 // fundingKnown reports whether no settlement can be missing between opened and
-// closed: the rates around the trade are never more than eight hours apart.
+// closed: the rates around the trade are never more than eight hours apart, and
+// none of these steps is longer than both the step before and after it.
 func fundingKnown(settled []Funding, opened, closed int64) bool {
 	previous := int64(-1)
-	for _, f := range settled {
+	for i, f := range settled {
 		at := settledAt(f)
 		if at > opened && (previous < 0 || at-previous > fundingStepMS) {
+			return false
+		}
+		// A step longer than both of its neighbours has lost a settlement. When a
+		// contract changes its interval, one neighbour is as long.
+		if at > opened && i >= 2 && i+1 < len(settled) &&
+			at-previous > previous-settledAt(settled[i-2]) && at-previous > settledAt(settled[i+1])-at {
 			return false
 		}
 		if at > closed {
@@ -198,41 +228,36 @@ func fundingKnown(settled []Funding, opened, closed int64) bool {
 
 // settleGroup settles all armed signals of one symbol, setup and timeframe,
 // given in decision order. An entry that fills earlier blocks a later one, so
-// overlap is decided in the order of the fills, not of the decisions.
+// overlap is decided in the order of the fills, not of the decisions. A trade
+// that runs into missing data has no result, but it blocks like any other.
 func settleGroup(signals []Signal, m5 []Bar, funding []Funding, c Costs) ([]Outcome, error) {
-	out := make([]Outcome, len(signals))
-	var filled []int
+	out, held := make([]Outcome, len(signals)), make([]position, len(signals))
+	var opened []int
 	for i, s := range signals {
 		var err error
-		if out[i], err = Settle(s, m5, funding, c); err != nil {
+		if out[i], held[i], err = settle(s, m5, funding, c); err != nil {
 			return nil, err
 		}
-		if out[i].Fill == "filled" {
-			filled = append(filled, i)
+		if held[i].from >= 0 {
+			opened = append(opened, i)
 		}
 	}
-	slices.SortStableFunc(filled, func(a, b int) int { return cmp.Compare(out[a].OpenedMS, out[b].OpenedMS) })
-	var trades []Outcome
-	// The time inside a bar is unknown, so a stop or target keeps the trade open
-	// until the end of its bar.
+	slices.SortStableFunc(opened, func(a, b int) int { return cmp.Compare(held[a].from, held[b].from) })
+	var trades []position
 	openAt := func(at int64, filling bool) bool {
-		return slices.ContainsFunc(trades, func(t Outcome) bool {
-			end := t.ClosedMS
-			if t.ExitReason != "time" {
-				end += m5MS
-			}
-			return at < end && (at > t.OpenedMS || filling && at == t.OpenedMS)
+		return slices.ContainsFunc(trades, func(p position) bool {
+			return at < p.to && (at > p.from || filling && at == p.from)
 		})
 	}
-	for _, i := range filled {
-		if openAt(signals[i].DecisionMS, false) || openAt(out[i].OpenedMS, true) {
+	for _, i := range opened {
+		if openAt(signals[i].DecisionMS, false) || openAt(held[i].from, true) {
 			out[i] = Outcome{Fill: "overlap"}
 			continue
 		}
-		trades = append(trades, out[i])
+		trades = append(trades, held[i])
 	}
 	for i, s := range signals {
-		if out[i].Fill != "filled" && openAt(s.DecisionMS, false) {
+		if held[i].from < 0 && openAt(s.DecisionMS, false) {
 			out[i] = Outcome{Fill: "overlap"}
 		}
 	}
@@ -391,6 +416,21 @@ func readyToSettle(ctx context.Context, cfg SettleConfig) ([]storedSignal, error
 		return nil, errors.New("edge: this database is already settled")
 	}
 	return armedSignals(ctx, db, "discovery")
+}
+
+// SettledRun returns the plan hash of the settle run, or an error when the
+// database has none.
+func SettledRun(ctx context.Context, path string) (string, error) {
+	db, err := openReadOnly(path)
+	if err != nil {
+		return "", err
+	}
+	defer db.Close()
+	var plan string
+	if err := db.QueryRowContext(ctx, `SELECT plan_sha256 FROM runs WHERE stage = 'settle'`).Scan(&plan); err != nil {
+		return "", fmt.Errorf("edge: no settle run in this database: %w", err)
+	}
+	return plan, nil
 }
 
 // writeOutcomes stores one settle run in one transaction. before runs first in

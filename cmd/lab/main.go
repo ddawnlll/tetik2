@@ -125,6 +125,18 @@ func episodes(args []string) error {
 		if args[0] == "plan" {
 			return edge.Plan(ctx, edge.PlanConfig{Market: *market, DB: *db, PlanSHA256: hash, Commit: *commit, Now: time.Now(), Fees: rates})
 		}
+		if *compare != "" {
+			if err := otherBuild(*db, *compare); err != nil {
+				return err
+			}
+		}
+		if settled, err := edge.SettledRun(ctx, *db); err == nil {
+			if settled != hash || *split != "discovery" {
+				return errors.New("this database is already settled, for another plan or split")
+			}
+			fmt.Println("already settled, checking the gates and writing the report again")
+			return stageA(ctx, *market, *db, *compare, *out, *review)
+		}
 		if err := edge.SettleAll(ctx, edge.SettleConfig{Market: *market, DB: *db, Split: *split, PlanSHA256: hash, Commit: *commit, Now: time.Now(), Fees: rates}); err != nil {
 			return err
 		}
@@ -153,7 +165,24 @@ func episodes(args []string) error {
 	return errors.New("usage: " + episodesUsage)
 }
 
-// stageA checks the gates of a settled database and writes the report.
+// otherBuild refuses to compare a database with itself.
+func otherBuild(db, compare string) error {
+	first, err := os.Stat(db)
+	if err != nil {
+		return err
+	}
+	second, err := os.Stat(compare)
+	if err != nil {
+		return err
+	}
+	if os.SameFile(first, second) {
+		return errors.New("--compare needs a second database, not the same file")
+	}
+	return nil
+}
+
+// stageA checks the gates of a settled database and writes the report. A failed
+// gate is in the report and is also an error.
 func stageA(ctx context.Context, market, db, compare, out, review string) error {
 	gates := edge.StageAGates{SameDigest: "not checked"}
 	if compare != "" {
@@ -181,7 +210,13 @@ func stageA(ctx context.Context, market, db, compare, out, review string) error 
 	if err := edge.WriteStageA(ctx, db, gates, &report); err != nil {
 		return err
 	}
-	return os.WriteFile(out, []byte(report.String()), 0o644)
+	if err := os.WriteFile(out, []byte(report.String()), 0o644); err != nil {
+		return err
+	}
+	if gates.SameDigest == "NO" || len(gates.TruncationFailed) > 0 {
+		return errors.New("a Stage A gate failed, see " + out)
+	}
+	return nil
 }
 
 func defaultCommit(commit *string) error {
@@ -224,6 +259,9 @@ func edgeStages(args []string) error {
 			return err
 		}
 		fmt.Printf("Stage B verdict: %s (%d of %d rotations, digest %s)\n", result.Verdict, result.FalseAlarms, result.Rotations, result.Digest)
+		if result.Verdict != "PASS" {
+			return errors.New("Stage B failed, so the experiment stops here")
+		}
 		return nil
 	}
 

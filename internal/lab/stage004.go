@@ -296,9 +296,16 @@ func loadEpisodes(ctx context.Context, path, split string) (map[string][]episode
 	}
 	defer db.Close()
 	db.SetMaxOpenConns(1)
+	var missing int
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM signals LEFT JOIN outcomes USING (signal_id) WHERE status = 'armed' AND split = ? AND fill IS NULL`, split).Scan(&missing); err != nil {
+		return nil, fmt.Errorf("lab: read episodes: %w", err)
+	}
+	if missing > 0 {
+		return nil, fmt.Errorf("lab: %d %s signals have no outcome; run `lab episodes settle` first", missing, split)
+	}
 	rows, err := db.QueryContext(ctx, `SELECT s.signal_id, s.setup_id || '|' || s.timeframe, s.decision_ms, s.symbol, s.cluster_key, s.timeframe, s.side,
-			s.entry_e8, s.stop_e8, s.target_e8, o.opened_ms, o.net_r_ppm, o.slip_r_ppm, c.condition_id, c.value
-		FROM signals s JOIN outcomes o USING (signal_id) JOIN conditions c USING (signal_id)
+			s.entry_e8, s.stop_e8, s.target_e8, o.opened_ms, o.net_r_ppm, o.slip_r_ppm, COALESCE(c.condition_id, ''), c.value
+		FROM signals s JOIN outcomes o USING (signal_id) LEFT JOIN conditions c USING (signal_id)
 		WHERE o.fill = 'filled' AND s.split = ? ORDER BY s.decision_ms, s.symbol, s.signal_id`, split)
 	if err != nil {
 		return nil, fmt.Errorf("lab: read episodes: %w", err)
@@ -422,6 +429,11 @@ func calibrate(ctx context.Context, groups map[string][]Trade, episodeDigest str
 	if err := errors.Join(errs...); err != nil {
 		return Calibration{}, err
 	}
+	return summarize(groups, episodeDigest, results)
+}
+
+// summarize adds the seeds up and applies the gate.
+func summarize(groups map[string][]Trade, episodeDigest string, results []SeedResult) (Calibration, error) {
 	out := Calibration{EpisodeDigest: episodeDigest, Trades: map[string]int{}, Seeds: results, Verdict: "FAIL"}
 	for key, trades := range groups {
 		out.Trades[key] = len(trades)
@@ -438,6 +450,9 @@ func calibrate(ctx context.Context, groups map[string][]Trade, episodeDigest str
 		out.Rotations += r.Rotations
 		out.FalseAlarms += r.FalseAlarms
 		out.FalsePerTrade += r.FalsePerTrade
+	}
+	if out.Detection[0].Trials == 0 {
+		return Calibration{}, errors.New("lab: no candidate has enough items in any rotation, so R3 cannot be tested")
 	}
 	out.WilsonLow, out.WilsonHigh = Wilson95(out.FalseAlarms, out.Rotations)
 	if calibrationGatePass(out.FalseAlarms, out.Rotations) {
@@ -463,6 +478,13 @@ func Calibrate(ctx context.Context, cfg CalibrateConfig) (Calibration, error) {
 	if err != nil {
 		return Calibration{}, err
 	}
+	trials := filepath.Join(cfg.OutDir, "trials.jsonl")
+	if used, err := alreadyRun(trials, experiment004, episodes); err != nil || used {
+		return Calibration{}, cmp.Or(err, errors.New("lab: Stage B has already run on these episodes"))
+	}
+	if info, err := os.Stat(filepath.Join(cfg.OutDir, "results")); err != nil || !info.IsDir() {
+		return Calibration{}, fmt.Errorf("lab: %s has no results directory", cfg.OutDir)
+	}
 	first, err := calibrate(ctx, groups, episodes, rotations, cfg.Workers)
 	if err != nil {
 		return Calibration{}, err
@@ -474,6 +496,14 @@ func Calibrate(ctx context.Context, cfg CalibrateConfig) (Calibration, error) {
 	if first.Digest != second.Digest {
 		return Calibration{}, fmt.Errorf("lab: two runs differ: %s and %s", first.Digest, second.Digest)
 	}
+	// The log comes first, so that no verdict is published without it.
+	runner := Runner{TrialsPath: trials, GitCommit: cfg.Commit}
+	for _, seed := range first.Seeds {
+		parameters := map[string]any{"rotations": seed.Rotations, "episode_digest": episodes, "verdict": first.Verdict}
+		if _, err := runner.Run(ctx, experiment004, seed.Seed, parameters, func(context.Context) (any, error) { return seed, nil }); err != nil {
+			return Calibration{}, err
+		}
+	}
 	encoded, err := json.MarshalIndent(first, "", "  ")
 	if err != nil {
 		return Calibration{}, fmt.Errorf("lab: %w", err)
@@ -484,14 +514,29 @@ func Calibrate(ctx context.Context, cfg CalibrateConfig) (Calibration, error) {
 	if err := os.WriteFile(filepath.Join(cfg.OutDir, "004-stage-b.md"), []byte(reportStageB(first, second.Digest, cfg)), 0o644); err != nil {
 		return Calibration{}, fmt.Errorf("lab: %w", err)
 	}
-	runner := Runner{TrialsPath: filepath.Join(cfg.OutDir, "trials.jsonl"), GitCommit: cfg.Commit}
-	for _, seed := range first.Seeds {
-		parameters := map[string]any{"rotations": seed.Rotations, "episode_digest": episodes, "verdict": first.Verdict}
-		if _, err := runner.Run(ctx, experiment004, seed.Seed, parameters, func(context.Context) (any, error) { return seed, nil }); err != nil {
-			return Calibration{}, err
+	return first, nil
+}
+
+// alreadyRun looks in the append-only trial log for a run of the experiment on
+// the same episodes.
+func alreadyRun(trials, experiment, digest string) (bool, error) {
+	raw, err := os.ReadFile(trials)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("lab: %w", err)
+	}
+	for line := range strings.Lines(string(raw)) {
+		var trial TrialRecord
+		if err := json.Unmarshal([]byte(line), &trial); err != nil {
+			return false, fmt.Errorf("lab: trial log: %w", err)
+		}
+		if trial.ExperimentID == experiment && trial.Parameters["episode_digest"] == digest {
+			return true, nil
 		}
 	}
-	return first, nil
+	return false, nil
 }
 
 func reportStageB(r Calibration, second string, cfg CalibrateConfig) string {
@@ -519,7 +564,7 @@ Rotated labels only. The real labels were not evaluated. A FAIL stops the experi
 
 ## Gate
 
-Share of rotations with at least one R3 promotion. PASS needs a lower bound of at most 0.05 and an upper bound of at most 0.065. Rotations reuse the same trades, so the interval is approximate.
+Share of rotations with at least one R3 promotion. PASS needs a lower bound of at most 0.05 and an upper bound of at most 0.065. Rotations reuse the same trades, so the interval is approximate. The rate can also be a little too low, because a rotation moves labels across the edges of days.
 
 %s
 
@@ -645,28 +690,6 @@ func checkStageB(dir, digest string) error {
 	return nil
 }
 
-// alreadyDiscovered looks for an earlier discovery run on the same episodes in
-// the append-only trial log, also when it used another copy of the database.
-func alreadyDiscovered(dir, digest string) (bool, error) {
-	raw, err := os.ReadFile(filepath.Join(dir, "trials.jsonl"))
-	if errors.Is(err, os.ErrNotExist) {
-		return false, nil
-	}
-	if err != nil {
-		return false, fmt.Errorf("lab: %w", err)
-	}
-	for line := range strings.Lines(string(raw)) {
-		var trial TrialRecord
-		if err := json.Unmarshal([]byte(line), &trial); err != nil {
-			return false, fmt.Errorf("lab: trial log: %w", err)
-		}
-		if trial.ExperimentID == "004c" && trial.Parameters["episode_digest"] == digest {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
 // driftTest compares the in-condition trades of one candidate with their random
 // entries: one difference of means per cluster, one-sided, against zero.
 func driftTest(trades []episode, condition int, controls map[int64]float64) (testResult, error) {
@@ -703,7 +726,7 @@ func driftTest(trades []episode, condition int, controls map[int64]float64) (tes
 }
 
 func (cfg StageConfig) checkPlan(ctx context.Context) (edge.Costs, error) {
-	plan, costs, err := edge.SettledRun(ctx, cfg.DB)
+	plan, costs, err := edge.DiscoveryRun(ctx, cfg.DB)
 	if err != nil {
 		return costs, err
 	}
@@ -728,26 +751,27 @@ func Discover(ctx context.Context, cfg StageConfig) (Discovery, error) {
 		return Discovery{}, err
 	}
 	resultPath := filepath.Join(cfg.OutDir, "results", "004c.json")
-	used, err := alreadyDiscovered(cfg.OutDir, digest)
+	trials := filepath.Join(cfg.OutDir, "trials.jsonl")
+	used, err := alreadyRun(trials, "004c", digest)
 	if err != nil {
 		return Discovery{}, err
 	}
 	if _, err := os.Stat(resultPath); used || !errors.Is(err, os.ErrNotExist) {
 		return Discovery{}, errors.New("lab: discovery has already run")
 	}
-	// From here on the run counts, even when it fails before the report.
+	out, err := discover(ctx, cfg, costs, digest)
+	if err != nil {
+		return Discovery{}, err
+	}
+	// The run is used up before anybody can see a result. An error above shows
+	// nothing, so it does not count.
 	if err := edge.ClaimDiscovery(ctx, cfg.DB); err != nil {
 		return Discovery{}, err
 	}
-	var out Discovery
-	runner := Runner{TrialsPath: filepath.Join(cfg.OutDir, "trials.jsonl"), GitCommit: cfg.Commit}
-	_, err = runner.Run(ctx, "004c", driftSeed, map[string]any{"episode_digest": digest, "plan_sha256": cfg.PlanSHA256}, func(ctx context.Context) (any, error) {
-		if out, err = discover(ctx, cfg, costs, digest); err != nil {
-			return nil, err
-		}
+	runner := Runner{TrialsPath: trials, GitCommit: cfg.Commit}
+	if _, err := runner.Run(ctx, "004c", driftSeed, map[string]any{"episode_digest": digest, "plan_sha256": cfg.PlanSHA256}, func(context.Context) (any, error) {
 		return map[string]any{"survivors": out.Survivors, "survivors_sha256": out.SurvivorsSHA256}, nil
-	})
-	if err != nil {
+	}); err != nil {
 		return Discovery{}, err
 	}
 	encoded, err := json.MarshalIndent(out, "", "  ")

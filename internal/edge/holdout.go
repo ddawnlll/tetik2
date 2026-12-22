@@ -30,7 +30,7 @@ func OpenHoldout(ctx context.Context, cfg HoldoutConfig) error {
 	if strings.TrimSpace(cfg.ApprovedBy) == "" {
 		return errors.New("edge: the holdout needs the name of the approving owner")
 	}
-	plan, costs, err := SettledRun(ctx, cfg.DB)
+	plan, costs, err := DiscoveryRun(ctx, cfg.DB)
 	if err != nil {
 		return err
 	}
@@ -74,8 +74,8 @@ func OpenHoldout(ctx context.Context, cfg HoldoutConfig) error {
 	})
 }
 
-// SettledRun returns the plan hash and the costs of the discovery settle run.
-func SettledRun(ctx context.Context, path string) (string, Costs, error) {
+// DiscoveryRun returns the plan hash and the costs of the discovery settle run.
+func DiscoveryRun(ctx context.Context, path string) (string, Costs, error) {
 	db, err := openReadOnly(path)
 	if err != nil {
 		return "", Costs{}, err
@@ -123,4 +123,3 @@ func ClaimDiscovery(ctx context.Context, path string) error {
 	}
 	return nil
 }
-
