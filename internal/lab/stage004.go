@@ -1,7 +1,6 @@
-// This file holds experiment 004: rule R3 over all evidence items, and Stage B,
-// which measures its false-alarm rate on the real trades with rotated labels.
-//
-// Nothing here evaluates the real, unrotated labels. That is Stage C.
+// This file holds experiment 004: rule R3 over all evidence items, Stage B,
+// which measures its false-alarm rate on rotated labels, Stage C, the single
+// discovery run on the real labels, and Stage D, the single holdout run.
 package lab
 
 import (
@@ -12,12 +11,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"tetik/internal/edge"
 )
@@ -91,15 +93,18 @@ type itemSums struct {
 	count [conditionsN][2]int
 }
 
-// evaluate004 uses single trades as the unit when perTrade is set.
-func evaluate004(groups map[string][]Trade, perTrade bool) ([]Verdict, error) {
+// groupStats holds the evidence items of one group per condition, out and in.
+type groupStats [conditionsN][2]runningStat
+
+// itemStats uses single trades as the unit when perTrade is set.
+func itemStats(groups map[string][]Trade, perTrade bool) (map[string]*groupStats, error) {
 	keys := groupKeys()
 	for key := range groups {
 		if !slices.Contains(keys, key) {
 			return nil, fmt.Errorf("lab: unknown group %q", key)
 		}
 	}
-	stats := map[string]*[conditionsN][2]runningStat{}
+	stats := map[string]*groupStats{}
 	for _, key := range keys {
 		trades := groups[key]
 		index := make(map[string]int, len(trades))
@@ -121,7 +126,7 @@ func evaluate004(groups map[string][]Trade, perTrade bool) ([]Verdict, error) {
 				}
 			}
 		}
-		var group [conditionsN][2]runningStat
+		var group groupStats
 		for i := range items {
 			for c := range group {
 				for side := range 2 {
@@ -133,19 +138,32 @@ func evaluate004(groups map[string][]Trade, perTrade bool) ([]Verdict, error) {
 		}
 		stats[key] = &group
 	}
+	return stats, nil
+}
 
+// judge tests one candidate without the correction for the family.
+func judge(stats map[string]*groupStats, candidate edge.Candidate, minIn, minOut int) Verdict {
+	pair := stats[candidate.Setup+"|"+candidate.Timeframe][slices.Index(conditions004, candidate.Condition)]
+	in, out := pair[1], pair[0]
+	if candidate.Direction < 0 {
+		in.Mean, out.Mean = -in.Mean, -out.Mean
+	}
+	v := Verdict{CandidateID: candidate.ID, NIn: in.N, NOut: out.N, MeanIn: in.Mean, MeanOut: out.Mean, PDiff: 1, PIn: 1}
+	if v.Underpowered = in.N < minIn || out.N < minOut; !v.Underpowered {
+		v.PDiff, v.PIn = welchGreater(in, out).P, oneSampleGreater(in).P
+	}
+	return v
+}
+
+func evaluate004(groups map[string][]Trade, perTrade bool) ([]Verdict, error) {
+	stats, err := itemStats(groups, perTrade)
+	if err != nil {
+		return nil, err
+	}
 	verdicts, p := make([]Verdict, len(family004)), make([]float64, len(family004))
 	for i, candidate := range family004 {
-		pair := stats[candidate.Setup+"|"+candidate.Timeframe][slices.Index(conditions004, candidate.Condition)]
-		in, out := pair[1], pair[0]
-		if candidate.Direction < 0 {
-			in.Mean, out.Mean = -in.Mean, -out.Mean
-		}
-		v := Verdict{CandidateID: candidate.ID, NIn: in.N, NOut: out.N, MeanIn: in.Mean, MeanOut: out.Mean, PDiff: 1, PIn: 1}
-		if v.Underpowered = in.N < minIn004 || out.N < minOut004; !v.Underpowered {
-			v.PDiff, v.PIn = welchGreater(in, out).P, oneSampleGreater(in).P
-		}
-		verdicts[i], p[i] = v, v.PDiff
+		verdicts[i] = judge(stats, candidate, minIn004, minOut004)
+		p[i] = verdicts[i].PDiff
 	}
 	for i, rejected := range benjaminiHochberg(p, q004) {
 		take := family004[i].Direction > 0
@@ -238,9 +256,37 @@ type CalibrateConfig struct {
 	Workers, Rotations          int
 }
 
-// loadTrades reads the filled discovery trades with their labels, in the order
-// that the rotation needs.
+// episode is a filled trade with the fields that Stage C and D report on.
+type episode struct {
+	Trade
+	Control edge.ControlTrade
+	SlipR   float64
+}
+
+// loadTrades reads the filled discovery trades for the rotation.
 func loadTrades(ctx context.Context, path string) (map[string][]Trade, error) {
+	episodes, err := loadEpisodes(ctx, path, "discovery")
+	if err != nil {
+		return nil, err
+	}
+	return tradesOf(episodes, 0), nil
+}
+
+// tradesOf returns the trades with extra times the slippage taken off again.
+func tradesOf(episodes map[string][]episode, extra float64) map[string][]Trade {
+	groups := make(map[string][]Trade, len(episodes))
+	for key, list := range episodes {
+		for _, e := range list {
+			e.NetR -= extra * e.SlipR
+			groups[key] = append(groups[key], e.Trade)
+		}
+	}
+	return groups
+}
+
+// loadEpisodes reads the filled trades of one split with their labels, in the
+// order that the rotation needs.
+func loadEpisodes(ctx context.Context, path, split string) (map[string][]episode, error) {
 	if _, err := os.Stat(path); err != nil {
 		return nil, fmt.Errorf("lab: %w", err)
 	}
@@ -250,30 +296,32 @@ func loadTrades(ctx context.Context, path string) (map[string][]Trade, error) {
 	}
 	defer db.Close()
 	db.SetMaxOpenConns(1)
-	rows, err := db.QueryContext(ctx, `SELECT s.signal_id, s.setup_id || '|' || s.timeframe, s.decision_ms, s.symbol, s.cluster_key, o.net_r_ppm, c.condition_id, c.value
+	rows, err := db.QueryContext(ctx, `SELECT s.signal_id, s.setup_id || '|' || s.timeframe, s.decision_ms, s.symbol, s.cluster_key, s.timeframe, s.side,
+			s.entry_e8, s.stop_e8, s.target_e8, o.opened_ms, o.net_r_ppm, o.slip_r_ppm, c.condition_id, c.value
 		FROM signals s JOIN outcomes o USING (signal_id) JOIN conditions c USING (signal_id)
-		WHERE o.fill = 'filled' AND s.split = 'discovery' ORDER BY s.decision_ms, s.symbol, s.signal_id`)
+		WHERE o.fill = 'filled' AND s.split = ? ORDER BY s.decision_ms, s.symbol, s.signal_id`, split)
 	if err != nil {
 		return nil, fmt.Errorf("lab: read episodes: %w", err)
 	}
 	defer rows.Close()
-	groups := map[string][]Trade{}
+	groups := map[string][]episode{}
 	current, labels := int64(-1), conditionsN
 	for rows.Next() {
-		var id, net int64
+		var net, slip int64
 		var group, condition string
 		var value sql.NullInt64
-		t := Trade{}
-		if err := rows.Scan(&id, &group, &t.DecisionMS, &t.Symbol, &t.Cluster, &net, &condition, &value); err != nil {
+		e := episode{}
+		c := &e.Control
+		if err := rows.Scan(&c.ID, &group, &e.DecisionMS, &e.Symbol, &e.Cluster, &c.Timeframe, &c.Side, &c.Entry, &c.Stop, &c.Target, &c.OpenedMS, &net, &slip, &condition, &value); err != nil {
 			return nil, fmt.Errorf("lab: read episodes: %w", err)
 		}
-		if id != current {
+		if c.ID != current {
 			if labels != conditionsN {
 				return nil, fmt.Errorf("lab: signal %d has %d conditions", current, labels)
 			}
-			current, labels = id, 0
-			t.NetR = float64(net) / 1e6
-			groups[group] = append(groups[group], t)
+			current, labels = c.ID, 0
+			c.Symbol, e.NetR, e.SlipR = e.Symbol, float64(net)/1e6, float64(slip)/1e6
+			groups[group] = append(groups[group], e)
 		}
 		at := slices.Index(conditions004, condition)
 		if at < 0 {
@@ -293,7 +341,7 @@ func loadTrades(ctx context.Context, path string) (map[string][]Trade, error) {
 		return nil, fmt.Errorf("lab: signal %d has %d conditions", current, labels)
 	}
 	if len(groups) == 0 {
-		return nil, errors.New("lab: no filled discovery trade; run `lab episodes settle` first")
+		return nil, fmt.Errorf("lab: no filled %s trade; run `lab episodes settle` first", split)
 	}
 	return groups, nil
 }
@@ -499,4 +547,490 @@ An effect was added to the in-condition trades of one random take candidate that
 		fmt.Fprintf(&b, "| %d | %d | %d |\n", s.Seed, s.Rotations, s.FalseAlarms)
 	}
 	return b.String()
+}
+
+// Fixed by docs/lab/004-plan.md, "Stages and gates" C and D.
+const (
+	driftDraws    = 20
+	driftSeed     = 4200
+	minInHoldout  = 20
+	minOutHoldout = 40
+)
+
+// StageConfig is the input of Stage C and D.
+type StageConfig struct {
+	DB, Market, OutDir, PlanSHA256, Commit, Command string
+	// Only Stage D reads these two.
+	SurvivorsSHA256, ApprovedBy string
+}
+
+// DiscoveryRow is one of the 72 candidates in Stage C.
+type DiscoveryRow struct {
+	Verdict
+	DriftDiff      *float64 // mean of trade minus random entry per cluster
+	DriftP         *float64 // nil when the drift control was not needed
+	Survivor       bool
+	DoubleSlippage bool // promoted by R3 at double slippage
+}
+
+// Baseline compares one group of trades with the simple alternatives. Never
+// entering earns 0.
+type Baseline struct {
+	Group                                      string
+	Trades                                     int
+	AlwaysMeanR, AlwaysDoubleSlip, RandomMeanR float64
+}
+
+// Slice is the result of one part of the trades of a group or a survivor.
+type Slice struct {
+	Subject, Dimension, Value string
+	Trades                    int
+	MeanR, MeanDoubleSlip     float64
+}
+
+// Discovery is the result of Stage C.
+type Discovery struct {
+	PlanSHA256      string         `json:"plan_sha256"`
+	EpisodeDigest   string         `json:"episode_digest"`
+	Survivors       []string       `json:"survivors"`
+	SurvivorsSHA256 string         `json:"survivors_sha256"`
+	Candidates      []DiscoveryRow `json:"candidates"`
+	Baselines       []Baseline     `json:"baselines"`
+	Slices          []Slice        `json:"slices"`
+}
+
+// HoldoutResult is one survivor in Stage D. MeanIn is adjusted to the direction
+// of the candidate.
+type HoldoutResult struct {
+	CandidateID string  `json:"candidate_id"`
+	NIn         int     `json:"n_in"`
+	NOut        int     `json:"n_out"`
+	MeanIn      float64 `json:"mean_in"`
+	P           float64 `json:"p"`
+	Verdict     string  `json:"verdict"`
+}
+
+// Holdout is the result of Stage D, in the format that `tetik lessons import`
+// reads.
+type Holdout struct {
+	PlanSHA256      string          `json:"plan_sha256"`
+	SurvivorsSHA256 string          `json:"survivors_sha256"`
+	Results         []HoldoutResult `json:"results"`
+}
+
+func survivorHash(plan, digest string, survivors []string) (string, error) {
+	encoded, err := json.Marshal([]any{plan, digest, survivors})
+	if err != nil {
+		return "", fmt.Errorf("lab: %w", err)
+	}
+	return fmt.Sprintf("%x", sha256.Sum256(encoded)), nil
+}
+
+// checkStageB accepts only a complete, passing Stage B on the same episodes.
+func checkStageB(dir, digest string) error {
+	raw, err := os.ReadFile(filepath.Join(dir, "results", experiment004+".json"))
+	if err != nil {
+		return fmt.Errorf("lab: Stage B has no result: %w", err)
+	}
+	var b Calibration
+	if err := json.Unmarshal(raw, &b); err != nil {
+		return fmt.Errorf("lab: Stage B result: %w", err)
+	}
+	if b.Verdict != "PASS" || b.Rotations != rotations004*seeds004 || !calibrationGatePass(b.FalseAlarms, b.Rotations) {
+		return errors.New("lab: Stage B did not pass, so Stage C must not run")
+	}
+	if b.EpisodeDigest != digest {
+		return errors.New("lab: Stage B passed on other episodes")
+	}
+	return nil
+}
+
+// alreadyDiscovered looks for an earlier discovery run on the same episodes in
+// the append-only trial log, also when it used another copy of the database.
+func alreadyDiscovered(dir, digest string) (bool, error) {
+	raw, err := os.ReadFile(filepath.Join(dir, "trials.jsonl"))
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("lab: %w", err)
+	}
+	for line := range strings.Lines(string(raw)) {
+		var trial TrialRecord
+		if err := json.Unmarshal([]byte(line), &trial); err != nil {
+			return false, fmt.Errorf("lab: trial log: %w", err)
+		}
+		if trial.ExperimentID == "004c" && trial.Parameters["episode_digest"] == digest {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// driftTest compares the in-condition trades of one candidate with their random
+// entries: one difference of means per cluster, one-sided, against zero.
+func driftTest(trades []episode, condition int, controls map[int64]float64) (testResult, error) {
+	type pair struct {
+		trade, random float64
+		n             int
+	}
+	clusters := map[string]*pair{}
+	var order []string
+	for _, t := range trades {
+		if t.Conditions[condition] != 1 {
+			continue
+		}
+		random, ok := controls[t.Control.ID]
+		if !ok {
+			return testResult{}, fmt.Errorf("lab: signal %d has no random entries", t.Control.ID)
+		}
+		c := clusters[t.Cluster]
+		if c == nil {
+			c = &pair{}
+			clusters[t.Cluster] = c
+			order = append(order, t.Cluster)
+		}
+		c.trade += t.NetR
+		c.random += random
+		c.n++
+	}
+	var differences runningStat
+	for _, key := range order {
+		c := clusters[key]
+		differences.Add((c.trade - c.random) / float64(c.n))
+	}
+	return oneSampleGreater(differences), nil
+}
+
+func (cfg StageConfig) checkPlan(ctx context.Context) (edge.Costs, error) {
+	plan, costs, err := edge.SettledRun(ctx, cfg.DB)
+	if err != nil {
+		return costs, err
+	}
+	if plan != cfg.PlanSHA256 {
+		return costs, errors.New("lab: the episodes belong to another plan file")
+	}
+	return costs, nil
+}
+
+// Discover is Stage C. It runs once per episode dataset and only after Stage B
+// has passed on the same data.
+func Discover(ctx context.Context, cfg StageConfig) (Discovery, error) {
+	costs, err := cfg.checkPlan(ctx)
+	if err != nil {
+		return Discovery{}, err
+	}
+	digest, err := edge.Digest(ctx, cfg.DB)
+	if err != nil {
+		return Discovery{}, err
+	}
+	if err := checkStageB(cfg.OutDir, digest); err != nil {
+		return Discovery{}, err
+	}
+	resultPath := filepath.Join(cfg.OutDir, "results", "004c.json")
+	used, err := alreadyDiscovered(cfg.OutDir, digest)
+	if err != nil {
+		return Discovery{}, err
+	}
+	if _, err := os.Stat(resultPath); used || !errors.Is(err, os.ErrNotExist) {
+		return Discovery{}, errors.New("lab: discovery has already run")
+	}
+	// From here on the run counts, even when it fails before the report.
+	if err := edge.ClaimDiscovery(ctx, cfg.DB); err != nil {
+		return Discovery{}, err
+	}
+	var out Discovery
+	runner := Runner{TrialsPath: filepath.Join(cfg.OutDir, "trials.jsonl"), GitCommit: cfg.Commit}
+	_, err = runner.Run(ctx, "004c", driftSeed, map[string]any{"episode_digest": digest, "plan_sha256": cfg.PlanSHA256}, func(ctx context.Context) (any, error) {
+		if out, err = discover(ctx, cfg, costs, digest); err != nil {
+			return nil, err
+		}
+		return map[string]any{"survivors": out.Survivors, "survivors_sha256": out.SurvivorsSHA256}, nil
+	})
+	if err != nil {
+		return Discovery{}, err
+	}
+	encoded, err := json.MarshalIndent(out, "", "  ")
+	if err != nil {
+		return Discovery{}, fmt.Errorf("lab: %w", err)
+	}
+	if err := os.WriteFile(resultPath, append(encoded, '\n'), 0o644); err != nil {
+		return Discovery{}, fmt.Errorf("lab: %w", err)
+	}
+	if err := os.WriteFile(filepath.Join(cfg.OutDir, "004-report.md"), []byte(reportStageC(out, cfg)), 0o644); err != nil {
+		return Discovery{}, fmt.Errorf("lab: %w", err)
+	}
+	return out, nil
+}
+
+func discover(ctx context.Context, cfg StageConfig, costs edge.Costs, digest string) (Discovery, error) {
+	episodes, err := loadEpisodes(ctx, cfg.DB, "discovery")
+	if err != nil {
+		return Discovery{}, err
+	}
+	var trades []edge.ControlTrade
+	for _, key := range groupKeys() {
+		for _, e := range episodes[key] {
+			trades = append(trades, e.Control)
+		}
+	}
+	controls, err := edge.DriftControls(ctx, cfg.Market, trades, costs, driftDraws, func(id int64, draw int) *rand.Rand {
+		return NewStream(fmt.Sprintf("004C|%d|%d|%d", driftSeed, id, draw))
+	})
+	if err != nil {
+		return Discovery{}, err
+	}
+	verdicts, err := EvaluateR3(tradesOf(episodes, 0))
+	if err != nil {
+		return Discovery{}, err
+	}
+	double, err := EvaluateR3(tradesOf(episodes, 1))
+	if err != nil {
+		return Discovery{}, err
+	}
+	out := Discovery{PlanSHA256: cfg.PlanSHA256, EpisodeDigest: digest, Survivors: []string{}}
+	for _, key := range groupKeys() {
+		row := Baseline{Group: key, Trades: len(episodes[key])}
+		for _, e := range episodes[key] {
+			n := float64(row.Trades)
+			row.AlwaysMeanR += e.NetR / n
+			row.AlwaysDoubleSlip += (e.NetR - e.SlipR) / n
+			row.RandomMeanR += controls[e.Control.ID] / n
+		}
+		out.Baselines = append(out.Baselines, row)
+		out.Slices = append(out.Slices, slicesOf(key, episodes[key])...)
+	}
+	for i, v := range verdicts {
+		row := DiscoveryRow{Verdict: v, Survivor: v.Promoted, DoubleSlippage: double[i].Promoted}
+		candidate := family004[i]
+		condition, group := slices.Index(conditions004, candidate.Condition), episodes[candidate.Setup+"|"+candidate.Timeframe]
+		if v.Promoted && candidate.Direction > 0 {
+			test, err := driftTest(group, condition, controls)
+			if err != nil {
+				return Discovery{}, err
+			}
+			row.DriftDiff, row.DriftP = &test.MeanIn, &test.P
+			row.Survivor = test.P <= alpha004
+		}
+		if row.Survivor {
+			out.Survivors = append(out.Survivors, v.CandidateID)
+			var in []episode
+			for _, e := range group {
+				if e.Conditions[condition] == 1 {
+					in = append(in, e)
+				}
+			}
+			out.Slices = append(out.Slices, slicesOf(v.CandidateID, in)...)
+		}
+		out.Candidates = append(out.Candidates, row)
+	}
+	out.SurvivorsSHA256, err = survivorHash(out.PlanSHA256, digest, out.Survivors)
+	return out, err
+}
+
+// slicesOf splits trades by year, symbol and side.
+func slicesOf(subject string, trades []episode) []Slice {
+	rows := map[[2]string]*Slice{}
+	for _, e := range trades {
+		for _, part := range [][2]string{{"1 year", time.UnixMilli(e.DecisionMS).UTC().Format("2006")}, {"2 symbol", e.Symbol}, {"3 side", e.Control.Side}} {
+			row := rows[part]
+			if row == nil {
+				row = &Slice{Subject: subject, Dimension: part[0][2:], Value: part[1]}
+				rows[part] = row
+			}
+			row.Trades++
+			row.MeanR += e.NetR
+			row.MeanDoubleSlip += e.NetR - e.SlipR
+		}
+	}
+	var out []Slice
+	for _, part := range slices.SortedFunc(maps.Keys(rows), func(a, b [2]string) int { return slices.Compare(a[:], b[:]) }) {
+		row := *rows[part]
+		row.MeanR /= float64(row.Trades)
+		row.MeanDoubleSlip /= float64(row.Trades)
+		out = append(out, row)
+	}
+	return out
+}
+
+func reportStageC(r Discovery, cfg StageConfig) string {
+	var b strings.Builder
+	result := fmt.Sprintf("%d survivors. The holdout stays sealed until the owner approves exactly this list.", len(r.Survivors))
+	if len(r.Survivors) == 0 {
+		result = "No edge found. The holdout stays sealed."
+	}
+	fmt.Fprintf(&b, `# Experiment 004 - Stage C, discovery
+
+Result: %s
+
+| | |
+| --- | --- |
+| command | %s |
+| git commit | %s |
+| plan SHA-256 | %s |
+| episode digest | %s |
+| survivor list SHA-256 | %s |
+
+`, result, cfg.Command, cfg.Commit, r.PlanSHA256, r.EpisodeDigest, r.SurvivorsSHA256)
+	for _, id := range r.Survivors {
+		fmt.Fprintf(&b, "- `%s`\n", id)
+	}
+	b.WriteString(`
+## All 72 candidates
+
+Means are in R per evidence item, negated for skip candidates. The drift control is run only for take candidates that pass R3.
+
+| candidate | in | out | mean in | mean out | p | p in > 0 | R3 | drift p | survivor | R3 at double slippage |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+`)
+	yes := map[bool]string{true: "yes", false: "no"}
+	for _, c := range r.Candidates {
+		rule, drift := yes[c.Promoted], "-"
+		if c.Underpowered {
+			rule = "UNDERPOWERED"
+		}
+		if c.DriftP != nil {
+			drift = fmt.Sprintf("%.4f", *c.DriftP)
+		}
+		fmt.Fprintf(&b, "| %s | %d | %d | %.3f | %.3f | %.4f | %.4f | %s | %s | %s | %s |\n", strings.ReplaceAll(c.CandidateID, "|", " "),
+			c.NIn, c.NOut, c.MeanIn, c.MeanOut, c.PDiff, c.PIn, rule, drift, yes[c.Survivor], yes[c.DoubleSlippage])
+	}
+	b.WriteString("\n## Baselines, mean net R per trade\n\n| group | trades | never enter | always enter | always enter, double slippage | random entry |\n| --- | --- | --- | --- | --- | --- |\n")
+	for _, g := range r.Baselines {
+		fmt.Fprintf(&b, "| %s | %d | 0 | %.3f | %.3f | %.3f |\n", strings.ReplaceAll(g.Group, "|", " "), g.Trades, g.AlwaysMeanR, g.AlwaysDoubleSlip, g.RandomMeanR)
+	}
+	b.WriteString("\n## Per year, symbol and side\n\n| trades of | by | value | trades | mean net R | at double slippage |\n| --- | --- | --- | --- | --- | --- |\n")
+	for _, s := range r.Slices {
+		fmt.Fprintf(&b, "| %s | %s | %s | %d | %.3f | %.3f |\n", strings.ReplaceAll(s.Subject, "|", " "), s.Dimension, s.Value, s.Trades, s.MeanR, s.MeanDoubleSlip)
+	}
+	return b.String()
+}
+
+// OpenHoldout is Stage D. It works once, only for the exact survivor list that
+// the owner approved, and never without survivors.
+func OpenHoldout(ctx context.Context, cfg StageConfig) (Holdout, error) {
+	if _, err := cfg.checkPlan(ctx); err != nil {
+		return Holdout{}, err
+	}
+	raw, err := os.ReadFile(filepath.Join(cfg.OutDir, "results", "004c.json"))
+	if err != nil {
+		return Holdout{}, fmt.Errorf("lab: Stage C has no result: %w", err)
+	}
+	var c Discovery
+	if err := json.Unmarshal(raw, &c); err != nil {
+		return Holdout{}, fmt.Errorf("lab: Stage C result: %w", err)
+	}
+	digest, err := edge.Digest(ctx, cfg.DB)
+	if err != nil {
+		return Holdout{}, err
+	}
+	hash, err := survivorHash(c.PlanSHA256, c.EpisodeDigest, c.Survivors)
+	if err != nil {
+		return Holdout{}, err
+	}
+	if c.PlanSHA256 != cfg.PlanSHA256 || hash != c.SurvivorsSHA256 || hash != cfg.SurvivorsSHA256 {
+		return Holdout{}, errors.New("lab: the survivor list is not the approved one")
+	}
+	if len(c.Survivors) == 0 {
+		return Holdout{}, errors.New("lab: no edge found in Stage C, the holdout stays sealed")
+	}
+	if c.EpisodeDigest != digest {
+		return Holdout{}, errors.New("lab: the episodes changed since Stage C, or the holdout is already open")
+	}
+	var survivors []edge.Candidate
+	for _, candidate := range family004 {
+		if slices.Contains(c.Survivors, candidate.ID) {
+			survivors = append(survivors, candidate)
+		}
+	}
+	if len(survivors) != len(c.Survivors) {
+		return Holdout{}, errors.New("lab: the survivor list names unknown candidates")
+	}
+	// The empty file proves that the result can be stored, and it blocks a
+	// second run.
+	resultPath := filepath.Join(cfg.OutDir, "results", "004d.json")
+	file, err := os.OpenFile(resultPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	if err != nil {
+		return Holdout{}, fmt.Errorf("lab: the holdout has already been opened: %w", err)
+	}
+	defer file.Close()
+	if err := edge.OpenHoldout(ctx, edge.HoldoutConfig{Market: cfg.Market, DB: cfg.DB, PlanSHA256: cfg.PlanSHA256, Commit: cfg.Commit,
+		Survivors: c.Survivors, ApprovedBy: cfg.ApprovedBy, Now: time.Now()}); err != nil {
+		return Holdout{}, errors.Join(err, os.Remove(resultPath))
+	}
+	out := Holdout{PlanSHA256: cfg.PlanSHA256, SurvivorsSHA256: hash}
+	runner := Runner{TrialsPath: filepath.Join(cfg.OutDir, "trials.jsonl"), GitCommit: cfg.Commit}
+	if _, err := runner.Run(ctx, "004d", 0, map[string]any{"episode_digest": digest, "survivors_sha256": hash, "approved_by": cfg.ApprovedBy}, func(ctx context.Context) (any, error) {
+		episodes, err := loadEpisodes(ctx, cfg.DB, "holdout")
+		if err != nil {
+			return nil, err
+		}
+		out.Results, err = confirm(tradesOf(episodes, 0), survivors)
+		return out.Results, err
+	}); err != nil {
+		return Holdout{}, err
+	}
+	encoded, err := json.MarshalIndent(out, "", "  ")
+	if err != nil {
+		return Holdout{}, fmt.Errorf("lab: %w", err)
+	}
+	if _, err := file.Write(append(encoded, '\n')); err != nil {
+		return Holdout{}, fmt.Errorf("lab: %w", err)
+	}
+	return out, appendReport(filepath.Join(cfg.OutDir, "004-report.md"), reportStageD(out, cfg))
+}
+
+// confirm applies Stage D. A survivor with too few items stays in the family
+// with p = 1.
+func confirm(groups map[string][]Trade, survivors []edge.Candidate) ([]HoldoutResult, error) {
+	stats, err := itemStats(groups, false)
+	if err != nil {
+		return nil, err
+	}
+	out, p := make([]HoldoutResult, len(survivors)), make([]float64, len(survivors))
+	for i, candidate := range survivors {
+		v := judge(stats, candidate, minInHoldout, minOutHoldout)
+		out[i] = HoldoutResult{CandidateID: v.CandidateID, NIn: v.NIn, NOut: v.NOut, MeanIn: v.MeanIn, P: v.PDiff, Verdict: "failed"}
+		if v.Underpowered {
+			out[i].Verdict = "inconclusive"
+		}
+		p[i] = v.PDiff
+	}
+	for i, rejected := range benjaminiHochberg(p, q004) {
+		if rejected && out[i].Verdict == "failed" && (survivors[i].Direction < 0 || out[i].MeanIn > 0) {
+			out[i].Verdict = "confirmed"
+		}
+	}
+	return out, nil
+}
+
+func reportStageD(r Holdout, cfg StageConfig) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, `
+# Experiment 004 - Stage D, holdout
+
+Opened once, approved by %s. A confirmed candidate may enter shadow mode only.
+
+| | |
+| --- | --- |
+| command | %s |
+| git commit | %s |
+| survivor list SHA-256 | %s |
+
+| candidate | in | out | mean in | p | verdict |
+| --- | --- | --- | --- | --- | --- |
+`, cfg.ApprovedBy, cfg.Command, cfg.Commit, r.SurvivorsSHA256)
+	for _, c := range r.Results {
+		fmt.Fprintf(&b, "| %s | %d | %d | %.3f | %.4f | %s |\n", strings.ReplaceAll(c.CandidateID, "|", " "), c.NIn, c.NOut, c.MeanIn, c.P, strings.ToUpper(c.Verdict))
+	}
+	return b.String()
+}
+
+func appendReport(path, text string) error {
+	file, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return fmt.Errorf("lab: %w", err)
+	}
+	_, err = file.WriteString(text)
+	return errors.Join(err, file.Close())
 }
