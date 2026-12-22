@@ -109,8 +109,8 @@ func ScoreCondition(in ConditionInputs, cfg ConditionConfig) (Condition, []strin
 		reasons = append(reasons, "scorecard_weak")
 	}
 	if in.ConsecutiveLosses >= cfg.BadConsecutiveLosses {
-		// An unknown close time never expires the lock.
-		if cfg.LosingStreakCooldown > 0 && !in.NewestLoss.IsZero() && !in.Now.Before(in.NewestLoss.Add(cfg.LosingStreakCooldown)) {
+		// A missing or impossible close time never expires the lock.
+		if cfg.LosingStreakCooldown > 0 && in.NewestLoss.UnixMilli() > 0 && !in.Now.Before(in.NewestLoss.Add(cfg.LosingStreakCooldown)) {
 			reasons = append(reasons, "losing_streak_expired")
 		} else {
 			bucket = Bad

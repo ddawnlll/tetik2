@@ -16,11 +16,12 @@
 The owner decided both points on 2026-12-22:
 
 1. **Sleep is no longer required for the agent.** With `[condition] require_sleep = false` sleep is not scored at all. Existing sleep rows do not change the score. The reason list says `sleep_not_required`.
-2. **The losing-streak lock lasts 24 hours after the newest loss.** With `losing_streak_cooldown = "24h"` the streak scores Bad while `now < newest loss + 24h`. After that the reason list says `losing_streak_expired`. The streak itself is not cleared, so one more loss starts a new 24 hours. A win clears it, as before.
+2. **The losing-streak lock lasts 24 hours after the newest loss.** With `losing_streak_cooldown = "24h"` the streak scores Bad while `now < newest loss + 24h`. After that the reason list says `losing_streak_expired`. The streak itself is not cleared, so one more loss starts a new 24 hours. A closed trade that does not lose clears it, as before.
 
 ## What does not change
 
 - The 25% daily breaker, the 12% policy loss limit, the tilt cooldown, and the risk, leverage and fee limits.
 - Exits, reductions and cancels are never blocked by the condition score.
-- An unreadable ledger still denies with `condition_unavailable`. A loss without a known time, or with a time in the future, keeps the lock closed.
+- An unreadable ledger still denies with `condition_unavailable`. A counted loss whose close time is zero, negative or in the future keeps the lock closed. As before, an episode without a close time (`NULL`) is not a closed episode and is not counted.
+- The two keys apply to every user of the condition gate that loads `config/tetik.toml`. Today these are paper mode, the ledger scenario and `doctor`. A demo or live path needs its own owner approval before it uses them.
 - Without the two keys, or with `require_sleep = true` and a zero cooldown, the gate behaves like the Rust reference. The golden fixtures are unchanged.

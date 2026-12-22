@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"math"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -146,6 +147,17 @@ func TestLosingStreakLegacyNeverExpires(t *testing.T) {
 	} {
 		if got, reasons := guard.ScoreCondition(in, cond); got != guard.Bad {
 			t.Errorf("%s: %v %v", name, got, reasons)
+		}
+	}
+	// The same through the ledger: a close time that is not a real date must
+	// not open the gate.
+	for _, closed := range []int64{0, -1, math.MinInt64} {
+		db := policyLedger(t)
+		for range 3 {
+			seedOutcome(t, db, time.UnixMilli(closed), -1_000)
+		}
+		if v := admit(t, db, policyNow, cond, policyEntry(), 0); v.Clause != "condition_bad" {
+			t.Errorf("closed_ms=%d opened the lock: %+v", closed, v)
 		}
 	}
 	cond.LosingStreakCooldown = -time.Second
