@@ -466,8 +466,20 @@ func TestRotationNullOnCorrelatedWorld(t *testing.T) {
 	t.Logf("R3 %d, broken %d of %d", false1, broken, rotations)
 }
 
+// calibrationWorld has one group with enough trades for R3 and three small ones,
+// which keeps the database small.
+func calibrationWorld() map[string][]Trade {
+	groups := correlatedWorld(450)
+	for group := range groups {
+		if group != testGroup {
+			groups[group] = groups[group][:30]
+		}
+	}
+	return groups
+}
+
 // calibrationDB stores the synthetic world in the real schema.
-func calibrationDB(t *testing.T, days int) string {
+func calibrationDB(t *testing.T) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "episodes.sqlite")
 	db, err := sql.Open("sqlite", path)
@@ -499,7 +511,7 @@ func calibrationDB(t *testing.T, days int) string {
 		exec(`INSERT INTO runs VALUES (?,?,?,?,?,'{}',1)`, id+1, stage, hash, hash, strings.Repeat("b", 40))
 	}
 	id := 1_000_000 // counts down, so the order must come from time and symbol
-	for group, trades := range correlatedWorld(days) {
+	for group, trades := range calibrationWorld() {
 		setup, timeframe, _ := strings.Cut(group, "|")
 		for i, trade := range trades {
 			id--
@@ -599,12 +611,12 @@ func finishInterrupted(t *testing.T, cfg CalibrateConfig) {
 
 func TestRotationCalibrateReport(t *testing.T) {
 	t.Parallel()
-	db := calibrationDB(t, 450)
+	db := calibrationDB(t)
 	groups, err := loadTrades(t.Context(), db)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for group, want := range correlatedWorld(450) {
+	for group, want := range calibrationWorld() {
 		got := groups[group]
 		if len(got) != len(want)-1 {
 			t.Fatalf("%s: %d trades, want %d", group, len(got), len(want)-1)
@@ -1550,5 +1562,31 @@ func TestDiscoverFinishesTheSameRun(t *testing.T) {
 	}
 	if _, err := os.Stat(result); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("a refused run wrote a result")
+	}
+}
+
+// TestRotationLoggedRuns: only finished runs of the same experiment on the same
+// episodes count.
+func TestRotationLoggedRuns(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "trials.jsonl")
+	var log []byte
+	for _, trial := range []TrialRecord{
+		{ExperimentID: "004b", Seed: 1, Parameters: map[string]any{"episode_digest": "mine"}},
+		{ExperimentID: "004c", Seed: 2, Parameters: map[string]any{"episode_digest": "mine"}},
+		{ExperimentID: "004b", Seed: 3, Parameters: map[string]any{"episode_digest": "other"}},
+		{ExperimentID: "004b", Seed: 4, Parameters: map[string]any{"episode_digest": "mine"}, Error: "stopped"},
+	} {
+		line, err := json.Marshal(trial)
+		if err != nil {
+			t.Fatal(err)
+		}
+		log = append(append(log, line...), '\n')
+	}
+	if err := os.WriteFile(path, log, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := loggedRuns(path, "004b", "mine")
+	if err != nil || len(got) != 1 || got[1].Seed != 1 {
+		t.Fatalf("%+v, %v", got, err)
 	}
 }
