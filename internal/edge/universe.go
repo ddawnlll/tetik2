@@ -52,13 +52,23 @@ func medianVolume(days []Daily) int64 {
 	return low + (high-low)/2
 }
 
+// Excluded is a symbol that lost its place only because days are missing
+// inside its history.
+type Excluded struct {
+	Symbol string `json:"symbol"`
+	FromMS int64  `json:"from_ms"`
+	Rank   int    `json:"rank"`         // among all symbols, judged by the days present
+	Days   int    `json:"missing_days"` // of the 180 before the quarter
+}
+
 // Universe picks the symbols of every quarter for which BTCUSDT has history,
 // using only days before the quarter start. daily holds each symbol's candles in
-// time order. The result is ordered by quarter, then rank.
-func Universe(daily map[string][]Daily) []Member {
+// time order. The result is ordered by quarter, then rank. The second result
+// lists the symbols that would rank in the top ten without holes in their data.
+func Universe(daily map[string][]Daily) ([]Member, []Excluded) {
 	btc := daily[btcSymbol]
 	if len(btc) == 0 {
-		return nil
+		return nil, nil
 	}
 	symbols := make([]string, 0, len(daily))
 	for symbol := range daily {
@@ -67,26 +77,43 @@ func Universe(daily map[string][]Daily) []Member {
 		}
 	}
 	var out []Member
-	for from := quarterStart(btc[0].OpenMS, 0); from <= btc[len(btc)-1].OpenMS && from < holdoutEndMS; {
-		next := quarterStart(from, 1)
+	var excluded []Excluded
+	for from := quarterStart(btc[0].OpenMS, 0); from <= btc[len(btc)-1].OpenMS && from < holdoutEndMS; from = quarterStart(from, 1) {
 		history := trailing(btc, from)
-		if from >= discoveryStartMS && len(history) > 0 {
-			var ranked []Member
-			for _, symbol := range symbols {
-				if days := trailing(daily[symbol], from); len(days) == universeDays {
-					ranked = append(ranked, Member{Symbol: symbol, FromMS: from, ToMS: next, QuoteVolume: medianVolume(days)})
-				}
-			}
-			slices.SortFunc(ranked, func(a, b Member) int {
-				return cmp.Or(cmp.Compare(b.QuoteVolume, a.QuoteVolume), cmp.Compare(a.Symbol, b.Symbol))
-			})
-			quarter := append([]Member{{Symbol: btcSymbol, FromMS: from, ToMS: next, QuoteVolume: medianVolume(history)}}, ranked[:min(len(ranked), universeSize-1)]...)
-			for i := range quarter {
-				quarter[i].Rank = i + 1
-			}
-			out = append(out, quarter...)
+		if from < discoveryStartMS || len(history) == 0 {
+			continue
 		}
-		from = next
+		next := quarterStart(from, 1)
+		type entry struct {
+			Member
+			days int
+		}
+		var ranked []entry
+		for _, symbol := range symbols {
+			days := trailing(daily[symbol], from)
+			// Listed for the whole window and still trading at its end.
+			listed := len(days) > 0 && daily[symbol][0].OpenMS <= from-universeDays*dayMS && daily[symbol][len(daily[symbol])-1].OpenMS >= from-dayMS
+			if len(days) == universeDays || listed {
+				ranked = append(ranked, entry{Member{Symbol: symbol, FromMS: from, ToMS: next, QuoteVolume: medianVolume(days)}, len(days)})
+			}
+		}
+		slices.SortFunc(ranked, func(a, b entry) int {
+			return cmp.Or(cmp.Compare(b.QuoteVolume, a.QuoteVolume), cmp.Compare(a.Symbol, b.Symbol))
+		})
+		out = append(out, Member{Symbol: btcSymbol, FromMS: from, ToMS: next, Rank: 1, QuoteVolume: medianVolume(history)})
+		rank := 1
+		for i, e := range ranked {
+			switch {
+			case e.days < universeDays:
+				if i < universeSize-1 {
+					excluded = append(excluded, Excluded{e.Symbol, from, i + 2, universeDays - e.days})
+				}
+			case rank < universeSize:
+				rank++
+				e.Rank = rank
+				out = append(out, e.Member)
+			}
+		}
 	}
-	return out
+	return out, excluded
 }
