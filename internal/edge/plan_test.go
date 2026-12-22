@@ -262,6 +262,9 @@ func TestPlanRecordsGaps(t *testing.T) {
 	if _, err := db.Exec(`DELETE FROM candles WHERE symbol = 'AAAUSDT' AND interval = '5m' AND open_ms >= ? AND open_ms < ?`, hole, hole+3*m5MS); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := db.Exec(`DELETE FROM candles WHERE symbol = 'BBBUSDT' AND interval = '1d' AND open_ms = ?`, utc(2025, 4, 4)); err != nil {
+		t.Fatal(err)
+	}
 	db.Close()
 	cfg := planConfig(market, filepath.Join(t.TempDir(), "e.sqlite"))
 	if err := Plan(t.Context(), cfg); err != nil {
@@ -273,6 +276,9 @@ func TestPlanRecordsGaps(t *testing.T) {
 	}
 	if !strings.Contains(report.String(), "| AAAUSDT | 2025-07-08 00:00 | 2025-07-08 00:15 | 3 |") {
 		t.Fatalf("the gap is not listed:\n%s", report.String())
+	}
+	if !strings.Contains(report.String(), "| 2025-07-01 | BBBUSDT | 2 | 1 |") {
+		t.Fatalf("the excluded symbol is not listed:\n%s", report.String())
 	}
 }
 
