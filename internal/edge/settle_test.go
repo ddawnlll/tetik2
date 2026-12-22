@@ -810,3 +810,11 @@ func TestSettleFundingIntervals(t *testing.T) {
 		}
 	}
 }
+
+func TestSettleTruncationStaysInDiscovery(t *testing.T) {
+	october, year := utc(2025, 10, 1), utc(2026, 10, 1)
+	got := discoverySpans([]span{{october, holdoutStartMS + 31*dayMS}, {year, year + 90*dayMS}})
+	if len(got) != 1 || got[0].from >= october || got[0].to != embargoStartMS {
+		t.Fatalf("%+v", got)
+	}
+}

@@ -54,23 +54,13 @@ func VerifyTruncation(ctx context.Context, marketPath, path string, n int) (chec
 	}
 	defer m.db.Close()
 	spans := memberSpans(members)
-	// Discovery signals need nothing from the embargo or the holdout.
-	discovery := func(symbol string) []span {
-		var out []span
-		for _, s := range withWarmup(spans[symbol]) {
-			if s.from < embargoStartMS {
-				out = append(out, span{s.from, min(s.to, embargoStartMS)})
-			}
-		}
-		return out
-	}
-	btc, err := readSpans(ctx, m, btcSymbol, discovery(btcSymbol))
+	btc, err := readSpans(ctx, m, btcSymbol, discoverySpans(spans[btcSymbol]))
 	if err != nil {
 		return 0, nil, err
 	}
 	for group := range chunksBy(sample, func(s storedSignal) string { return s.Symbol }) {
 		symbol := group[0].Symbol
-		wide, bars := discovery(symbol), btc
+		wide, bars := discoverySpans(spans[symbol]), btc
 		if symbol != btcSymbol {
 			if bars, err = readSpans(ctx, m, symbol, wide); err != nil {
 				return 0, nil, err
@@ -128,6 +118,18 @@ func VerifyTruncation(ctx context.Context, marketPath, path string, n int) (chec
 		}
 	}
 	return checked, failed, nil
+}
+
+// discoverySpans is what discovery signals need: nothing from the embargo or the
+// holdout.
+func discoverySpans(member []span) []span {
+	var out []span
+	for _, s := range withWarmup(member) {
+		if s.from < embargoStartMS {
+			out = append(out, span{s.from, min(s.to, embargoStartMS)})
+		}
+	}
+	return out
 }
 
 func closedBy(bars []Bar, at int64) []Bar {
