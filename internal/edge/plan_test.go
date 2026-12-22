@@ -1,0 +1,329 @@
+package edge
+
+import (
+	"database/sql"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	_ "modernc.org/sqlite"
+)
+
+const marketDDL = `
+CREATE TABLE candles (symbol TEXT NOT NULL, interval TEXT NOT NULL, open_ms INTEGER NOT NULL, close_ms INTEGER NOT NULL,
+  open_e8 INTEGER NOT NULL, high_e8 INTEGER NOT NULL, low_e8 INTEGER NOT NULL, close_e8 INTEGER NOT NULL, volume_e4 INTEGER NOT NULL,
+  quote_volume_e8 INTEGER NOT NULL, trades INTEGER NOT NULL, taker_buy_base_e4 INTEGER NOT NULL, taker_buy_quote_e8 INTEGER NOT NULL,
+  PRIMARY KEY (symbol, interval, open_ms)) WITHOUT ROWID;
+CREATE TABLE funding (symbol TEXT NOT NULL, funding_ms INTEGER NOT NULL, rate_ppb INTEGER NOT NULL, PRIMARY KEY (symbol, funding_ms)) WITHOUT ROWID;
+CREATE TABLE failures (symbol TEXT NOT NULL, dataset TEXT NOT NULL, interval TEXT NOT NULL, month TEXT NOT NULL, reason TEXT NOT NULL,
+  attempts INTEGER NOT NULL, at_ms INTEGER NOT NULL, PRIMARY KEY (symbol, dataset, interval, month)) WITHOUT ROWID;`
+
+// planMarket returns a private copy of a small market: BTC and two altcoins,
+// 2025-01-02 to 2025-10-20. The altcoins have exactly the 180 days that the
+// July quarter needs, and 5m bars from its warm-up on. BBBUSDT stops trading on
+// 2025-08-15.
+func planMarket(t *testing.T) string {
+	t.Helper()
+	marketOnce.Do(func() { marketFile, marketErr = buildMarket() })
+	if marketErr != nil {
+		t.Fatal(marketErr)
+	}
+	path := filepath.Join(t.TempDir(), "market.sqlite")
+	if err := os.WriteFile(path, marketFile, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+var (
+	marketOnce sync.Once
+	marketFile []byte
+	marketErr  error
+)
+
+func buildMarket() ([]byte, error) {
+	dir, err := os.MkdirTemp("", "edge-market")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(dir)
+	path := filepath.Join(dir, "market.sqlite")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		return nil, err
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	if _, err := db.Exec(marketDDL); err != nil {
+		return nil, err
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	insert, err := tx.Prepare(`INSERT INTO candles VALUES (?,?,?,?,?,?,?,?,0,?,0,0,0)`)
+	if err != nil {
+		return nil, err
+	}
+	put := func(symbol, interval string, b Bar) error {
+		_, err := insert.Exec(symbol, interval, b.OpenMS, b.CloseMS-1, b.Open, b.High, b.Low, b.Close, b.QuoteVolume)
+		return err
+	}
+	from := utc(2025, 1, 2)
+	for i, symbol := range []string{btcSymbol, "AAAUSDT", "BBBUSDT"} {
+		end, fine := utc(2025, 10, 20), utc(2025, 3, 3)
+		if symbol == btcSymbol {
+			fine = from
+		}
+		if symbol == "BBBUSDT" {
+			end = utc(2025, 8, 15)
+		}
+		day := bucket{step: dayMS}
+		for _, b := range synthetic(uint64(i+1), int((end-from)/m5MS), from) {
+			b.QuoteVolume = int64(1000 * (i + 1))
+			if b.OpenMS >= fine {
+				if err := put(symbol, "5m", b); err != nil {
+					return nil, err
+				}
+			}
+			if d, ok := day.add(b); ok {
+				if err := put(symbol, "1d", d); err != nil {
+					return nil, err
+				}
+			}
+		}
+		for at := from; at < end; at += 8 * hourMS {
+			if _, err := tx.Exec(`INSERT INTO funding VALUES (?,?,?)`, symbol, at, 100_000+at/hourMS%977); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	if err := db.Close(); err != nil {
+		return nil, err
+	}
+	return os.ReadFile(path)
+}
+
+func planConfig(market, db string) PlanConfig {
+	return PlanConfig{Market: market, DB: db, Fees: Fees{MakerBPS: 2, TakerBPS: 5}, PlanSHA256: strings.Repeat("a", 64), Commit: strings.Repeat("b", 40), Now: time.UnixMilli(1)}
+}
+
+func TestPlanIsDeterministic(t *testing.T) {
+	market, dir := planMarket(t), t.TempDir()
+	var digests []string
+	for i := range 2 {
+		cfg := planConfig(market, filepath.Join(dir, fmt.Sprintf("e%d.sqlite", i)))
+		cfg.Now = time.UnixMilli(int64(1000 + i))
+		if err := Plan(t.Context(), cfg); err != nil {
+			t.Fatal(err)
+		}
+		d, err := Digest(t.Context(), cfg.DB)
+		if err != nil {
+			t.Fatal(err)
+		}
+		digests = append(digests, d)
+	}
+	if digests[0] != digests[1] || len(digests[0]) != 64 {
+		t.Fatalf("digests differ: %v", digests)
+	}
+
+	path := filepath.Join(dir, "e0.sqlite")
+	if err := Plan(t.Context(), planConfig(market, path)); err == nil || !strings.Contains(err.Error(), "already") {
+		t.Fatalf("a second plan into the same database: %v", err)
+	}
+	db, err := openReadOnly(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	count := func(query string) (n int) {
+		t.Helper()
+		if err := db.QueryRow(query).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if n := count(`SELECT COUNT(*) FROM signals`); n < 20 {
+		t.Fatalf("only %d signals, the test proves little", n)
+	}
+	for name, query := range map[string]string{
+		"outside the universe interval": `SELECT COUNT(*) FROM signals s WHERE NOT EXISTS (SELECT 1 FROM universe u WHERE u.symbol = s.symbol AND s.decision_ms >= u.from_ms AND s.decision_ms < u.to_ms)`,
+		"without nine conditions":       `SELECT COUNT(*) FROM signals s WHERE (SELECT COUNT(*) FROM conditions c WHERE c.signal_id = s.signal_id) <> 9`,
+		"after the delisting":           fmt.Sprintf(`SELECT COUNT(*) FROM signals WHERE symbol = 'BBBUSDT' AND decision_ms > %d`, utc(2025, 8, 15)),
+		"outside the splits":            fmt.Sprintf(`SELECT COUNT(*) FROM signals WHERE decision_ms < %d`, utc(2020, 4, 1)),
+	} {
+		if n := count(query); n != 0 {
+			t.Errorf("%d signals %s", n, name)
+		}
+	}
+	for _, symbol := range []string{btcSymbol, "AAAUSDT", "BBBUSDT"} {
+		if count(`SELECT COUNT(*) FROM signals WHERE symbol = '`+symbol+`'`) == 0 {
+			t.Errorf("no signal for %s", symbol)
+		}
+	}
+
+	var report strings.Builder
+	if err := WriteCounts(t.Context(), path, &report); err != nil {
+		t.Fatal(err)
+	}
+	text := report.String()
+	if strings.Count(text, "\n| `") != 72 || !strings.Contains(text, "UNDERPOWERED (upper bound)") || !strings.Contains(text, "BBBUSDT") {
+		t.Fatalf("report:\n%s", text)
+	}
+	again := strings.Builder{}
+	if err := WriteCounts(t.Context(), path, &again); err != nil || again.String() != text {
+		t.Fatalf("the report is not deterministic: %v", err)
+	}
+}
+
+func TestPlanWritesNoOutcomes(t *testing.T) {
+	cfg := planConfig(planMarket(t), filepath.Join(t.TempDir(), "e.sqlite"))
+	if err := Plan(t.Context(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	db, err := openReadOnly(cfg.DB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for _, table := range []string{"outcomes", "holdout_opens"} {
+		var n int
+		if err := db.QueryRow(`SELECT COUNT(*) FROM ` + table).Scan(&n); err != nil || n != 0 {
+			t.Fatalf("%s has %d rows, %v", table, n, err)
+		}
+	}
+	source, err := os.ReadFile("plan.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(strings.ToLower(string(source)), "outcome") {
+		t.Fatal("plan.go refers to outcomes")
+	}
+}
+
+func TestPlanRefusesMissingData(t *testing.T) {
+	for name, tc := range map[string]struct{ damage, want string }{
+		"5m month":       {fmt.Sprintf(`DELETE FROM candles WHERE symbol = 'AAAUSDT' AND interval = '5m' AND open_ms >= %d AND open_ms < %d`, utc(2025, 9, 1), utc(2025, 10, 1)), "AAAUSDT 2025-09"},
+		"no 5m":          {`DELETE FROM candles WHERE symbol = 'BBBUSDT' AND interval = '5m'`, "BBBUSDT"},
+		"btc day":        {fmt.Sprintf(`DELETE FROM candles WHERE symbol = 'BTCUSDT' AND interval = '1d' AND open_ms = %d`, utc(2025, 5, 5)), "2025-05"},
+		"failed sync":    {`INSERT INTO failures VALUES ('ZZZUSDT', 'klines', '1d', '2025-03', 'x', 3, 1)`, "ZZZUSDT 2025-03"},
+		"failed 5m":      {`INSERT INTO failures VALUES ('AAAUSDT', 'klines', '5m', '2025-08', 'x', 3, 1)`, "AAAUSDT 2025-08"},
+		"failed funding": {`INSERT INTO failures VALUES ('AAAUSDT', 'funding', '', '2025-07', 'x', 3, 1)`, "AAAUSDT 2025-07"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			market := planMarket(t)
+			db, err := sql.Open("sqlite", market)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.Exec(tc.damage); err != nil {
+				t.Fatal(err)
+			}
+			db.Close()
+			cfg := planConfig(market, filepath.Join(t.TempDir(), "e.sqlite"))
+			if err := Plan(t.Context(), cfg); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v, want %q", err, tc.want)
+			}
+			if _, err := os.Stat(cfg.DB); !os.IsNotExist(err) {
+				t.Fatalf("a failed plan left a database: %v", err)
+			}
+		})
+	}
+}
+
+func TestPlanRecordsGaps(t *testing.T) {
+	market := planMarket(t)
+	db, err := sql.Open("sqlite", market)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hole := utc(2025, 9, 10)
+	if _, err := db.Exec(`DELETE FROM candles WHERE symbol = 'AAAUSDT' AND interval = '5m' AND open_ms >= ? AND open_ms < ?`, hole, hole+3*m5MS); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	cfg := planConfig(market, filepath.Join(t.TempDir(), "e.sqlite"))
+	if err := Plan(t.Context(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	var report strings.Builder
+	if err := WriteCounts(t.Context(), cfg.DB, &report); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(report.String(), "| AAAUSDT | 2025-09-10 00:00 | 2025-09-10 00:15 | 3 |") {
+		t.Fatalf("the gap is not listed:\n%s", report.String())
+	}
+}
+
+func TestSplitBoundaries(t *testing.T) {
+	for _, tc := range []struct {
+		at            int64
+		before, after string
+	}{
+		{utc(2020, 4, 1), "", "discovery"},
+		{utc(2025, 11, 27), "discovery", "embargo"},
+		{utc(2025, 12, 1), "embargo", "holdout"},
+		{utc(2026, 12, 1), "holdout", ""},
+	} {
+		if got := splitOf(tc.at - 1); got != tc.before {
+			t.Errorf("1 ms before %d: %q, want %q", tc.at, got, tc.before)
+		}
+		if got := splitOf(tc.at); got != tc.after {
+			t.Errorf("at %d: %q, want %q", tc.at, got, tc.after)
+		}
+	}
+	for _, tc := range []struct {
+		at             time.Time
+		frame, cluster string
+	}{
+		{time.Date(2024, 3, 9, 23, 0, 0, 0, time.UTC), "1h", "2024-03-09"},
+		{time.Date(2024, 3, 10, 0, 0, 0, 0, time.UTC), "1h", "2024-03-10"},
+		{time.Date(2024, 3, 9, 0, 0, 0, 0, time.UTC), "4h", "2024-W10"},
+		{time.Date(2024, 12, 30, 0, 0, 0, 0, time.UTC), "4h", "2025-W01"},
+		{time.Date(2021, 1, 3, 20, 0, 0, 0, time.UTC), "4h", "2020-W53"},
+	} {
+		if got := clusterKey(tc.at.UnixMilli(), tc.frame); got != tc.cluster {
+			t.Errorf("%v %s: %q, want %q", tc.at, tc.frame, got, tc.cluster)
+		}
+	}
+}
+
+func TestCandidateFamilyIsExactly72(t *testing.T) {
+	seen := map[string]bool{}
+	for _, c := range Candidates() {
+		seen[c.ID] = true
+		word := map[int]string{1: "take", -1: "skip"}[c.Direction]
+		if c.ID != strings.Join([]string{c.Setup, c.Timeframe, c.Condition, word}, "|") {
+			t.Errorf("id %q does not match %+v", c.ID, c)
+		}
+	}
+	if len(Candidates()) != 72 || len(seen) != 72 || !seen["sweep_reversal|1h|htf_aligned|take"] || !seen["target_first_fvg|4h|rr_ge_2|skip"] {
+		t.Fatalf("%d candidates, %d distinct", len(Candidates()), len(seen))
+	}
+	// Every condition that Detect returns is in the family, and no other.
+	conditions := map[string]bool{}
+	for _, c := range Candidates() {
+		conditions[c.Condition] = true
+	}
+	signals, _, err := Detect(Input{Symbol: "AAAUSDT", M5: synthetic(3, 40_000, utc(2024, 1, 1))}, "1h", Fees{2, 5})
+	if err != nil || len(signals) == 0 {
+		t.Fatalf("%d signals, %v", len(signals), err)
+	}
+	for _, c := range signals[0].Conditions {
+		if !conditions[c.ID] {
+			t.Errorf("%s is not in the family", c.ID)
+		}
+		delete(conditions, c.ID)
+	}
+	if len(conditions) != 0 {
+		t.Errorf("Detect never returns %v", conditions)
+	}
+}
