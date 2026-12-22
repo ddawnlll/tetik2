@@ -112,3 +112,23 @@ func TestParseConditionPolicyKeys(t *testing.T) {
 		})
 	}
 }
+
+func TestResilienceConfig(t *testing.T) {
+	want := config.Resilience{RetryBase: 5 * time.Second, RetryMax: 5 * time.Minute, MaxBackfillCandles: 1000}
+	shipped, err := config.LoadResilience(filepath.Join("..", "..", "config"))
+	if err != nil || shipped != want {
+		t.Fatalf("shipped = %+v, %v", shipped, err)
+	}
+	if absent, err := config.ParseResilience([]byte("[runtime]\n")); err != nil || absent != want {
+		t.Fatalf("absent = %+v, %v", absent, err)
+	}
+	custom, err := config.ParseResilience([]byte("[resilience]\nretry_base = \"1s\"\nretry_max = \"1m\"\nmax_backfill_candles = 60\n"))
+	if err != nil || custom != (config.Resilience{RetryBase: time.Second, RetryMax: time.Minute, MaxBackfillCandles: 60}) {
+		t.Fatalf("custom = %+v, %v", custom, err)
+	}
+	for _, bad := range []string{`retry_base = "0s"`, `retry_base = "-5s"`, `retry_base = "5"`, `retry_max = "1s"`, `retry_max = "soon"`, `max_backfill_candles = 0`, `max_backfill_candles = 1499`} {
+		if _, err := config.ParseResilience([]byte("[resilience]\n" + bad + "\n")); err == nil {
+			t.Errorf("accepted %s", bad)
+		}
+	}
+}

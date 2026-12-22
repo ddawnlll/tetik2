@@ -184,3 +184,60 @@ func ParseGuardRuntime(data []byte) (GuardRuntimeConfig, error) {
 	}
 	return out, nil
 }
+
+// Exchange limit of one kline request, minus the open candle and one spare.
+const maxBackfillCandles = 1498
+
+// Resilience bounds how the paper loop rides out feed and model outages.
+type Resilience struct {
+	RetryBase, RetryMax time.Duration
+	MaxBackfillCandles  int
+}
+
+// LoadResilience reads and validates [resilience] from tetik.toml in dir.
+func LoadResilience(dir string) (Resilience, error) {
+	data, err := os.ReadFile(filepath.Join(dir, "tetik.toml"))
+	if err != nil {
+		return Resilience{}, err
+	}
+	return ParseResilience(data)
+}
+
+// ParseResilience parses [resilience]; absent keys keep the documented defaults.
+func ParseResilience(data []byte) (Resilience, error) {
+	var raw struct {
+		Resilience struct {
+			RetryBase          *string `toml:"retry_base"`
+			RetryMax           *string `toml:"retry_max"`
+			MaxBackfillCandles *int64  `toml:"max_backfill_candles"`
+		} `toml:"resilience"`
+	}
+	if err := toml.Unmarshal(data, &raw); err != nil {
+		return Resilience{}, err
+	}
+	out := Resilience{RetryBase: 5 * time.Second, RetryMax: 5 * time.Minute, MaxBackfillCandles: 1000}
+	for _, key := range []struct {
+		name  string
+		value *string
+		dst   *time.Duration
+	}{{"retry_base", raw.Resilience.RetryBase, &out.RetryBase}, {"retry_max", raw.Resilience.RetryMax, &out.RetryMax}} {
+		if key.value == nil {
+			continue
+		}
+		d, err := time.ParseDuration(*key.value)
+		if err != nil {
+			return Resilience{}, errors.New("resilience." + key.name + " invalid duration")
+		}
+		*key.dst = d
+	}
+	if out.RetryBase <= 0 || out.RetryMax < out.RetryBase {
+		return Resilience{}, errors.New("resilience.retry_base must be positive and not above retry_max")
+	}
+	if n := raw.Resilience.MaxBackfillCandles; n != nil {
+		if *n < 1 || *n > maxBackfillCandles {
+			return Resilience{}, errors.New("resilience.max_backfill_candles out of range")
+		}
+		out.MaxBackfillCandles = int(*n)
+	}
+	return out, nil
+}

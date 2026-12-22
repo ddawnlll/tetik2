@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"tetik/internal/config"
 	"tetik/internal/guard"
 	"tetik/internal/ledger"
 	"tetik/internal/llm"
@@ -39,6 +40,10 @@ type shadow struct {
 	dossier                                     *signals.Dossier
 	dossierVersion                              uint64
 	modelDisabled                               bool
+	resilience                                  config.Resilience
+	wait                                        func(context.Context, time.Duration) // nil: real time
+	feedFailures, modelFailures                 int                                  // consecutive
+	modelRetryAt                                time.Time                            // zero: no backoff
 }
 
 func (s *shadow) status(ctx context.Context) map[string]any {
@@ -57,13 +62,17 @@ func (s *shadow) status(ctx context.Context) map[string]any {
 		}
 		p = map[string]any{"side": side, "qty_lots": max(x.Lots, -x.Lots), "entry_ticks": x.Entry, "mark_ticks": s.paper.Mark, "leverage": x.Leverage, "unrealized_micro_usdt": b.Unrealized}
 	}
+	var retryAt any
+	if !s.modelRetryAt.IsZero() {
+		retryAt = s.modelRetryAt.UnixMilli()
+	}
 	now := s.now()
 	return map[string]any{"mode": "shadow", "symbol": "BTCUSDT", "started_ms": s.started.UnixMilli(), "updated_ms": now.UnixMilli(), "state_version": s.paper.Version, "pending": s.paper.Pending,
 		"feed":     map[string]any{"last_kline_ms": s.paper.LastCandle, "stale": s.paper.LastCandle == 0 || now.UnixMilli()-s.paper.LastCandle > 120_000, "gaps": s.gaps},
 		"account":  map[string]any{"wallet_micro_usdt": s.paper.Wallet, "equity_micro_usdt": eq, "realized_pnl_micro_usdt": s.paper.Realized, "fees_paid_micro_usdt": s.paper.Fees, "funding_micro_usdt": nil},
 		"position": p, "last_decision": s.decision,
 		"guard":    map[string]any{"halted": s.halted, "entries_enabled": s.paperActions && !s.halted, "denials": nil, "last_denial": nil},
-		"counters": map[string]any{"wakes": s.wakes, "tool_calls": 0, "llm_calls": s.calls, "llm_errors": s.failures, "model_disabled": s.modelDisabled, "entry_attempts": 0, "entries_denied": nil},
+		"counters": map[string]any{"wakes": s.wakes, "tool_calls": 0, "llm_calls": s.calls, "llm_errors": s.failures, "model_disabled": s.modelDisabled, "feed_failures": s.feedFailures, "model_failures": s.modelFailures, "model_retry_at_ms": retryAt, "entry_attempts": 0, "entries_denied": nil},
 	}
 }
 
@@ -103,7 +112,7 @@ func (s *shadow) wake(ctx context.Context, rows []candle) error {
 	if _, err = s.db.AppendEvent(ctx, latest.At, "shadow_observation", blob); err != nil {
 		return err
 	}
-	if s.modelDisabled {
+	if s.modelDisabled || now.Before(s.modelRetryAt) {
 		return nil
 	}
 	level, err := llm.DefaultBudget().Level(ctx, s.db.SQL(), now)
@@ -148,7 +157,7 @@ func (s *shadow) wake(ctx context.Context, rows []candle) error {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			return s.disableModel(ctx, "provider_failure")
+			return s.delayModel(ctx, "provider_failure")
 		}
 		m := reply.Choices[0].Message
 		prices := llm.Prices{Input: 150_000, Cache: 3_000, Output: 600_000, PeakMultiplier: 2}
@@ -182,9 +191,17 @@ func (s *shadow) wake(ctx context.Context, rows []candle) error {
 		if err = tx.Commit(); err != nil {
 			return err
 		}
+		s.modelFailures, s.modelRetryAt = 0, time.Time{}
 		if len(m.ToolCalls) != 0 {
-			if !s.paperActions || len(m.ToolCalls) != 1 {
+			if !s.paperActions {
 				return s.disableModel(ctx, "unexpected_tool_batch")
+			}
+			if len(m.ToolCalls) > 1 {
+				requestMessages = append(requestMessages, m)
+				for _, call := range m.ToolCalls {
+					requestMessages = append(requestMessages, llm.Message{Role: "tool", ToolCallID: call.ID, Content: `{"error":"one tool call per turn"}`})
+				}
+				continue
 			}
 			call := m.ToolCalls[0]
 			if call.ID == "" {
@@ -218,6 +235,25 @@ func (s *shadow) wake(ctx context.Context, rows []candle) error {
 	return nil
 }
 
+// delayModel pauses model calls after a provider error. It must not use the
+// guard's halt, which cannot be undone in the same process. Nothing else can
+// open a position, so cancelling the pending entry stops new exposure.
+func (s *shadow) delayModel(ctx context.Context, reason string) error {
+	s.failures++
+	s.modelFailures++
+	s.modelRetryAt = s.now().Add(backoff(s.modelFailures, s.resilience.RetryBase, s.resilience.RetryMax))
+	if err := s.cancelPaperPending(); err != nil {
+		return err
+	}
+	data, err := json.Marshal(map[string]any{"reason": reason, "failures": s.modelFailures, "retry_at_ms": s.modelRetryAt.UnixMilli()})
+	if err != nil {
+		return err
+	}
+	_, err = s.db.AppendEvent(ctx, s.now().UnixMilli(), "shadow_model_retry", data)
+	return err
+}
+
+// disableModel is permanent: without usage data, spending is not measured.
 func (s *shadow) disableModel(ctx context.Context, reason string) error {
 	s.failures++
 	s.modelDisabled = true
@@ -326,21 +362,30 @@ func (s *shadow) poll(ctx context.Context) error {
 			}
 		}
 	}
-	rows, err := s.feed.klines(ctx, "1m", s.now())
+	start := s.paper.LastCandle
+	limit := klineWindow
+	if start > 0 {
+		missing := (s.now().UnixMilli() - start) / 60_000
+		if missing > int64(s.resilience.MaxBackfillCandles) {
+			s.gaps++
+			return fmt.Errorf("public feed gap of %d minutes exceeds the backfill limit", missing)
+		}
+		limit = max(limit, int(missing)+2) // the open candle and one that may close meanwhile
+	}
+	rows, err := s.feed.lastKlines(ctx, "1m", s.now(), limit)
 	if err != nil {
 		return err
 	}
-	start := s.paper.LastCandle
 	latest := rows[len(rows)-1]
 	if s.now().UnixMilli()-latest.At > 120_000 {
-		return errors.New("stale public feed")
+		return feedError{errors.New("stale public feed")}
 	}
 	if latest.At <= start {
 		return nil
 	}
 	if start > 0 && rows[0].At-start > 60_000 {
 		s.gaps++
-		return errors.New("public feed gap exceeds backfill window")
+		return fmt.Errorf("public feed gap: %d minutes missing from the reply", (rows[0].At-start)/60_000-1)
 	}
 	for _, c := range rows {
 		if c.At <= start || start == 0 && c.At != latest.At {
@@ -411,7 +456,18 @@ func (s *shadow) poll(ctx context.Context) error {
 	if err := s.persist(ctx); err != nil {
 		return err
 	}
-	return s.wake(ctx, rows)
+	return s.wake(ctx, rows[max(0, len(rows)-klineWindow):])
+}
+
+const pollInterval = 5 * time.Second
+
+func sleepFor(ctx context.Context, d time.Duration) {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+	case <-timer.C:
+	}
 }
 
 func runLoop(ctx context.Context, duration time.Duration, out io.Writer, s *shadow) error {
@@ -434,22 +490,33 @@ func runLoop(ctx context.Context, duration time.Duration, out io.Writer, s *shad
 		run, cancel = context.WithTimeout(ctx, duration)
 	}
 	defer cancel()
-	ticker := time.NewTicker(5 * time.Second)
-	defer ticker.Stop()
+	wait := s.wait
+	if wait == nil {
+		wait = sleepFor
+	}
 	var fatal error
 	for {
-		if err := s.poll(run); err != nil && run.Err() == nil {
+		delay := pollInterval
+		err := s.poll(run)
+		var outage feedError
+		switch {
+		case err == nil:
+			s.feedFailures = 0
+		case run.Err() != nil:
+		case errors.As(err, &outage):
+			s.feedFailures++
+			delay = backoff(s.feedFailures, s.resilience.RetryBase, s.resilience.RetryMax)
+		default:
 			fatal = err
+		}
+		if fatal != nil {
 			break
 		}
 		if err := s.persist(ctx); err != nil {
 			fatal = err
 			break
 		}
-		select {
-		case <-run.Done():
-		case <-ticker.C:
-		}
+		wait(run, delay)
 		if run.Err() != nil {
 			break
 		}
