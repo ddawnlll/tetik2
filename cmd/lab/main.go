@@ -81,7 +81,7 @@ func main() {
 	}
 }
 
-const episodesUsage = "lab episodes plan|counts|digest [--market PATH] [--db PATH] [--config DIR] [--plan PATH] [--commit SHA] [--out PATH]"
+const episodesUsage = "lab episodes plan|counts|digest|settle [--market PATH] [--db PATH] [--config DIR] [--plan PATH] [--commit SHA] [--out PATH] [--split discovery] [--compare PATH] [--review DIR]"
 
 func episodes(args []string) error {
 	if len(args) == 0 {
@@ -92,11 +92,18 @@ func episodes(args []string) error {
 	fs := flag.NewFlagSet("episodes "+args[0], flag.ContinueOnError)
 	db := fs.String("db", "var/lab/episodes.sqlite", "episode database")
 	switch args[0] {
-	case "plan":
+	case "plan", "settle":
 		market := fs.String("market", "var/dataset/market.sqlite", "market database, opened read-only")
 		dir := fs.String("config", "config", "directory with tetik.toml")
 		plan := fs.String("plan", "docs/lab/004-plan.md", "approved plan, recorded by its hash")
 		commit := fs.String("commit", "", "git commit (defaults to git rev-parse HEAD)")
+		var split, compare, out, review *string
+		if args[0] == "settle" {
+			split = fs.String("split", "", "only discovery is accepted")
+			compare = fs.String("compare", "", "second settled database whose digest must be equal")
+			out = fs.String("out", "docs/lab/004-stage-a.md", "report file")
+			review = fs.String("review", "var/lab/review", "directory for the charts")
+		}
 		if err := parseAll(fs, args[1:]); err != nil {
 			return err
 		}
@@ -115,10 +122,15 @@ func episodes(args []string) error {
 			}
 			*commit = strings.TrimSpace(string(head))
 		}
-		return edge.Plan(ctx, edge.PlanConfig{
-			Market: *market, DB: *db, PlanSHA256: fmt.Sprintf("%x", sha256.Sum256(text)), Commit: *commit, Now: time.Now(),
-			Fees: edge.Fees{MakerBPS: int64(fees.MakerBPS), TakerBPS: int64(fees.TakerBPS)},
-		})
+		hash := fmt.Sprintf("%x", sha256.Sum256(text))
+		rates := edge.Fees{MakerBPS: int64(fees.MakerBPS), TakerBPS: int64(fees.TakerBPS)}
+		if args[0] == "plan" {
+			return edge.Plan(ctx, edge.PlanConfig{Market: *market, DB: *db, PlanSHA256: hash, Commit: *commit, Now: time.Now(), Fees: rates})
+		}
+		if err := edge.SettleAll(ctx, edge.SettleConfig{Market: *market, DB: *db, Split: *split, PlanSHA256: hash, Commit: *commit, Now: time.Now(), Fees: rates}); err != nil {
+			return err
+		}
+		return stageA(ctx, *market, *db, *compare, *out, *review)
 	case "counts":
 		out := fs.String("out", "docs/lab/004-counts.md", "report file")
 		if err := parseAll(fs, args[1:]); err != nil {
@@ -141,6 +153,37 @@ func episodes(args []string) error {
 		return nil
 	}
 	return errors.New("usage: " + episodesUsage)
+}
+
+// stageA checks the gates of a settled database and writes the report.
+func stageA(ctx context.Context, market, db, compare, out, review string) error {
+	gates := edge.StageAGates{SameDigest: "not checked"}
+	if compare != "" {
+		first, err := edge.Digest(ctx, db)
+		if err != nil {
+			return err
+		}
+		second, err := edge.Digest(ctx, compare)
+		if err != nil {
+			return err
+		}
+		gates.SameDigest = "yes"
+		if first != second {
+			gates.SameDigest = "NO"
+		}
+	}
+	var err error
+	if gates.TruncationChecked, gates.TruncationFailed, err = edge.VerifyTruncation(ctx, market, db, 200); err != nil {
+		return err
+	}
+	if gates.Charts, err = edge.WriteReview(ctx, market, db, review); err != nil {
+		return err
+	}
+	var report strings.Builder
+	if err := edge.WriteStageA(ctx, db, gates, &report); err != nil {
+		return err
+	}
+	return os.WriteFile(out, []byte(report.String()), 0o644)
 }
 
 func parseAll(fs *flag.FlagSet, args []string) error {
