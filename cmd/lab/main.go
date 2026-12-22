@@ -24,15 +24,16 @@ import (
 )
 
 func main() {
-	if len(os.Args) > 1 && os.Args[1] == "episodes" {
-		if err := episodes(os.Args[2:]); err != nil {
+	commands := map[string]func([]string) error{"episodes": episodes, "edge": edgeStages}
+	if len(os.Args) > 1 && commands[os.Args[1]] != nil {
+		if err := commands[os.Args[1]](os.Args[2:]); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
 		return
 	}
 	if len(os.Args) < 2 || os.Args[1] != "stage-b" {
-		fmt.Fprintln(os.Stderr, "usage: lab stage-b [--out DIR] [--trials PATH] [--commit SHA] [--command TEXT] [--workers N] [--determinism-check]\n       "+episodesUsage)
+		fmt.Fprintln(os.Stderr, "usage: lab stage-b [--out DIR] [--trials PATH] [--commit SHA] [--command TEXT] [--workers N] [--determinism-check]\n       "+episodesUsage+"\n       "+edgeUsage)
 		os.Exit(2)
 	}
 	fs := flag.NewFlagSet("stage-b", flag.ExitOnError)
@@ -115,12 +116,8 @@ func episodes(args []string) error {
 		if err != nil {
 			return err
 		}
-		if *commit == "" {
-			head, err := exec.Command("git", "rev-parse", "HEAD").Output()
-			if err != nil {
-				return fmt.Errorf("git commit: %w", err)
-			}
-			*commit = strings.TrimSpace(string(head))
+		if err := defaultCommit(commit); err != nil {
+			return err
 		}
 		hash := fmt.Sprintf("%x", sha256.Sum256(text))
 		rates := edge.Fees{MakerBPS: int64(fees.MakerBPS), TakerBPS: int64(fees.TakerBPS)}
@@ -184,6 +181,46 @@ func stageA(ctx context.Context, market, db, compare, out, review string) error 
 		return err
 	}
 	return os.WriteFile(out, []byte(report.String()), 0o644)
+}
+
+func defaultCommit(commit *string) error {
+	if *commit != "" {
+		return nil
+	}
+	head, err := exec.Command("git", "rev-parse", "HEAD").Output()
+	if err != nil {
+		return fmt.Errorf("git commit: %w", err)
+	}
+	*commit = strings.TrimSpace(string(head))
+	return nil
+}
+
+const edgeUsage = "lab edge calibrate [--db PATH] [--out DIR] [--workers N] [--commit SHA]"
+
+// edgeStages runs the owner-gated stages of plan 004.
+func edgeStages(args []string) error {
+	if len(args) == 0 || args[0] != "calibrate" {
+		return errors.New("usage: " + edgeUsage)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	fs := flag.NewFlagSet("edge calibrate", flag.ContinueOnError)
+	db := fs.String("db", "var/lab/episodes.sqlite", "settled episode database")
+	out := fs.String("out", "docs/lab", "directory for the report, the result and the trial log")
+	workers := fs.Int("workers", 2, "parallel workers")
+	commit := fs.String("commit", "", "git commit (defaults to git rev-parse HEAD)")
+	if err := parseAll(fs, args[1:]); err != nil {
+		return err
+	}
+	if err := defaultCommit(commit); err != nil {
+		return err
+	}
+	result, err := lab.Calibrate(ctx, lab.CalibrateConfig{DB: *db, OutDir: *out, Commit: *commit, Command: "lab edge " + strings.Join(args, " "), Workers: *workers})
+	if err != nil {
+		return err
+	}
+	fmt.Printf("Stage B verdict: %s (%d of %d rotations, digest %s)\n", result.Verdict, result.FalseAlarms, result.Rotations, result.Digest)
+	return nil
 }
 
 func parseAll(fs *flag.FlagSet, args []string) error {
