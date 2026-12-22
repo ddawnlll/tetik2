@@ -244,3 +244,22 @@ func TestLedgerSchemaStays0005(t *testing.T) {
 		t.Fatal(version, err)
 	}
 }
+
+func TestImportRepeatsTheFamilyDecision(t *testing.T) {
+	row := func(condition string, n int, p, verdict string) string {
+		return fmt.Sprintf(`{"candidate_id":"target_first_fvg|1h|%s|take","n_in":%d,"n_out":80,"mean_in":0.2,"p":%s,"verdict":%q}`, condition, n, p, verdict)
+	}
+	for name, results := range map[string][2]string{
+		// Rising limits 0.025 and 0.05: the second passes and carries the first.
+		"both confirmed": {row("vol_high", 45, "0.03", "confirmed"), row("rr_ge_2", 45, "0.04", "confirmed")},
+		// A candidate without enough items counts in the family of two.
+		"counts in the family": {row("vol_high", 45, "0.03", "failed"), row("rr_ge_2", 12, "1", "inconclusive")},
+		// Its own small p-value does not help the other one.
+		"does not raise the limit": {row("vol_high", 45, "0.03", "failed"), row("rr_ge_2", 12, "0.001", "inconclusive")},
+	} {
+		want := strings.Count(results[0]+results[1], `"confirmed"`)
+		if n, err := ImportStageD(t.Context(), openLedger(t), resultFile(t, planHash, results[0], results[1]), hashes, 1); err != nil || n != want {
+			t.Errorf("%s: %d lessons, %v", name, n, err)
+		}
+	}
+}
