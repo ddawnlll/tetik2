@@ -515,6 +515,46 @@ func calibrationDB(t *testing.T, days int) string {
 	return path
 }
 
+// finishInterrupted cuts the log after three seeds, as a full disk would, and
+// expects a second run to add exactly the rest. A logged seed with another
+// result stops it.
+func finishInterrupted(t *testing.T, cfg CalibrateConfig) {
+	t.Helper()
+	trials, report := filepath.Join(cfg.OutDir, "trials.jsonl"), filepath.Join(cfg.OutDir, "004-stage-b.md")
+	full, err := os.ReadFile(trials)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.SplitAfter(string(full), "\n")
+	cut := strings.Join(lines[:3], "")
+	if err := os.Remove(report); err != nil {
+		t.Fatal(err)
+	}
+	changed := strings.Replace(cut, `"seed":4101,"rotations":3`, `"seed":4101,"rotations":4`, 1)
+	if changed == cut {
+		t.Fatalf("unexpected log: %s", cut)
+	}
+	if err := os.WriteFile(trials, []byte(changed), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Calibrate(t.Context(), cfg); err == nil {
+		t.Fatal("a different logged result was accepted")
+	}
+	if _, err := os.Stat(report); err == nil {
+		t.Fatal("a report was written for a contradicting log")
+	}
+	if err := os.WriteFile(trials, []byte(cut), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Calibrate(t.Context(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.ReadFile(trials)
+	if err != nil || !strings.HasPrefix(string(after), cut) || strings.Count(string(after), "\n") != 10 {
+		t.Fatalf("%v\n%s", err, after)
+	}
+}
+
 func TestRotationCalibrateReport(t *testing.T) {
 	t.Parallel()
 	db := calibrationDB(t, 450)
@@ -576,6 +616,9 @@ func TestRotationCalibrateReport(t *testing.T) {
 		}
 		if _, err := Calibrate(context.Background(), CalibrateConfig{DB: db, OutDir: out, Commit: "c", Command: "test", Workers: workers, Rotations: 3}); err == nil {
 			t.Fatal("Stage B ran twice on the same episodes")
+		}
+		if workers == 2 {
+			finishInterrupted(t, CalibrateConfig{DB: db, OutDir: out, Commit: "c", Command: "test", Workers: workers, Rotations: 3})
 		}
 		report, err := os.ReadFile(filepath.Join(out, "004-stage-b.md"))
 		if err != nil {

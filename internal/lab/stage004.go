@@ -15,6 +15,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -418,8 +419,10 @@ func summarize(groups map[string][]Trade, episodeDigest string, results []SeedRe
 	return out, nil
 }
 
-// Calibrate runs Stage B twice, compares the digests, and writes the report,
-// the result file and one trial line per seed.
+// Calibrate runs Stage B twice, compares the digests, and writes one trial line
+// per seed, the result file and the report. A finished run is not repeated. A
+// run that stopped while writing can be completed: its logged seeds must be
+// equal, and only what is missing is added.
 func Calibrate(ctx context.Context, cfg CalibrateConfig) (Calibration, error) {
 	rotations := cmp.Or(cfg.Rotations, rotations004)
 	groups, err := loadTrades(ctx, cfg.DB)
@@ -431,27 +434,40 @@ func Calibrate(ctx context.Context, cfg CalibrateConfig) (Calibration, error) {
 		return Calibration{}, err
 	}
 	trials := filepath.Join(cfg.OutDir, "trials.jsonl")
-	if used, err := alreadyRun(trials, experiment004, episodes); err != nil || used {
-		return Calibration{}, cmp.Or(err, errors.New("lab: Stage B has already run on these episodes"))
+	resultPath, reportPath := filepath.Join(cfg.OutDir, "results", experiment004+".json"), filepath.Join(cfg.OutDir, "004-stage-b.md")
+	logged, err := loggedRuns(trials, experiment004, episodes)
+	if err != nil {
+		return Calibration{}, err
 	}
-	if info, err := os.Stat(filepath.Join(cfg.OutDir, "results")); err != nil || !info.IsDir() {
+	_, noResult := os.Stat(resultPath)
+	_, noReport := os.Stat(reportPath)
+	if len(logged) == seeds004 && noResult == nil && noReport == nil {
+		return Calibration{}, errors.New("lab: Stage B has already run on these episodes")
+	}
+	if info, err := os.Stat(filepath.Dir(resultPath)); err != nil || !info.IsDir() {
 		return Calibration{}, fmt.Errorf("lab: %s has no results directory", cfg.OutDir)
 	}
-	first, err := calibrate(ctx, groups, episodes, rotations, cfg.Workers)
-	if err != nil {
-		return Calibration{}, err
-	}
-	second, err := calibrate(ctx, groups, episodes, rotations, cfg.Workers)
-	if err != nil {
-		return Calibration{}, err
-	}
-	if first.Digest != second.Digest {
-		return Calibration{}, fmt.Errorf("lab: two runs differ: %s and %s", first.Digest, second.Digest)
-	}
-	// The log comes first, so that no verdict is published without it.
 	runner := Runner{TrialsPath: trials, GitCommit: cfg.Commit}
+	parameters := map[string]any{"rotations": rotations, "episode_digest": episodes}
+	first, err := calibrateTwice(ctx, groups, episodes, rotations, cfg.Workers)
+	if err != nil {
+		if ctx.Err() == nil { // a failed run is a trial too
+			_, err = runner.Run(ctx, experiment004, firstSeed004, parameters, func(context.Context) (any, error) { return nil, err })
+		}
+		return Calibration{}, err
+	}
 	for _, seed := range first.Seeds {
-		parameters := map[string]any{"rotations": seed.Rotations, "episode_digest": episodes, "verdict": first.Verdict}
+		if earlier, ok := logged[seed.Seed]; ok {
+			same, err := sameJSON(earlier, seed)
+			if err != nil {
+				return Calibration{}, err
+			}
+			if !same {
+				return Calibration{}, fmt.Errorf("lab: seed %d is logged with another result", seed.Seed)
+			}
+			continue
+		}
+		parameters["verdict"] = first.Verdict
 		if _, err := runner.Run(ctx, experiment004, seed.Seed, parameters, func(context.Context) (any, error) { return seed, nil }); err != nil {
 			return Calibration{}, err
 		}
@@ -460,38 +476,68 @@ func Calibrate(ctx context.Context, cfg CalibrateConfig) (Calibration, error) {
 	if err != nil {
 		return Calibration{}, fmt.Errorf("lab: %w", err)
 	}
-	if err := os.WriteFile(filepath.Join(cfg.OutDir, "results", experiment004+".json"), append(encoded, '\n'), 0o644); err != nil {
+	if err := os.WriteFile(resultPath, append(encoded, '\n'), 0o644); err != nil {
 		return Calibration{}, fmt.Errorf("lab: %w", err)
 	}
-	if err := os.WriteFile(filepath.Join(cfg.OutDir, "004-stage-b.md"), []byte(reportStageB(first, second.Digest, cfg)), 0o644); err != nil {
+	if err := os.WriteFile(reportPath, []byte(reportStageB(first, cfg)), 0o644); err != nil {
 		return Calibration{}, fmt.Errorf("lab: %w", err)
 	}
 	return first, nil
 }
 
-// alreadyRun looks in the append-only trial log for a run of the experiment on
-// the same episodes.
-func alreadyRun(trials, experiment, digest string) (bool, error) {
+// calibrateTwice returns a result only when two runs agree.
+func calibrateTwice(ctx context.Context, groups map[string][]Trade, episodes string, rotations, workers int) (Calibration, error) {
+	first, err := calibrate(ctx, groups, episodes, rotations, workers)
+	if err != nil {
+		return Calibration{}, err
+	}
+	second, err := calibrate(ctx, groups, episodes, rotations, workers)
+	if err != nil {
+		return Calibration{}, err
+	}
+	if first.Digest != second.Digest {
+		return Calibration{}, fmt.Errorf("lab: two runs differ: %s and %s", first.Digest, second.Digest)
+	}
+	return first, nil
+}
+
+// loggedRuns returns the results per seed that the append-only trial log holds
+// for an experiment on the same episodes. Failed runs are left out.
+func loggedRuns(trials, experiment, digest string) (map[uint64]any, error) {
 	raw, err := os.ReadFile(trials)
 	if errors.Is(err, os.ErrNotExist) {
-		return false, nil
+		return nil, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("lab: %w", err)
+		return nil, fmt.Errorf("lab: %w", err)
 	}
+	out := map[uint64]any{}
 	for line := range strings.Lines(string(raw)) {
 		var trial TrialRecord
 		if err := json.Unmarshal([]byte(line), &trial); err != nil {
-			return false, fmt.Errorf("lab: trial log: %w", err)
+			return nil, fmt.Errorf("lab: trial log: %w", err)
 		}
-		if trial.ExperimentID == experiment && trial.Parameters["episode_digest"] == digest {
-			return true, nil
+		if trial.ExperimentID == experiment && trial.Error == "" && trial.Parameters["episode_digest"] == digest {
+			out[trial.Seed] = trial.Result
 		}
 	}
-	return false, nil
+	return out, nil
 }
 
-func reportStageB(r Calibration, second string, cfg CalibrateConfig) string {
+// sameJSON compares a decoded value with one that has not been encoded yet.
+func sameJSON(decoded, value any) (bool, error) {
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return false, fmt.Errorf("lab: %w", err)
+	}
+	var again any
+	if err := json.Unmarshal(encoded, &again); err != nil {
+		return false, fmt.Errorf("lab: %w", err)
+	}
+	return reflect.DeepEqual(decoded, again), nil
+}
+
+func reportStageB(r Calibration, cfg CalibrateConfig) string {
 	share := func(count, total int) string {
 		if total == 0 {
 			return "not measurable"
@@ -529,7 +575,7 @@ An effect was added to the in-condition trades of one random take candidate that
 
 | added per trade | detected |
 | --- | --- |
-`, r.Verdict, cfg.Command, cfg.Commit, r.EpisodeDigest, r.Digest, second, share(r.FalseAlarms, r.Rotations), share(r.FalsePerTrade, r.Rotations),
+`, r.Verdict, cfg.Command, cfg.Commit, r.EpisodeDigest, r.Digest, r.Digest, share(r.FalseAlarms, r.Rotations), share(r.FalsePerTrade, r.Rotations),
 		slices.MinFunc(r.Seeds, func(a, b SeedResult) int { return a.PoweredMinimum - b.PoweredMinimum }).PoweredMinimum, len(family004))
 	for _, row := range r.Detection {
 		fmt.Fprintf(&b, "| %.2f R | %s |\n", row.EffectR, share(row.Detected, row.Trials))
