@@ -204,7 +204,9 @@ func settledAt(f Funding) int64 { return f.AtMS / minuteMS * minuteMS }
 
 // fundingKnown reports whether no settlement can be missing between opened and
 // closed: the rates around the trade are never more than eight hours apart, and
-// none of these steps is longer than both the step before and after it.
+// none of these steps is longer than both the step before and after it. Two lost
+// settlements with one between them look like a change of the interval and are
+// not found.
 func fundingKnown(settled []Funding, opened, closed int64) bool {
 	previous := int64(-1)
 	for i, f := range settled {
@@ -283,6 +285,10 @@ func neededBars(signals []Signal) (from, to int64) {
 	return from, to
 }
 
+// fundingEnd is one day after the last bar, because fundingKnown needs the rates
+// after a trade. It stays out of the holdout.
+func fundingEnd(to int64) int64 { return min(to+dayMS, holdoutStartMS) }
+
 // SettleConfig is the input of one settle run.
 type SettleConfig struct {
 	Market, DB         string
@@ -346,7 +352,11 @@ func settleSignals(ctx context.Context, marketPath string, signals []storedSigna
 			return nil, "", err
 		}
 		m.hashBars(symbol, "5m", bars)
-		settled, err := m.settled(ctx, symbol, from-dayMS, to)
+		ratesEnd := fundingEnd(to)
+		if params.Split == "holdout" {
+			ratesEnd = to + dayMS
+		}
+		settled, err := m.settled(ctx, symbol, from-dayMS, ratesEnd)
 		if err != nil {
 			return nil, "", err
 		}

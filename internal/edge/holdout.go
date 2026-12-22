@@ -20,6 +20,44 @@ type HoldoutConfig struct {
 	Now                time.Time
 }
 
+// maxNoData is the largest share of holdout signals without a result, in
+// percent. Above it the market file is incomplete and the holdout stays sealed.
+const maxNoData = 10
+
+// HoldoutStatus is what a database says about its holdout, without results.
+type HoldoutStatus struct {
+	Opened          bool
+	Survivors       []string
+	ApprovedBy      string
+	Signals, NoData int
+}
+
+// ReadHoldout returns the state of the holdout.
+func ReadHoldout(ctx context.Context, path string) (HoldoutStatus, error) {
+	var out HoldoutStatus
+	db, err := openReadOnly(path)
+	if err != nil {
+		return out, err
+	}
+	defer db.Close()
+	var survivors string
+	err = db.QueryRowContext(ctx, `SELECT survivors_json, approved_by FROM holdout_opens`).Scan(&survivors, &out.ApprovedBy)
+	if errors.Is(err, sql.ErrNoRows) {
+		return out, nil
+	}
+	if err != nil {
+		return out, fmt.Errorf("edge: read holdout state: %w", err)
+	}
+	out.Opened = true
+	if err := json.Unmarshal([]byte(survivors), &out.Survivors); err != nil {
+		return out, fmt.Errorf("edge: read holdout state: %w", err)
+	}
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(fill = 'no_data'), 0) FROM signals JOIN outcomes USING (signal_id) WHERE split = 'holdout'`).Scan(&out.Signals, &out.NoData); err != nil {
+		return out, fmt.Errorf("edge: read holdout state: %w", err)
+	}
+	return out, nil
+}
+
 // OpenHoldout records the opening and settles every armed holdout signal in one
 // transaction, with the costs of the discovery run. It works once per database.
 // Positions start flat: a trade of the embargo days is not taken into account.
@@ -37,18 +75,18 @@ func OpenHoldout(ctx context.Context, cfg HoldoutConfig) error {
 	if plan != cfg.PlanSHA256 {
 		return errors.New("edge: the signals belong to another plan file")
 	}
+	status, err := ReadHoldout(ctx, cfg.DB)
+	if err != nil {
+		return err
+	}
+	if status.Opened {
+		return errors.New("edge: the holdout has already been opened")
+	}
 	db, err := openReadOnly(cfg.DB)
 	if err != nil {
 		return err
 	}
 	defer db.Close()
-	var opened bool
-	if err := db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM holdout_opens)`).Scan(&opened); err != nil {
-		return fmt.Errorf("edge: read holdout state: %w", err)
-	}
-	if opened {
-		return errors.New("edge: the holdout has already been opened")
-	}
 	signals, err := armedSignals(ctx, db, "holdout")
 	if err != nil {
 		return err
@@ -64,6 +102,18 @@ func OpenHoldout(ctx context.Context, cfg HoldoutConfig) error {
 	outcomes, data, err := settleSignals(ctx, cfg.Market, signals, &params, neededBars)
 	if err != nil {
 		return err
+	}
+	filled, missing := 0, 0
+	for _, o := range outcomes {
+		switch o.Fill {
+		case "filled":
+			filled++
+		case "no_data":
+			missing++
+		}
+	}
+	if filled == 0 || 100*missing > maxNoData*len(signals) {
+		return fmt.Errorf("edge: %d of %d holdout signals have no data and %d are filled; the holdout stays sealed, complete the market data first", missing, len(signals), filled)
 	}
 	run := SettleConfig{DB: cfg.DB, PlanSHA256: plan, Commit: cfg.Commit, Now: cfg.Now}
 	return writeOutcomes(ctx, run, 3, data, signals, outcomes, params, func(tx *sql.Tx) error {

@@ -811,6 +811,16 @@ func TestSettleFundingIntervals(t *testing.T) {
 	}
 }
 
+func TestSettleReadsRatesAfterTheTrade(t *testing.T) {
+	at := utc(2025, 3, 1)
+	if got := fundingEnd(at); got != at+dayMS {
+		t.Errorf("rates end at %s", minuteOf(got))
+	}
+	if got := fundingEnd(holdoutStartMS - hourMS); got != holdoutStartMS {
+		t.Errorf("rates end at %s", minuteOf(got))
+	}
+}
+
 func TestSettleTruncationStaysInDiscovery(t *testing.T) {
 	october, year := utc(2025, 10, 1), utc(2026, 10, 1)
 	got := discoverySpans([]span{{october, holdoutStartMS + 31*dayMS}, {year, year + 90*dayMS}})

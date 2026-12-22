@@ -2,6 +2,7 @@ package edge
 
 import (
 	"database/sql"
+	"math"
 	"math/rand/v2"
 	"path/filepath"
 	"strings"
@@ -216,6 +217,7 @@ func TestHoldoutRefusesWithoutApproval(t *testing.T) {
 	bad = cfg
 	bad.PlanSHA256 = strings.Repeat("c", 64)
 	try("another plan", bad)
+	try("a database without holdout signals", cfg)
 	db, err := openReadOnly(cfg.DB)
 	if err != nil {
 		t.Fatal(err)
@@ -225,8 +227,27 @@ func TestHoldoutRefusesWithoutApproval(t *testing.T) {
 		t.Fatalf("a refused opening left %d rows, %v", rows, err)
 	}
 	db.Close()
-	if err := OpenHoldout(t.Context(), cfg); err != nil {
+}
+
+func TestDriftPaysFunding(t *testing.T) {
+	from := ms(t, "2024-03-01T00:00:00Z")
+	rates := zeroFunding(from-dayMS, from+40*dayMS)
+	for i := range rates {
+		rates[i].RatePPB = 1_000_000 // 10 bps
+	}
+	path := driftMarket(t, "XUSDT", flatBars(from, from+35*dayMS, e8(100)), rates)
+	stream := func(id int64, draw int) *rand.Rand { return rand.New(rand.NewPCG(uint64(id), uint64(draw))) }
+	long := ControlTrade{ID: 1, Symbol: "XUSDT", Timeframe: "1h", Side: "long", OpenedMS: from, Entry: e8(100), Stop: e8(98), Target: e8(104)}
+	short := ControlTrade{ID: 2, Symbol: "XUSDT", Timeframe: "1h", Side: "short", OpenedMS: from, Entry: e8(100), Stop: e8(102), Target: e8(96)}
+	got, err := DriftControls(t.Context(), path, []ControlTrade{long, short}, testCosts, 50, stream)
+	if err != nil {
 		t.Fatal(err)
 	}
-	try("a second opening", cfg)
+	// 24 hours hold three settlements of 0.1 with a risk of 2, after 0.06 of
+	// fee and slippage.
+	for id, want := range map[int64]float64{1: -0.21, 2: 0.09} {
+		if math.Abs(got[id]-want) > 1e-9 {
+			t.Errorf("trade %d: %v, want %v", id, got[id], want)
+		}
+	}
 }

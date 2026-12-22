@@ -11,12 +11,14 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"tetik/internal/edge"
 )
@@ -520,6 +522,78 @@ func calibrationDB(t *testing.T, days int) string {
 	return path
 }
 
+// finishInterrupted damages a finished run in several ways. Whatever is missing
+// can be completed, and whatever contradicts the log stops the run.
+func finishInterrupted(t *testing.T, cfg CalibrateConfig) {
+	t.Helper()
+	trials, report := filepath.Join(cfg.OutDir, "trials.jsonl"), filepath.Join(cfg.OutDir, "004-stage-b.md")
+	result := filepath.Join(cfg.OutDir, "results", "004b.json")
+	read := func(path string) string {
+		t.Helper()
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	write := func(path, text string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	full, goodReport, goodResult := read(trials), read(report), read(result)
+	lines := strings.SplitAfter(full, "\n")
+	three := strings.Join(lines[:3], "")
+	verdict := "PASS"
+	if strings.Contains(full, `"verdict":"PASS"`) {
+		verdict = "FAIL"
+	}
+	verdictField := regexp.MustCompile(`"verdict":"[A-Z]+"`)
+	for name, log := range map[string]string{
+		"another result":  strings.Replace(three, `"seed":4101,"rotations":3`, `"seed":4101,"rotations":4`, 1),
+		"another verdict": verdictField.ReplaceAllString(full, `"verdict":"`+verdict+`"`),
+		"a repeated seed": full + lines[2],
+		"a torn line":     full + lines[2][:40],
+		"no last newline": strings.TrimSuffix(three, "\n"),
+	} {
+		if log == full || log == three {
+			t.Fatalf("%s: unexpected log\n%s", name, full)
+		}
+		write(trials, log)
+		write(report, "")
+		if _, err := Calibrate(t.Context(), cfg); err == nil {
+			t.Errorf("%s was accepted", name)
+		}
+		if read(report) != "" || read(trials) != log {
+			t.Errorf("%s: something was written", name)
+		}
+	}
+	// An empty report and seven missing seeds, as a full disk leaves them.
+	write(trials, three)
+	if _, err := Calibrate(t.Context(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	if after := read(trials); !strings.HasPrefix(after, three) || strings.Count(after, "\n") != 10 || read(report) != goodReport || read(result) != goodResult {
+		t.Fatalf("the completed run differs:\n%s", after)
+	}
+	// Files of other episodes do not count as finished.
+	if published(result, report, strings.Repeat("0", 64)) {
+		t.Error("files of other episodes count as published")
+	}
+	unlock, err := lockDir(filepath.Dir(result))
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(report, "")
+	if _, err := Calibrate(t.Context(), cfg); err == nil || !strings.Contains(err.Error(), "another stage") {
+		t.Errorf("ran beside another stage: %v", err)
+	}
+	if err := unlock(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestRotationCalibrateReport(t *testing.T) {
 	t.Parallel()
 	db := calibrationDB(t, 450)
@@ -581,6 +655,9 @@ func TestRotationCalibrateReport(t *testing.T) {
 		}
 		if _, err := Calibrate(context.Background(), CalibrateConfig{DB: db, OutDir: out, Commit: "c", Command: "test", Workers: workers, Rotations: 3}); err == nil {
 			t.Fatal("Stage B ran twice on the same episodes")
+		}
+		if workers == 2 {
+			finishInterrupted(t, CalibrateConfig{DB: db, OutDir: out, Commit: "c", Command: "test", Workers: workers, Rotations: 3})
 		}
 		report, err := os.ReadFile(filepath.Join(out, "004-stage-b.md"))
 		if err != nil {
@@ -676,7 +753,7 @@ func newWorld(t *testing.T) *world {
 		CREATE TABLE funding (symbol TEXT, funding_ms INTEGER, rate_ppb INTEGER, PRIMARY KEY (symbol, funding_ms));`)
 	hash := strings.Repeat("a", 64)
 	w.exec(w.db, `INSERT INTO runs VALUES (1,'plan',?,?,?,'{}',1)`, testPlan, hash, w.cfg.Commit)
-	w.exec(w.db, `INSERT INTO runs VALUES (2,'settle',?,?,?,'{"split":"discovery","costs":{"MakerBPS":2,"TakerBPS":5,"SlipBTCBPS":2,"SlipAltBPS":5}}',1)`, testPlan, hash, w.cfg.Commit)
+	w.exec(w.db, `INSERT INTO runs VALUES (2,'settle',?,?,?,'{"split":"discovery","costs":{"MakerBPS":2,"TakerBPS":5,"SlipBTCBPS":2,"SlipAltBPS":7}}',1)`, testPlan, hash, w.cfg.Commit)
 	return w
 }
 
@@ -735,25 +812,31 @@ func (w *world) funding(from, to int64) {
 
 // discovery stores 80 trades with and 240 without the condition, one per
 // cluster, and a flat noisy month of prices. The condition adds edge.
-func (w *world) discovery(edgeR float64) {
+func (w *world) discovery(edgeR float64) { w.trades(edgeR-0.05, -0.05, 20_000, 0) }
+
+// trades takes the mean results with and without the condition, the slippage of
+// the trades with it, and the rise of the market per bar.
+func (w *world) trades(meanIn, meanOut float64, slipIn int64, rise float64) {
 	rng := NewStream("test|discovery")
 	w.batch(w.db, func(tx *sql.Tx) {
 		for i := range 320 {
 			in := i%4 == 0
-			net := -0.05 + 0.8*rng.NormFloat64()
+			mean, slip := meanOut, int64(20_000)
 			if in {
-				net += edgeR
+				mean, slip = meanIn, slipIn
 			}
+			net := mean + 0.8*rng.NormFloat64()
 			at := worldStart + int64(i+1)*2*3_600_000
 			id := w.signal(tx, at, fmt.Sprintf("c%04d", i), "discovery", in)
-			w.exec(tx, `INSERT INTO outcomes (signal_id,run_id,fill,opened_ms,closed_ms,exit_e8,exit_reason,gross_r_ppm,fee_r_ppm,slip_r_ppm,funding_r_ppm,mae_r_ppm,mfe_r_ppm) VALUES (?,2,'filled',?,?,1,'stop',?,30000,20000,0,0,0)`,
-				id, at, at, int64(net*1e6)+50_000)
+			w.exec(tx, `INSERT INTO outcomes (signal_id,run_id,fill,opened_ms,closed_ms,exit_e8,exit_reason,gross_r_ppm,fee_r_ppm,slip_r_ppm,funding_r_ppm,mae_r_ppm,mfe_r_ppm) VALUES (?,2,'filled',?,?,1,'stop',?,30000,?,0,0,0)`,
+				id, at, at, int64(net*1e6)+30_000+slip, slip)
 		}
 	})
 	w.batch(w.market, func(tx *sql.Tx) {
 		price := 100.0
 		for at := worldStart; at < worldStart+33*dayMS; at += 300_000 {
-			next := 100 + 0.98*(price-100) + 0.2*rng.NormFloat64()
+			level := 100 + rise*float64((at-worldStart)/300_000)
+			next := level + 0.98*(price-level) + 0.2*rng.NormFloat64()
 			w.bar(tx, at, price, max(price, next)+0.1, min(price, next)-0.1, next)
 			price = next
 		}
@@ -974,6 +1057,9 @@ func TestHoldoutOpensOnce(t *testing.T) {
 	if n := w.count(`SELECT COUNT(*) FROM holdout_opens WHERE survivors_json = '["` + planted + `"]' AND approved_by = 'test owner'`); n != 1 {
 		t.Fatalf("%d opening rows", n)
 	}
+	if err := edge.OpenHoldout(t.Context(), edge.HoldoutConfig{Market: w.cfg.Market, DB: w.cfg.DB, PlanSHA256: testPlan, Commit: w.cfg.Commit, Survivors: []string{planted}, ApprovedBy: "test owner", Now: time.UnixMilli(1)}); err == nil || !strings.Contains(err.Error(), "already") {
+		t.Fatalf("a second opening: %v", err)
+	}
 	path := filepath.Join(w.cfg.OutDir, "results", "004d.json")
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -992,12 +1078,229 @@ func TestHoldoutOpensOnce(t *testing.T) {
 	if _, err := OpenHoldout(t.Context(), w.cfg); err == nil {
 		t.Fatal("opened twice")
 	}
-	// Also without the result file.
-	if err := os.Remove(path); err != nil {
+	// The stored costs are used: 7 bps of slippage and 2 + 5 bps of fees on a
+	// stop at 98 with a risk of 2.
+	if n := w.count(`SELECT COUNT(*) FROM signals JOIN outcomes USING (signal_id) WHERE split = 'holdout' AND exit_e8 = 9800000000 AND slip_r_ppm = 34300 AND fee_r_ppm = 34500`); n != 10 {
+		t.Fatalf("%d stops at 98 have the stored costs", n)
+	}
+}
+
+// TestHoldoutFinishesTheSameOpening stops the run after the opening and after
+// the log line. The same command must finish it with the same result.
+func TestHoldoutFinishesTheSameOpening(t *testing.T) {
+	w := newWorld(t)
+	w.discovery(1)
+	w.holdout(30, 50)
+	w.cfg.SurvivorsSHA256, w.cfg.ApprovedBy = w.mustDiscover().SurvivorsSHA256, "test owner"
+	want, err := OpenHoldout(t.Context(), w.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, trials, report := filepath.Join(w.cfg.OutDir, "results", "004d.json"), filepath.Join(w.cfg.OutDir, "trials.jsonl"), filepath.Join(w.cfg.OutDir, "004-report.md")
+	log, err := os.ReadFile(trials)
+	if err != nil {
+		t.Fatal(err)
+	}
+	finished, err := os.ReadFile(report)
+	if err != nil || strings.Count(string(finished), "Stage D, holdout") != 1 || !strings.Contains(string(finished), "0 of 80 signals have no result") {
+		t.Fatalf("%v\n%s", err, finished)
+	}
+	discovery := strings.SplitAfter(string(log), "\n")[0]
+	for name, left := range map[string]string{"before the log line": discovery, "after the log line": string(log)} {
+		if err := os.Remove(result); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(trials, []byte(left), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		other := w.cfg
+		other.ApprovedBy = "somebody else"
+		if _, err := OpenHoldout(t.Context(), other); err == nil {
+			t.Fatalf("%s: finished for another approver", name)
+		}
+		got, err := OpenHoldout(t.Context(), w.cfg)
+		if err != nil || !reflect.DeepEqual(got, want) {
+			t.Fatalf("%s: %+v, %v", name, got, err)
+		}
+		after, err := os.ReadFile(trials)
+		if err != nil || strings.Count(string(after), "\n") != 2 {
+			t.Fatalf("%s: %v\n%s", name, err, after)
+		}
+		again, err := os.ReadFile(report)
+		if err != nil || string(again) != string(finished) {
+			t.Fatalf("%s: the report changed: %v", name, err)
+		}
+	}
+	if n := w.count(`SELECT COUNT(*) FROM holdout_opens`); n != 1 {
+		t.Fatalf("%d openings", n)
+	}
+	// A log with another result stops it.
+	if err := os.Remove(result); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(trials, []byte(strings.Replace(string(log), `"n_in":30`, `"n_in":31`, 1)), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := OpenHoldout(t.Context(), w.cfg); err == nil {
-		t.Fatal("opened twice")
+		t.Fatal("a contradicting log was accepted")
+	}
+}
+
+func TestHoldoutRefusesASecondCopy(t *testing.T) {
+	w := newWorld(t)
+	w.discovery(1)
+	w.holdout(30, 50)
+	w.cfg.SurvivorsSHA256, w.cfg.ApprovedBy = w.mustDiscover().SurvivorsSHA256, "test owner"
+	data, err := os.ReadFile(w.cfg.DB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	copied := w.cfg
+	copied.DB = filepath.Join(t.TempDir(), "copy.sqlite")
+	if err := os.WriteFile(copied.DB, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := OpenHoldout(t.Context(), w.cfg); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(w.cfg.OutDir, "results", "004d.json")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := OpenHoldout(t.Context(), copied); err == nil || !strings.Contains(err.Error(), "another copy") {
+		t.Fatalf("a second copy was opened: %v", err)
+	}
+	if status, err := edge.ReadHoldout(t.Context(), copied.DB); err != nil || status.Opened {
+		t.Fatalf("%+v %v", status, err)
+	}
+}
+
+// TestHoldoutNeedsCompleteMarket: missing data must not use up the only opening.
+func TestHoldoutNeedsCompleteMarket(t *testing.T) {
+	w := newWorld(t)
+	w.discovery(1)
+	w.holdout(30, 50)
+	w.cfg.SurvivorsSHA256, w.cfg.ApprovedBy = w.mustDiscover().SurvivorsSHA256, "test owner"
+	w.exec(w.market, `CREATE TABLE kept AS SELECT * FROM candles WHERE open_ms >= ?`, holdoutStart)
+	for name, days := range map[string]int64{"no candles": 0, "35 days": 35, "71 of 80 days": 71} {
+		w.exec(w.market, `DELETE FROM candles WHERE open_ms >= ?`, holdoutStart+days*dayMS)
+		if _, err := OpenHoldout(t.Context(), w.cfg); err == nil || !strings.Contains(err.Error(), "stays sealed") {
+			t.Errorf("%s: %v", name, err)
+		}
+		w.sealed()
+		w.exec(w.market, `INSERT OR IGNORE INTO candles SELECT * FROM kept`)
+	}
+	// Eight of 80 are allowed, and the report says so.
+	w.exec(w.market, `DELETE FROM candles WHERE open_ms >= ?`, holdoutStart+72*dayMS)
+	if _, err := OpenHoldout(t.Context(), w.cfg); err != nil {
+		t.Fatal(err)
+	}
+	report, err := os.ReadFile(filepath.Join(w.cfg.OutDir, "004-report.md"))
+	if err != nil || !strings.Contains(string(report), "8 of 80 signals have no result") {
+		t.Fatalf("%v\n%s", err, report)
+	}
+}
+
+// TestDiscoverDropsDrift: in a market that only rises, trades with the
+// condition look excellent and pass R3, but random entries do as well.
+func TestDiscoverDropsDrift(t *testing.T) {
+	w := newWorld(t)
+	w.trades(1.7, 0.2, 20_000, 0.05)
+	got := w.mustDiscover()
+	row := got.Candidates[slices.IndexFunc(got.Candidates, func(c DiscoveryRow) bool { return c.CandidateID == planted })]
+	if !row.Promoted || row.DriftP == nil || *row.DriftP <= 0.05 || row.Survivor || len(got.Survivors) != 0 {
+		t.Fatalf("%+v, survivors %v", row, got.Survivors)
+	}
+}
+
+func TestDiscoverNumbers(t *testing.T) {
+	w := newWorld(t)
+	w.trades(0.9, -0.05, 850_000, 0) // the edge is gone at double slippage
+	got := w.mustDiscover()
+	row := got.Candidates[slices.IndexFunc(got.Candidates, func(c DiscoveryRow) bool { return c.CandidateID == planted })]
+	if !row.Promoted || !row.Survivor || row.DoubleSlippage {
+		t.Fatalf("%+v", row)
+	}
+	// Random entries, with the key and the number of draws of the card.
+	var trades []edge.ControlTrade
+	for id := range 320 {
+		trades = append(trades, edge.ControlTrade{ID: int64(id + 1), Symbol: "XUSDT", Timeframe: "1h", Side: "long", OpenedMS: worldStart + int64(id+1)*2*3_600_000, Entry: 100e8, Stop: 98e8, Target: 104e8})
+	}
+	controls, err := edge.DriftControls(t.Context(), w.cfg.Market, trades, edge.Costs{MakerBPS: 2, TakerBPS: 5, SlipBTCBPS: 2, SlipAltBPS: 7}, 20, func(id int64, draw int) *rand.Rand {
+		return NewStream(fmt.Sprintf("004C|4200|%d|%d", id, draw))
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	random, difference := 0.0, 0.0
+	for id, value := range controls {
+		random += value / 320
+		if id%4 == 1 {
+			difference -= value / 80
+		}
+	}
+	mean := func(expression, where string) (v float64) {
+		t.Helper()
+		if err := w.db.QueryRow(`SELECT AVG(` + expression + `) / 1e6 FROM outcomes WHERE ` + where).Scan(&v); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	const in = `signal_id % 4 = 1`
+	near := func(name string, got, want float64) {
+		t.Helper()
+		if math.Abs(got-want) > 1e-9 {
+			t.Errorf("%s: %v, want %v", name, got, want)
+		}
+	}
+	near("drift difference", *row.DriftDiff, mean("net_r_ppm", in)+difference)
+	base := got.Baselines[slices.IndexFunc(got.Baselines, func(b Baseline) bool { return b.Group == testGroup })]
+	near("random entry", base.RandomMeanR, random)
+	near("always enter", base.AlwaysMeanR, mean("net_r_ppm", "1"))
+	near("always enter at double slippage", base.AlwaysDoubleSlip, mean("net_r_ppm - slip_r_ppm", "1"))
+	seen := 0
+	for _, s := range got.Slices {
+		where, trades := "1", 320
+		if s.Subject == planted {
+			where, trades = in, 80
+		}
+		seen++
+		if s.Trades != trades {
+			t.Errorf("%+v", s)
+		}
+		near(s.Subject+" "+s.Value, s.MeanR, mean("net_r_ppm", where))
+		near(s.Subject+" "+s.Value+" at double slippage", s.MeanDoubleSlip, mean("net_r_ppm - slip_r_ppm", where))
+	}
+	if seen != 6 {
+		t.Errorf("%d slices", seen)
+	}
+}
+
+// TestDiscoverCannotLoseItsResult: outputs that cannot be written stop the run
+// before it is used up.
+func TestDiscoverCannotLoseItsResult(t *testing.T) {
+	w := newWorld(t)
+	w.discovery(1)
+	w.stageB(nil)
+	for _, blocked := range []string{"trials.jsonl", "004-report.md.tmp", filepath.Join("results", "004c.json.tmp")} {
+		path := filepath.Join(w.cfg.OutDir, blocked)
+		if err := os.MkdirAll(filepath.Join(path, "x"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Discover(t.Context(), w.cfg); err == nil {
+			t.Fatalf("ran although %s cannot be written", blocked)
+		}
+		if n := w.count(`PRAGMA user_version`); n != 0 {
+			t.Fatalf("%s: the run is used up", blocked)
+		}
+		if err := os.RemoveAll(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := w.mustDiscover(); len(got.Survivors) != 1 {
+		t.Fatalf("%v", got.Survivors)
+	}
+	if left, err := filepath.Glob(filepath.Join(w.cfg.OutDir, "*", "*.tmp")); err != nil || len(left) != 0 {
+		t.Fatalf("%v %v", left, err)
 	}
 }
 

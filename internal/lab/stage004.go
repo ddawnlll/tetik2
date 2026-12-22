@@ -16,9 +16,11 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"tetik/internal/edge"
@@ -466,8 +468,10 @@ func summarize(groups map[string][]Trade, episodeDigest string, results []SeedRe
 	return out, nil
 }
 
-// Calibrate runs Stage B twice, compares the digests, and writes the report,
-// the result file and one trial line per seed.
+// Calibrate runs Stage B twice, compares the digests, and writes one trial line
+// per seed, the result file and the report. A finished run is not repeated. A
+// run that stopped while writing can be completed: its logged seeds must be
+// equal, and only what is missing is added.
 func Calibrate(ctx context.Context, cfg CalibrateConfig) (Calibration, error) {
 	rotations := cmp.Or(cfg.Rotations, rotations004)
 	groups, err := loadTrades(ctx, cfg.DB)
@@ -478,28 +482,47 @@ func Calibrate(ctx context.Context, cfg CalibrateConfig) (Calibration, error) {
 	if err != nil {
 		return Calibration{}, err
 	}
+	unlock, err := lockDir(filepath.Join(cfg.OutDir, "results"))
+	if err != nil {
+		return Calibration{}, err
+	}
+	defer unlock()
 	trials := filepath.Join(cfg.OutDir, "trials.jsonl")
-	if used, err := alreadyRun(trials, experiment004, episodes); err != nil || used {
-		return Calibration{}, cmp.Or(err, errors.New("lab: Stage B has already run on these episodes"))
-	}
-	if info, err := os.Stat(filepath.Join(cfg.OutDir, "results")); err != nil || !info.IsDir() {
-		return Calibration{}, fmt.Errorf("lab: %s has no results directory", cfg.OutDir)
-	}
-	first, err := calibrate(ctx, groups, episodes, rotations, cfg.Workers)
+	resultPath, reportPath := filepath.Join(cfg.OutDir, "results", experiment004+".json"), filepath.Join(cfg.OutDir, "004-stage-b.md")
+	logged, err := loggedRuns(trials, experiment004, episodes)
 	if err != nil {
 		return Calibration{}, err
 	}
-	second, err := calibrate(ctx, groups, episodes, rotations, cfg.Workers)
-	if err != nil {
-		return Calibration{}, err
+	if len(logged) == seeds004 && published(resultPath, reportPath, episodes) {
+		return Calibration{}, errors.New("lab: Stage B has already run on these episodes")
 	}
-	if first.Digest != second.Digest {
-		return Calibration{}, fmt.Errorf("lab: two runs differ: %s and %s", first.Digest, second.Digest)
-	}
-	// The log comes first, so that no verdict is published without it.
 	runner := Runner{TrialsPath: trials, GitCommit: cfg.Commit}
+	parameters := map[string]any{"rotations": rotations, "episode_digest": episodes}
+	first, err := calibrateTwice(ctx, groups, episodes, rotations, cfg.Workers)
+	if err != nil {
+		if ctx.Err() == nil { // a failed run is a trial too
+			_, err = runner.Run(ctx, experiment004, firstSeed004, parameters, func(context.Context) (any, error) { return nil, err })
+		}
+		return Calibration{}, err
+	}
+	parameters["verdict"] = first.Verdict
 	for _, seed := range first.Seeds {
-		parameters := map[string]any{"rotations": seed.Rotations, "episode_digest": episodes, "verdict": first.Verdict}
+		earlier, ok := logged[seed.Seed]
+		if !ok {
+			continue
+		}
+		same, err := sameJSON([]any{earlier.Parameters, earlier.Result}, []any{parameters, seed})
+		if err != nil {
+			return Calibration{}, err
+		}
+		if !same {
+			return Calibration{}, fmt.Errorf("lab: seed %d is logged with another result or verdict", seed.Seed)
+		}
+	}
+	for _, seed := range first.Seeds {
+		if _, ok := logged[seed.Seed]; ok {
+			continue
+		}
 		if _, err := runner.Run(ctx, experiment004, seed.Seed, parameters, func(context.Context) (any, error) { return seed, nil }); err != nil {
 			return Calibration{}, err
 		}
@@ -508,38 +531,113 @@ func Calibrate(ctx context.Context, cfg CalibrateConfig) (Calibration, error) {
 	if err != nil {
 		return Calibration{}, fmt.Errorf("lab: %w", err)
 	}
-	if err := os.WriteFile(filepath.Join(cfg.OutDir, "results", experiment004+".json"), append(encoded, '\n'), 0o644); err != nil {
+	if err := replaceFile(resultPath, append(encoded, '\n')); err != nil {
 		return Calibration{}, fmt.Errorf("lab: %w", err)
 	}
-	if err := os.WriteFile(filepath.Join(cfg.OutDir, "004-stage-b.md"), []byte(reportStageB(first, second.Digest, cfg)), 0o644); err != nil {
+	if err := replaceFile(reportPath, []byte(reportStageB(first, cfg))); err != nil {
 		return Calibration{}, fmt.Errorf("lab: %w", err)
 	}
 	return first, nil
 }
 
-// alreadyRun looks in the append-only trial log for a run of the experiment on
-// the same episodes.
-func alreadyRun(trials, experiment, digest string) (bool, error) {
-	raw, err := os.ReadFile(trials)
-	if errors.Is(err, os.ErrNotExist) {
-		return false, nil
-	}
+// calibrateTwice returns a result only when two runs agree.
+func calibrateTwice(ctx context.Context, groups map[string][]Trade, episodes string, rotations, workers int) (Calibration, error) {
+	first, err := calibrate(ctx, groups, episodes, rotations, workers)
 	if err != nil {
-		return false, fmt.Errorf("lab: %w", err)
+		return Calibration{}, err
 	}
-	for line := range strings.Lines(string(raw)) {
-		var trial TrialRecord
-		if err := json.Unmarshal([]byte(line), &trial); err != nil {
-			return false, fmt.Errorf("lab: trial log: %w", err)
-		}
-		if trial.ExperimentID == experiment && trial.Parameters["episode_digest"] == digest {
-			return true, nil
-		}
+	second, err := calibrate(ctx, groups, episodes, rotations, workers)
+	if err != nil {
+		return Calibration{}, err
 	}
-	return false, nil
+	if first.Digest != second.Digest {
+		return Calibration{}, fmt.Errorf("lab: two runs differ: %s and %s", first.Digest, second.Digest)
+	}
+	return first, nil
 }
 
-func reportStageB(r Calibration, second string, cfg CalibrateConfig) string {
+// lockDir makes sure that only one stage writes to a results directory. The
+// lock ends with the process.
+func lockDir(dir string) (unlock func() error, err error) {
+	file, err := os.Open(dir)
+	if err != nil {
+		return nil, fmt.Errorf("lab: results directory: %w", err)
+	}
+	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		return nil, errors.Join(fmt.Errorf("lab: another stage is using %s: %w", dir, err), file.Close())
+	}
+	return file.Close, nil
+}
+
+// published reports whether the result file and the report are complete and
+// belong to these episodes.
+func published(resultPath, reportPath, episodes string) bool {
+	raw, err := os.ReadFile(resultPath)
+	var result Calibration
+	if err != nil || json.Unmarshal(raw, &result) != nil || result.EpisodeDigest != episodes {
+		return false
+	}
+	report, err := os.ReadFile(reportPath)
+	return err == nil && strings.Contains(string(report), episodes)
+}
+
+// replaceFile never leaves a half-written file under the final name.
+func replaceFile(path string, data []byte) error {
+	temporary := path + ".tmp"
+	if err := os.WriteFile(temporary, data, 0o644); err != nil {
+		return errors.Join(err, os.Remove(temporary))
+	}
+	return os.Rename(temporary, path)
+}
+
+// loggedRuns returns the lines per seed that the append-only trial log holds for
+// an experiment on the same episodes. Failed runs are left out.
+func loggedRuns(trials, experiment, digest string) (map[uint64]TrialRecord, error) {
+	raw, err := os.ReadFile(trials)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("lab: %w", err)
+	}
+	if len(raw) > 0 && raw[len(raw)-1] != '\n' {
+		return nil, fmt.Errorf("lab: the last line of %s is damaged, the owner must decide how to repair it", trials)
+	}
+	out := map[uint64]TrialRecord{}
+	number := 0
+	for line := range strings.Lines(string(raw)) {
+		number++
+		var trial TrialRecord
+		if err := json.Unmarshal([]byte(line), &trial); err != nil {
+			return nil, fmt.Errorf("lab: line %d of %s is damaged, the owner must decide how to repair it: %w", number, trials, err)
+		}
+		if trial.ExperimentID != experiment || trial.Error != "" || trial.Parameters["episode_digest"] != digest {
+			continue
+		}
+		if _, twice := out[trial.Seed]; twice {
+			return nil, fmt.Errorf("lab: line %d of %s repeats seed %d", number, trials, trial.Seed)
+		}
+		out[trial.Seed] = trial
+	}
+	return out, nil
+}
+
+// sameJSON compares two values by their JSON form.
+func sameJSON(a, b any) (bool, error) {
+	var decoded [2]any
+	for i, value := range []any{a, b} {
+		encoded, err := json.Marshal(value)
+		if err != nil {
+			return false, fmt.Errorf("lab: %w", err)
+		}
+		if err := json.Unmarshal(encoded, &decoded[i]); err != nil {
+			return false, fmt.Errorf("lab: %w", err)
+		}
+	}
+	return reflect.DeepEqual(decoded[0], decoded[1]), nil
+}
+
+func reportStageB(r Calibration, cfg CalibrateConfig) string {
 	share := func(count, total int) string {
 		if total == 0 {
 			return "not measurable"
@@ -577,7 +675,7 @@ An effect was added to the in-condition trades of one random take candidate that
 
 | added per trade | detected |
 | --- | --- |
-`, r.Verdict, cfg.Command, cfg.Commit, r.EpisodeDigest, r.Digest, second, share(r.FalseAlarms, r.Rotations), share(r.FalsePerTrade, r.Rotations),
+`, r.Verdict, cfg.Command, cfg.Commit, r.EpisodeDigest, r.Digest, r.Digest, share(r.FalseAlarms, r.Rotations), share(r.FalsePerTrade, r.Rotations),
 		slices.MinFunc(r.Seeds, func(a, b SeedResult) int { return a.PoweredMinimum - b.PoweredMinimum }).PoweredMinimum, len(family004))
 	for _, row := range r.Detection {
 		fmt.Fprintf(&b, "| %.2f R | %s |\n", row.EffectR, share(row.Detected, row.Trials))
@@ -750,39 +848,64 @@ func Discover(ctx context.Context, cfg StageConfig) (Discovery, error) {
 	if err := checkStageB(cfg.OutDir, digest); err != nil {
 		return Discovery{}, err
 	}
-	resultPath := filepath.Join(cfg.OutDir, "results", "004c.json")
-	trials := filepath.Join(cfg.OutDir, "trials.jsonl")
-	used, err := alreadyRun(trials, "004c", digest)
+	resultPath, reportPath := filepath.Join(cfg.OutDir, "results", "004c.json"), filepath.Join(cfg.OutDir, "004-report.md")
+	unlock, err := lockDir(filepath.Dir(resultPath))
 	if err != nil {
 		return Discovery{}, err
 	}
-	if _, err := os.Stat(resultPath); used || !errors.Is(err, os.ErrNotExist) {
+	defer unlock()
+	trials := filepath.Join(cfg.OutDir, "trials.jsonl")
+	logged, err := loggedRuns(trials, "004c", digest)
+	if err != nil {
+		return Discovery{}, err
+	}
+	if _, err := os.Stat(resultPath); len(logged) > 0 || !errors.Is(err, os.ErrNotExist) {
 		return Discovery{}, errors.New("lab: discovery has already run")
 	}
 	out, err := discover(ctx, cfg, costs, digest)
 	if err != nil {
 		return Discovery{}, err
 	}
-	// The run is used up before anybody can see a result. An error above shows
-	// nothing, so it does not count.
-	if err := edge.ClaimDiscovery(ctx, cfg.DB); err != nil {
+	encoded, err := json.MarshalIndent(out, "", "  ")
+	if err != nil {
+		return Discovery{}, fmt.Errorf("lab: %w", err)
+	}
+	// Everything is on disk before the run is used up, so that a full disk
+	// cannot lose the result. Nobody is told about it before the claim.
+	files := map[string][]byte{resultPath: append(encoded, '\n'), reportPath: []byte(reportStageC(out, cfg))}
+	undo := func(err error) (Discovery, error) {
+		for path := range files {
+			if gone := os.Remove(path + ".tmp"); !errors.Is(gone, os.ErrNotExist) {
+				err = errors.Join(err, gone)
+			}
+		}
 		return Discovery{}, err
+	}
+	for path, data := range files {
+		if err := os.WriteFile(path+".tmp", data, 0o644); err != nil {
+			return undo(fmt.Errorf("lab: %w", err))
+		}
+	}
+	log, err := os.OpenFile(trials, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return undo(fmt.Errorf("lab: trial log: %w", err))
+	}
+	if err := errors.Join(log.Close(), edge.ClaimDiscovery(ctx, cfg.DB)); err != nil {
+		return undo(err)
+	}
+	stuck := func(err error) (Discovery, error) {
+		return Discovery{}, fmt.Errorf("lab: the run is used up, its complete result is in %s.tmp and %s.tmp: %w", resultPath, reportPath, err)
 	}
 	runner := Runner{TrialsPath: trials, GitCommit: cfg.Commit}
 	if _, err := runner.Run(ctx, "004c", driftSeed, map[string]any{"episode_digest": digest, "plan_sha256": cfg.PlanSHA256}, func(context.Context) (any, error) {
 		return map[string]any{"survivors": out.Survivors, "survivors_sha256": out.SurvivorsSHA256}, nil
 	}); err != nil {
-		return Discovery{}, err
+		return stuck(err)
 	}
-	encoded, err := json.MarshalIndent(out, "", "  ")
-	if err != nil {
-		return Discovery{}, fmt.Errorf("lab: %w", err)
-	}
-	if err := os.WriteFile(resultPath, append(encoded, '\n'), 0o644); err != nil {
-		return Discovery{}, fmt.Errorf("lab: %w", err)
-	}
-	if err := os.WriteFile(filepath.Join(cfg.OutDir, "004-report.md"), []byte(reportStageC(out, cfg)), 0o644); err != nil {
-		return Discovery{}, fmt.Errorf("lab: %w", err)
+	for path := range files {
+		if err := os.Rename(path+".tmp", path); err != nil {
+			return stuck(err)
+		}
 	}
 	return out, nil
 }
@@ -931,7 +1054,8 @@ Means are in R per evidence item, negated for skip candidates. The drift control
 }
 
 // OpenHoldout is Stage D. It works once, only for the exact survivor list that
-// the owner approved, and never without survivors.
+// the owner approved, and never without survivors. When it stopped after the
+// opening, the same command finishes the run from the stored outcomes.
 func OpenHoldout(ctx context.Context, cfg StageConfig) (Holdout, error) {
 	if _, err := cfg.checkPlan(ctx); err != nil {
 		return Holdout{}, err
@@ -944,10 +1068,6 @@ func OpenHoldout(ctx context.Context, cfg StageConfig) (Holdout, error) {
 	if err := json.Unmarshal(raw, &c); err != nil {
 		return Holdout{}, fmt.Errorf("lab: Stage C result: %w", err)
 	}
-	digest, err := edge.Digest(ctx, cfg.DB)
-	if err != nil {
-		return Holdout{}, err
-	}
 	hash, err := survivorHash(c.PlanSHA256, c.EpisodeDigest, c.Survivors)
 	if err != nil {
 		return Holdout{}, err
@@ -958,9 +1078,6 @@ func OpenHoldout(ctx context.Context, cfg StageConfig) (Holdout, error) {
 	if len(c.Survivors) == 0 {
 		return Holdout{}, errors.New("lab: no edge found in Stage C, the holdout stays sealed")
 	}
-	if c.EpisodeDigest != digest {
-		return Holdout{}, errors.New("lab: the episodes changed since Stage C, or the holdout is already open")
-	}
 	var survivors []edge.Candidate
 	for _, candidate := range family004 {
 		if slices.Contains(c.Survivors, candidate.ID) {
@@ -970,38 +1087,87 @@ func OpenHoldout(ctx context.Context, cfg StageConfig) (Holdout, error) {
 	if len(survivors) != len(c.Survivors) {
 		return Holdout{}, errors.New("lab: the survivor list names unknown candidates")
 	}
-	// The empty file proves that the result can be stored, and it blocks a
-	// second run.
-	resultPath := filepath.Join(cfg.OutDir, "results", "004d.json")
-	file, err := os.OpenFile(resultPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	resultPath, reportPath := filepath.Join(cfg.OutDir, "results", "004d.json"), filepath.Join(cfg.OutDir, "004-report.md")
+	unlock, err := lockDir(filepath.Dir(resultPath))
 	if err != nil {
-		return Holdout{}, fmt.Errorf("lab: the holdout has already been opened: %w", err)
+		return Holdout{}, err
 	}
-	defer file.Close()
-	if err := edge.OpenHoldout(ctx, edge.HoldoutConfig{Market: cfg.Market, DB: cfg.DB, PlanSHA256: cfg.PlanSHA256, Commit: cfg.Commit,
-		Survivors: c.Survivors, ApprovedBy: cfg.ApprovedBy, Now: time.Now()}); err != nil {
-		return Holdout{}, errors.Join(err, os.Remove(resultPath))
+	defer unlock()
+	if _, err := os.Stat(resultPath); !errors.Is(err, os.ErrNotExist) {
+		return Holdout{}, errors.New("lab: the holdout has already been opened")
+	}
+	trials := filepath.Join(cfg.OutDir, "trials.jsonl")
+	logged, err := loggedRuns(trials, "004d", c.EpisodeDigest)
+	if err != nil {
+		return Holdout{}, err
+	}
+	status, err := edge.ReadHoldout(ctx, cfg.DB)
+	if err != nil {
+		return Holdout{}, err
+	}
+	if status.Opened {
+		if !slices.Equal(status.Survivors, c.Survivors) || status.ApprovedBy != cfg.ApprovedBy {
+			return Holdout{}, errors.New("lab: the holdout was opened for another list or by somebody else")
+		}
+	} else {
+		if len(logged) > 0 {
+			return Holdout{}, errors.New("lab: the holdout of these episodes was already opened in another copy of the database")
+		}
+		digest, err := edge.Digest(ctx, cfg.DB)
+		if err != nil {
+			return Holdout{}, err
+		}
+		if digest != c.EpisodeDigest {
+			return Holdout{}, errors.New("lab: the episodes changed since Stage C")
+		}
+		if err := edge.OpenHoldout(ctx, edge.HoldoutConfig{Market: cfg.Market, DB: cfg.DB, PlanSHA256: cfg.PlanSHA256, Commit: cfg.Commit,
+			Survivors: c.Survivors, ApprovedBy: cfg.ApprovedBy, Now: time.Now()}); err != nil {
+			return Holdout{}, err
+		}
+		if status, err = edge.ReadHoldout(ctx, cfg.DB); err != nil {
+			return Holdout{}, err
+		}
+	}
+	episodes, err := loadEpisodes(ctx, cfg.DB, "holdout")
+	if err != nil {
+		return Holdout{}, err
 	}
 	out := Holdout{PlanSHA256: cfg.PlanSHA256, SurvivorsSHA256: hash}
-	runner := Runner{TrialsPath: filepath.Join(cfg.OutDir, "trials.jsonl"), GitCommit: cfg.Commit}
-	if _, err := runner.Run(ctx, "004d", 0, map[string]any{"episode_digest": digest, "survivors_sha256": hash, "approved_by": cfg.ApprovedBy}, func(ctx context.Context) (any, error) {
-		episodes, err := loadEpisodes(ctx, cfg.DB, "holdout")
-		if err != nil {
-			return nil, err
-		}
-		out.Results, err = confirm(tradesOf(episodes, 0), survivors)
-		return out.Results, err
-	}); err != nil {
+	if out.Results, err = confirm(tradesOf(episodes, 0), survivors); err != nil {
 		return Holdout{}, err
+	}
+	if earlier, ok := logged[0]; ok {
+		same, err := sameJSON(earlier.Result, out.Results)
+		if err != nil {
+			return Holdout{}, err
+		}
+		if !same {
+			return Holdout{}, errors.New("lab: the trial log holds another holdout result")
+		}
+	} else {
+		runner := Runner{TrialsPath: trials, GitCommit: cfg.Commit}
+		parameters := map[string]any{"episode_digest": c.EpisodeDigest, "survivors_sha256": hash, "approved_by": cfg.ApprovedBy}
+		if _, err := runner.Run(ctx, "004d", 0, parameters, func(context.Context) (any, error) { return out.Results, nil }); err != nil {
+			return Holdout{}, err
+		}
+	}
+	report, err := os.ReadFile(reportPath)
+	if err != nil {
+		return Holdout{}, fmt.Errorf("lab: Stage C report: %w", err)
+	}
+	stageC, _, _ := strings.Cut(string(report), stageDTitle)
+	if err := replaceFile(reportPath, []byte(stageC+stageDTitle+reportStageD(out, status, cfg))); err != nil {
+		return Holdout{}, fmt.Errorf("lab: %w", err)
 	}
 	encoded, err := json.MarshalIndent(out, "", "  ")
 	if err != nil {
 		return Holdout{}, fmt.Errorf("lab: %w", err)
 	}
-	if _, err := file.Write(append(encoded, '\n')); err != nil {
+	// The result file comes last: it marks the run as finished.
+	if err := replaceFile(resultPath, append(encoded, '\n')); err != nil {
 		return Holdout{}, fmt.Errorf("lab: %w", err)
 	}
-	return out, appendReport(filepath.Join(cfg.OutDir, "004-report.md"), reportStageD(out, cfg))
+	return out, nil
 }
 
 // confirm applies Stage D. A survivor with too few items stays in the family
@@ -1028,12 +1194,14 @@ func confirm(groups map[string][]Trade, survivors []edge.Candidate) ([]HoldoutRe
 	return out, nil
 }
 
-func reportStageD(r Holdout, cfg StageConfig) string {
+const stageDTitle = "\n# Experiment 004 - Stage D, holdout\n"
+
+func reportStageD(r Holdout, status edge.HoldoutStatus, cfg StageConfig) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, `
-# Experiment 004 - Stage D, holdout
-
 Opened once, approved by %s. A confirmed candidate may enter shadow mode only.
+
+Means are in R per evidence item, negated for skip candidates. %d of %d signals have no result, because data is missing or the trade was still open at the end of the data.
 
 | | |
 | --- | --- |
@@ -1043,18 +1211,9 @@ Opened once, approved by %s. A confirmed candidate may enter shadow mode only.
 
 | candidate | in | out | mean in | p | verdict |
 | --- | --- | --- | --- | --- | --- |
-`, cfg.ApprovedBy, cfg.Command, cfg.Commit, r.SurvivorsSHA256)
+`, status.ApprovedBy, status.NoData, status.Signals, cfg.Command, cfg.Commit, r.SurvivorsSHA256)
 	for _, c := range r.Results {
 		fmt.Fprintf(&b, "| %s | %d | %d | %.3f | %.4f | %s |\n", strings.ReplaceAll(c.CandidateID, "|", " "), c.NIn, c.NOut, c.MeanIn, c.P, strings.ToUpper(c.Verdict))
 	}
 	return b.String()
-}
-
-func appendReport(path, text string) error {
-	file, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
-	if err != nil {
-		return fmt.Errorf("lab: %w", err)
-	}
-	_, err = file.WriteString(text)
-	return errors.Join(err, file.Close())
 }
