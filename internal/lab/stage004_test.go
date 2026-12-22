@@ -3,6 +3,7 @@ package lab
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"math"
 	"os"
@@ -710,5 +711,31 @@ func TestRotationHidesGroupsTooSmall(t *testing.T) {
 	got, _ := rotate(groups, 4100, 0)
 	if got[testGroup][0].Conditions != [9]int8{-1, -1, -1, -1, -1, -1, -1, -1, -1} {
 		t.Fatalf("a real label survived: %+v", got)
+	}
+}
+
+// TestRotationLoggedRuns: only finished runs of the same experiment on the same
+// episodes count.
+func TestRotationLoggedRuns(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "trials.jsonl")
+	var log []byte
+	for _, trial := range []TrialRecord{
+		{ExperimentID: "004b", Seed: 1, Parameters: map[string]any{"episode_digest": "mine"}},
+		{ExperimentID: "004c", Seed: 2, Parameters: map[string]any{"episode_digest": "mine"}},
+		{ExperimentID: "004b", Seed: 3, Parameters: map[string]any{"episode_digest": "other"}},
+		{ExperimentID: "004b", Seed: 4, Parameters: map[string]any{"episode_digest": "mine"}, Error: "stopped"},
+	} {
+		line, err := json.Marshal(trial)
+		if err != nil {
+			t.Fatal(err)
+		}
+		log = append(append(log, line...), '\n')
+	}
+	if err := os.WriteFile(path, log, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := loggedRuns(path, "004b", "mine")
+	if err != nil || len(got) != 1 || got[1].Seed != 1 {
+		t.Fatalf("%+v, %v", got, err)
 	}
 }
