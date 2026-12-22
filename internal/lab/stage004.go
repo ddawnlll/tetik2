@@ -552,6 +552,9 @@ func loggedRuns(trials, experiment, digest string) (map[uint64]TrialRecord, erro
 	if err != nil {
 		return nil, fmt.Errorf("lab: %w", err)
 	}
+	if len(raw) > 0 && raw[len(raw)-1] != '\n' {
+		return nil, fmt.Errorf("lab: the last line of %s is damaged, the owner must decide how to repair it", trials)
+	}
 	out := map[uint64]TrialRecord{}
 	number := 0
 	for line := range strings.Lines(string(raw)) {

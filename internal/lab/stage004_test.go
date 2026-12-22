@@ -549,6 +549,7 @@ func finishInterrupted(t *testing.T, cfg CalibrateConfig) {
 		"another verdict": verdictField.ReplaceAllString(full, `"verdict":"`+verdict+`"`),
 		"a repeated seed": full + lines[2],
 		"a torn line":     full + lines[2][:40],
+		"no last newline": strings.TrimSuffix(three, "\n"),
 	} {
 		if log == full || log == three {
 			t.Fatalf("%s: unexpected log\n%s", name, full)
