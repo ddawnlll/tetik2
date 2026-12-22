@@ -484,6 +484,9 @@ func TestGeometry(t *testing.T) {
 		{"reward below risk", func(_ *found, g *geometryInput) { g.dayHigh = e8(105) }, 94.9, 105, "rr_below_1", ""},
 		{"reward equals risk", func(_ *found, g *geometryInput) { g.dayHigh = e8(105.1) }, 94.9, 105.1, "", ""},
 		{"fees", func(f *found, g *geometryInput) { f.reference = e8(99.8); g.atr15 = 0 }, 99.7, 110, "fee_to_risk", ""},
+		{"reward and fees both fail", func(f *found, g *geometryInput) { f.reference = e8(99.8); g.atr15 = 0; g.dayHigh = e8(100.1) }, 99.7, 100.1, "rr_below_1", ""},
+		// With the taker fee on the entry price instead of the stop this is rejected.
+		{"taker fee is on the stop", func(f *found, g *geometryInput) { f.reference = e8(99.7505); g.atr15 = 0 }, 99.6505, 110, "", ""},
 		{"no target", func(_ *found, g *geometryInput) { g.pools = nil; g.dayHigh = e8(100) }, 0, 0, "", countNoTarget},
 		{"stop below zero", func(f *found, g *geometryInput) { f.reference = e8(0.05) }, 0, 0, "", countBadGeometry},
 		{"no ATR", func(_ *found, g *geometryInput) { g.atr = 0 }, 0, 0, "", countBadGeometry},
@@ -500,6 +503,158 @@ func TestGeometry(t *testing.T) {
 				t.Fatalf("got %+v", got)
 			}
 		})
+	}
+}
+
+// TestStopFloorUsesFifteenMinuteATR makes every 5m bar span its whole hour, so
+// that 1.2 x ATR(15m) is wider than the distance to the swing.
+func TestStopFloorUsesFifteenMinuteATR(t *testing.T) {
+	hours := buildBars(setupRows(t, setupFVG), ms(t, "2024-01-01T00:00:00Z"), hourMS)
+	var m5, m15 []Bar
+	for _, b := range hours {
+		for i := range int64(12) {
+			m := b
+			m.OpenMS = b.OpenMS + i*m5MS
+			m.CloseMS = m.OpenMS + m5MS
+			if i > 0 {
+				m.Open = b.Close
+			}
+			m5 = append(m5, m)
+			if i%3 == 0 {
+				m15 = append(m15, m)
+			}
+		}
+	}
+	got, _ := mustDetect(t, Input{Symbol: "XUSDT", M5: m5}, "1h")
+	got = slices.DeleteFunc(got, func(s Signal) bool { return s.Setup != setupFVG })
+	if len(got) != 1 {
+		t.Fatalf("got %d signals: %+v", len(got), got)
+	}
+	floor := referenceATR(m15) * 6 / 5
+	if swing := e8(98-92) + got[0].ATR/20; floor <= swing {
+		t.Fatalf("the floor %d does not bind over %d", floor, swing)
+	}
+	if got[0].Entry-got[0].Stop != floor {
+		t.Fatalf("stop distance %d, want %d", got[0].Entry-got[0].Stop, floor)
+	}
+}
+
+// directTrend is a second, direct reading of the structure-break rule.
+func directTrend(bars []Bar) int {
+	trend, high, low := 0, -1, -1
+	for t := range bars {
+		if i := t - 3; i >= 3 {
+			top, bottom := true, true
+			for _, j := range []int{i - 3, i - 2, i - 1, i + 1, i + 2, i + 3} {
+				top = top && bars[i].High > bars[j].High
+				bottom = bottom && bars[i].Low < bars[j].Low
+			}
+			if top {
+				high = i
+			}
+			if bottom {
+				low = i
+			}
+		}
+		if high >= 0 && bars[t].Close > bars[high].High {
+			trend, high = 1, -1
+		}
+		if low >= 0 && bars[t].Close < bars[low].Low {
+			trend, low = -1, -1
+		}
+	}
+	return trend
+}
+
+// TestConditionsMatchDirectCalculation recomputes the conditions that depend on
+// the side or on a long window from whole bars, end to end.
+func TestConditionsMatchDirectCalculation(t *testing.T) {
+	const n = 60_000 // 208 days
+	start := ms(t, "2024-01-01T00:00:00Z")
+	in := Input{Symbol: "XUSDT", M5: synthetic(21, n, start), BTC5: synthetic(22, n, start), Funding: syntheticFunding(21, start, start+n*m5MS)}
+	group := func(m5 []Bar, size int) []Bar {
+		var out []Bar
+		for ; len(m5) >= size; m5 = m5[size:] {
+			b := m5[0]
+			for _, m := range m5[1:size] {
+				b.High, b.Low, b.Close, b.CloseMS = max(b.High, m.High), min(b.Low, m.Low), m.Close, m.CloseMS
+			}
+			out = append(out, b)
+		}
+		return out
+	}
+	hours, fours, btc := group(in.M5, 12), group(in.M5, 48), group(in.BTC5, 12)
+	ratio := make([]float64, len(hours))
+	atr := 0.0
+	for i := 1; i < len(hours); i++ {
+		tr := float64(max(hours[i].High, hours[i-1].Close) - min(hours[i].Low, hours[i-1].Close))
+		if i <= 14 {
+			atr += tr / 14
+		} else {
+			atr += (tr - atr) / 14
+		}
+		ratio[i] = atr / float64(hours[i].Close)
+	}
+	seen := map[string]int{}
+	got, _ := mustDetect(t, in, "1h")
+	for _, s := range got {
+		at := int((s.DecisionMS - start) / hourMS) // closed hours
+		want := map[string]*bool{}
+		direction, sign := 1, int64(1)
+		if s.Side == "short" {
+			direction, sign = -1, -1
+		}
+		if trend := directTrend(fours[:at/4]); trend != 0 {
+			want["htf_aligned"] = new(trend == direction)
+		}
+		if trend := directTrend(btc[:at]); trend != 0 {
+			want["btc_aligned"] = new(trend == direction)
+		}
+		if at >= 40 {
+			high, low := hours[at-40].High, hours[at-40].Low
+			for _, b := range hours[at-40 : at] {
+				high, low = max(high, b.High), min(low, b.Low)
+			}
+			distance := s.Entry - low
+			if sign < 0 {
+				distance = high - s.Entry
+			}
+			want["band_edge"] = new(5*distance <= high-low)
+		}
+		if at-1-2160 >= 14 {
+			window := slices.Sorted(slices.Values(ratio[at-1-2160 : at-1]))
+			want["vol_high"] = new(ratio[at-1] > (window[1079]+window[1080])/2)
+		}
+		var rates []int64
+		for _, f := range in.Funding {
+			if f.AtMS <= s.DecisionMS && f.AtMS > s.DecisionMS-90*dayMS {
+				rates = append(rates, sign*f.RatePPB)
+			}
+		}
+		if len(rates) >= 200 {
+			lower := 0
+			for _, rate := range rates {
+				if rate <= rates[len(rates)-1] {
+					lower++
+				}
+			}
+			want["funding_extreme"] = new(5*lower <= len(rates))
+		}
+		for _, c := range s.Conditions {
+			switch c.ID {
+			case "htf_aligned", "btc_aligned", "band_edge", "vol_high", "funding_extreme":
+				if !reflect.DeepEqual(c.Value, want[c.ID]) {
+					t.Fatalf("%s %s at hour %d: got nil=%t true=%t, want nil=%t true=%t", s.Side, c.ID, at,
+						isNil(c.Value), isTrue(c.Value), isNil(want[c.ID]), isTrue(want[c.ID]))
+				}
+				if c.Value != nil {
+					seen[fmt.Sprint(s.Side, " ", c.ID, " ", *c.Value)]++
+				}
+			}
+		}
+	}
+	if len(seen) != 20 {
+		t.Fatalf("not every side, condition and value was compared: %v", seen)
 	}
 }
 

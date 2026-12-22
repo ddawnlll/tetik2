@@ -126,8 +126,8 @@ func (l *levels) add(b Bar) {
 	}
 }
 
-// updatePools ends every pool the last bar traded through. It is a sweep only
-// when the bar closes back inside.
+// updatePools ends every pool the last bar traded through, except when the bar
+// closes exactly on it. It is a sweep when the bar closes back inside.
 func (l *levels) updatePools(side int) {
 	t := len(l.bars[side]) - 1
 	bar := l.bars[side][t]
@@ -136,7 +136,7 @@ func (l *levels) updatePools(side int) {
 	for _, p := range l.pools[side] {
 		switch {
 		case t-p.known > poolMaxAge:
-		case bar.Low >= p.price:
+		case bar.Low >= p.price || bar.Close == p.price:
 			alive = append(alive, p)
 		case bar.Close > p.price && (l.swept[side] == nil || p.price < l.swept[side].price):
 			l.swept[side] = &p
@@ -146,7 +146,8 @@ func (l *levels) updatePools(side int) {
 }
 
 // pairNewestSwing adds a pool for every earlier swing equal to the newest one,
-// unless a bar between the two already traded through the pool price.
+// unless a bar between the two already traded through the pool price: plan 004
+// asks for unswept pools, and that level was already taken.
 func (l *levels) pairNewestSwing(side int) {
 	bars, swings := l.bars[side], l.swings[side]
 	newer := swings[len(swings)-1]
