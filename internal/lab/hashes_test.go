@@ -81,7 +81,7 @@ func TestPlanHashesMatchHASHES(t *testing.T) {
 			t.Fatalf("plan %s is missing from docs/lab/HASHES.md", rel)
 		}
 	}
-	if len(plans) != 4 {
-		t.Fatalf("want 4 plan files, found %d", len(plans))
+	if len(plans) != 5 {
+		t.Fatalf("want 5 plan files, found %d", len(plans))
 	}
 }
