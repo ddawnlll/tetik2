@@ -9,6 +9,8 @@ import (
 	"io"
 	"math"
 	"path/filepath"
+	"slices"
+	"strings"
 	"time"
 
 	"tetik/internal/config"
@@ -41,6 +43,9 @@ type shadow struct {
 	dossierVersion                              uint64
 	modelDisabled                               bool
 	resilience                                  config.Resilience
+	wakeOn                                      []string                             // candle closes that wake the model
+	due                                         string                               // wake reason not yet delivered
+	seen                                        paper                                // state at the last wake decision
 	wait                                        func(context.Context, time.Duration) // nil: real time
 	feedFailures, modelFailures                 int                                  // consecutive
 	feedRetryAt, modelRetryAt                   time.Time                            // zero: no backoff
@@ -93,13 +98,50 @@ func (s *shadow) persist(ctx context.Context) error {
 	return nil
 }
 
-func (s *shadow) wake(ctx context.Context, rows []candle) error {
+// wakeReason returns why the model should be called after this poll, or "".
+func (s *shadow) wakeReason(before, after paper, latest candle) string {
+	switch {
+	case s.wakes == 0:
+		return "startup"
+	case after.Fills > before.Fills && after.Position == nil:
+		return "closed"
+	case after.Fills > before.Fills:
+		return "filled"
+	case before.Pending != nil && after.Pending == nil:
+		return "order_cancelled"
+	}
+	// The longest close since the last decision, however many were missed.
+	for _, frame := range [...]struct {
+		name string
+		ms   int64
+	}{{"4h", 14_400_000}, {"1h", 3_600_000}, {"15m", 900_000}, {"5m", 300_000}, {"1m", 60_000}} {
+		if slices.Contains(s.wakeOn, frame.name) && (latest.At+1)/frame.ms > (before.LastCandle+1)/frame.ms {
+			return "close_" + frame.name
+		}
+	}
+	return ""
+}
+
+// wakeRank orders reasons, so a waiting trade event is not replaced by a close.
+func wakeRank(reason string) int {
+	switch {
+	case reason == "":
+		return 0
+	case reason == "close_4h":
+		return 2
+	case strings.HasPrefix(reason, "close_"):
+		return 1
+	}
+	return 3
+}
+
+func (s *shadow) wake(ctx context.Context, rows []candle, reason string) error {
 	s.wakes++
 	now := s.now()
 	latest := rows[len(rows)-1]
 	dossier := s.marketDossier(ctx, rows)
 	s.dossier, s.dossierVersion = &dossier, s.paper.Version
-	observation := map[string]any{"observe_only": !s.paperActions, "symbol": "BTCUSDT", "state": s.status(ctx), "candles_1m": rows, "indicators_1m": observationIndicators(rows), "dossier": dossier}
+	observation := map[string]any{"wake_reason": reason, "observe_only": !s.paperActions, "symbol": "BTCUSDT", "state": s.status(ctx), "candles_1m": rows, "indicators_1m": observationIndicators(rows), "dossier": dossier}
 	if s.paperActions {
 		if q, err := s.feed.quote(ctx); err == nil {
 			observation["quote"] = q
@@ -112,20 +154,19 @@ func (s *shadow) wake(ctx context.Context, rows []candle) error {
 	if _, err = s.db.AppendEvent(ctx, latest.At, "shadow_observation", blob); err != nil {
 		return err
 	}
-	if s.modelDisabled || now.Before(s.modelRetryAt) {
+	if s.modelDisabled {
 		return nil
 	}
 	level, err := llm.DefaultBudget().Level(ctx, s.db.SQL(), now)
 	if err != nil {
 		return err
 	}
-	if level == llm.BudgetMin || level == llm.BudgetExhausted || level == llm.BudgetSlow && s.wakes%3 != 1 {
+	if level == llm.BudgetMin || level == llm.BudgetExhausted || level == llm.BudgetSlow && wakeRank(reason) == 1 {
 		return nil
 	}
 	if len(s.thread) == 0 {
 		prompt := s.trader
 		if s.paperActions {
-			prompt += "\n\nGo paper session only. Use the supplied tool schemas. Every order is simulated. Use exact ticks or an ID from the current versioned dossier. Missing dossier sections are unknown, not zero. If a required price or state version is missing or stale, do not enter."
 			if recall := s.recallBlock(ctx); recall != "" {
 				prompt += "\n\n" + recall
 			}
@@ -477,7 +518,21 @@ func (s *shadow) poll(ctx context.Context) error {
 	if err := s.persist(ctx); err != nil {
 		return err
 	}
-	return s.wake(ctx, rows[max(0, len(rows)-klineWindow):])
+	if reason := s.wakeReason(s.seen, *s.paper, latest); wakeRank(reason) >= wakeRank(s.due) {
+		s.due = reason
+	}
+	if s.due != "" && !s.now().Before(s.modelRetryAt) {
+		reason, failures := s.due, s.modelFailures
+		if err := s.wake(ctx, rows[max(0, len(rows)-klineWindow):], reason); err != nil {
+			return err
+		}
+		s.due = ""
+		if s.modelFailures > failures {
+			s.due = reason // the model did not get to decide; try again after the backoff
+		}
+	}
+	s.seen = *s.paper
+	return nil
 }
 
 // recordOpening gives the guard the current equity. It keeps only the first

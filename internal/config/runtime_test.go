@@ -2,6 +2,7 @@ package config_test
 
 import (
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -128,6 +129,25 @@ func TestResilienceConfig(t *testing.T) {
 	}
 	for _, bad := range []string{`retry_base = "0s"`, `retry_base = "-5s"`, `retry_base = "999ms"`, `retry_base = "5"`, `retry_max = "1s"`, `retry_max = "soon"`, `max_backfill_candles = 0`, `max_backfill_candles = 1499`} {
 		if _, err := config.ParseResilience([]byte("[resilience]\n" + bad + "\n")); err == nil {
+			t.Errorf("accepted %s", bad)
+		}
+	}
+}
+
+func TestWakeConfig(t *testing.T) {
+	want := []string{"1h", "4h"}
+	shipped, err := config.LoadWake(filepath.Join("..", "..", "config"))
+	if err != nil || !slices.Equal(shipped, want) {
+		t.Fatalf("shipped = %v, %v", shipped, err)
+	}
+	if absent, err := config.ParseWake([]byte("[runtime]\n")); err != nil || !slices.Equal(absent, want) {
+		t.Fatalf("absent = %v, %v", absent, err)
+	}
+	if all, err := config.ParseWake([]byte(`wake = { on_close = ["1m", "5m", "15m", "1h", "4h"] }`)); err != nil || len(all) != 5 {
+		t.Fatalf("all = %v, %v", all, err)
+	}
+	for _, bad := range []string{`[]`, `["2h"]`, `["1h", ""]`, `["1h", "1h"]`, `"1h"`} {
+		if _, err := config.ParseWake([]byte("[wake]\non_close = " + bad + "\n")); err == nil {
 			t.Errorf("accepted %s", bad)
 		}
 	}

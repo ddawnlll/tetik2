@@ -5,6 +5,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/pelletier/go-toml/v2"
@@ -240,4 +241,44 @@ func ParseResilience(data []byte) (Resilience, error) {
 		out.MaxBackfillCandles = int(*n)
 	}
 	return out, nil
+}
+
+// LoadWake reads and validates [wake] from tetik.toml in dir.
+func LoadWake(dir string) ([]string, error) {
+	data, err := os.ReadFile(filepath.Join(dir, "tetik.toml"))
+	if err != nil {
+		return nil, err
+	}
+	return ParseWake(data)
+}
+
+// ParseWake returns the candle closes that wake the Trader. An absent key means
+// 1h and 4h; an empty list is an error, because the Trader would never wake.
+func ParseWake(data []byte) ([]string, error) {
+	var raw struct {
+		Wake struct {
+			OnClose *[]string `toml:"on_close"`
+		} `toml:"wake"`
+	}
+	if err := toml.Unmarshal(data, &raw); err != nil {
+		return nil, err
+	}
+	if raw.Wake.OnClose == nil {
+		return []string{"1h", "4h"}, nil
+	}
+	frames := *raw.Wake.OnClose
+	if len(frames) == 0 {
+		return nil, errors.New("wake.on_close must not be empty")
+	}
+	for i, frame := range frames {
+		switch frame {
+		case "1m", "5m", "15m", "1h", "4h":
+		default:
+			return nil, errors.New("wake.on_close allows only 1m, 5m, 15m, 1h and 4h")
+		}
+		if slices.Contains(frames[:i], frame) {
+			return nil, errors.New("wake.on_close has a duplicate")
+		}
+	}
+	return frames, nil
 }
