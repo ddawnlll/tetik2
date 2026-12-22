@@ -97,12 +97,13 @@ type dataGap struct {
 }
 
 type planParams struct {
-	Fees        Fees      `json:"fees"`
-	DailyFromMS int64     `json:"daily_from_ms"`
-	DailyToMS   int64     `json:"daily_to_ms"`
-	Counters    []counter `json:"triggers_without_signal"`
-	Gaps        []dataGap `json:"gaps_5m"`
-	NoFunding   []string  `json:"months_without_funding"`
+	Fees        Fees       `json:"fees"`
+	DailyFromMS int64      `json:"daily_from_ms"`
+	DailyToMS   int64      `json:"daily_to_ms"`
+	Counters    []counter  `json:"triggers_without_signal"`
+	Gaps        []dataGap  `json:"gaps_5m"`
+	NoFunding   []string   `json:"months_without_funding"`
+	Excluded    []Excluded `json:"excluded_by_1d_holes"`
 }
 
 // span is a time range [from, to).
@@ -216,7 +217,7 @@ func Plan(ctx context.Context, cfg PlanConfig) error {
 			volumes[symbol] = append(volumes[symbol], Daily{b.OpenMS, b.QuoteVolume})
 		}
 	}
-	members := Universe(volumes)
+	members, excluded := Universe(volumes)
 	if len(members) == 0 {
 		return errors.New("edge: no quarter has a universe")
 	}
@@ -228,6 +229,7 @@ func Plan(ctx context.Context, cfg PlanConfig) error {
 	if err != nil {
 		return err
 	}
+	params.Excluded = append(params.Excluded, excluded...)
 	return writePlan(ctx, cfg, m.sha256(), members, signals, params)
 }
 
@@ -277,7 +279,7 @@ func checkPresent(ctx context.Context, m *market, daily map[string][]Bar, spans 
 
 func detectAll(ctx context.Context, m *market, daily map[string][]Bar, spans map[string][]span, fees Fees) ([]Signal, planParams, error) {
 	days := daily[btcSymbol]
-	params := planParams{Fees: fees, DailyFromMS: days[0].OpenMS, DailyToMS: days[len(days)-1].CloseMS, Gaps: []dataGap{}, NoFunding: []string{}}
+	params := planParams{Fees: fees, DailyFromMS: days[0].OpenMS, DailyToMS: days[len(days)-1].CloseMS, Gaps: []dataGap{}, NoFunding: []string{}, Excluded: []Excluded{}}
 	btc, err := readSpans(ctx, m, btcSymbol, withWarmup(spans[btcSymbol]))
 	if err != nil {
 		return nil, params, err
@@ -296,12 +298,7 @@ func detectAll(ctx context.Context, m *market, daily map[string][]Bar, spans map
 			}
 		}
 		m.hashBars(symbol, "5m", bars)
-		for i := 1; i < len(bars); i++ {
-			// The hole between two separate spans was never requested.
-			if from, to := bars[i-1].CloseMS, bars[i].OpenMS; from != to && !separate(wide, from, to) {
-				params.Gaps = append(params.Gaps, dataGap{symbol, from, to})
-			}
-		}
+		params.Gaps = append(params.Gaps, findGaps(symbol, daily[symbol], bars, wide)...)
 		var settled []Funding
 		for _, s := range wide {
 			part, err := m.settled(ctx, symbol, s.from, s.to)
@@ -378,14 +375,35 @@ func readSpans(ctx context.Context, m *market, symbol string, spans []span) ([]B
 	return out, nil
 }
 
-// separate reports whether the hole [from, to) contains the hole between two spans.
-func separate(spans []span, from, to int64) bool {
-	for i := 1; i < len(spans); i++ {
-		if from <= spans[i-1].to && to >= spans[i].from {
-			return true
+// findGaps lists the missing 5m bars between the first and the last day that
+// the symbol traded in each span, both ends included.
+func findGaps(symbol string, daily, bars []Bar, spans []span) []dataGap {
+	var out []dataGap
+	for _, s := range spans {
+		from, to := int64(-1), int64(-1)
+		for _, d := range daily {
+			if d.OpenMS >= s.from && d.OpenMS < s.to {
+				if from < 0 {
+					from = d.OpenMS
+				}
+				to = d.CloseMS
+			}
+		}
+		next := from
+		for _, b := range bars {
+			if b.OpenMS < s.from || b.OpenMS >= s.to {
+				continue
+			}
+			if b.OpenMS > next {
+				out = append(out, dataGap{symbol, next, b.OpenMS})
+			}
+			next = b.CloseMS
+		}
+		if next < to {
+			out = append(out, dataGap{symbol, next, to})
 		}
 	}
-	return false
+	return out
 }
 
 func writePlan(ctx context.Context, cfg PlanConfig, datasetHash string, members []Member, signals []Signal, params planParams) error {

@@ -53,7 +53,7 @@ The offline lab harness lives in `internal/lab` with the `lab stage-b` command. 
 
 ## Edge episodes, Stage A plan (`lab episodes`)
 
-`lab episodes plan` ranks the universe from `1d` candles before each quarter, runs the detectors, and writes every signal, its conditions and the 72 candidates to a new SQLite file in one transaction. It fails when a needed month is missing. `lab episodes digest` prints one SHA-256 of the content and `lab episodes counts` writes `docs/lab/004-counts.md`. None of them computes a fill or a profit.
+`lab episodes plan` ranks the universe from `1d` candles before each quarter, runs the detectors, and writes every signal, its conditions and the 72 candidates to a new SQLite file in one transaction. It fails when a needed month is missing, and lists symbols that holes in the daily archive keep out of the universe (ADR 0016, open). `lab episodes digest` prints one SHA-256 of the content and `lab episodes counts` writes `docs/lab/004-counts.md`. None of them computes a fill or a profit.
 
 ## Paper daily loss limit
 

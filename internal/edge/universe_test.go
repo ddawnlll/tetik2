@@ -41,7 +41,8 @@ func TestUniverseUsesOnlyEarlierData(t *testing.T) {
 		if change != nil {
 			change(daily)
 		}
-		return Universe(daily)
+		members, _ := Universe(daily)
+		return members
 	}
 	base := build(nil)
 	july := quarter(base, utc(2023, 7, 1))
@@ -97,7 +98,7 @@ func TestUniverseKeepsDelistedSymbols(t *testing.T) {
 		"LUNAUSDT": flatDays(start, utc(2022, 8, 13), 900),
 		"LIVEUSDT": flatDays(start, utc(2023, 1, 1), 10),
 	}
-	members := Universe(daily)
+	members, _ := Universe(daily)
 	if q := quarter(members, utc(2022, 7, 1)); q["LUNAUSDT"] != 2 || q["LIVEUSDT"] != 3 {
 		t.Fatalf("the delisted symbol was dropped from its own time: %v", q)
 	}
@@ -108,5 +109,56 @@ func TestUniverseKeepsDelistedSymbols(t *testing.T) {
 		if m.Symbol == "LUNAUSDT" && (m.FromMS != utc(2022, 7, 1) || m.ToMS != utc(2022, 10, 1) || m.QuoteVolume != 900) {
 			t.Fatalf("interval %+v", m)
 		}
+	}
+}
+
+func TestUniverseRanksByMedianThenName(t *testing.T) {
+	start, end := utc(2023, 1, 1), utc(2023, 8, 1)
+	mixed := func(low, high int64, lowDays int) []Daily {
+		days := flatDays(start, end, high)
+		for i := range days {
+			if i%universeDays < lowDays {
+				days[i].QuoteVolume = low
+			}
+		}
+		return days
+	}
+	members, _ := Universe(map[string][]Daily{
+		btcSymbol:   flatDays(start, end, 1),
+		"BUSYUSDT":  mixed(1, 1_000, 80),      // median 1000, minimum 1
+		"SPIKEUSDT": mixed(5, 1_000_000, 100), // median 5, largest mean
+		"HALFUSDT":  mixed(10, 20, 90),        // median 15
+		"ZZZUSDT":   flatDays(start, end, 100),
+		"AAAUSDT":   flatDays(start, end, 100),
+	})
+	want := map[string]int{btcSymbol: 1, "BUSYUSDT": 2, "AAAUSDT": 3, "ZZZUSDT": 4, "HALFUSDT": 5, "SPIKEUSDT": 6}
+	if got := quarter(members, utc(2023, 7, 1)); fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+	for _, m := range members {
+		if m.Symbol == "HALFUSDT" && m.QuoteVolume != 15 {
+			t.Fatalf("median %d", m.QuoteVolume)
+		}
+	}
+}
+
+func TestUniverseListsSymbolsLostToHoles(t *testing.T) {
+	start, end := utc(2023, 1, 1), utc(2023, 8, 1)
+	hole := func(volume int64) []Daily {
+		days := flatDays(start, end, volume)
+		return append(append([]Daily{}, days[:100]...), days[103:]...)
+	}
+	daily := map[string][]Daily{btcSymbol: flatDays(start, end, 1), "BIGUSDT": hole(900), "TINYUSDT": hole(1),
+		"GONEUSDT": flatDays(start, utc(2023, 5, 1), 900), "NEWUSDT": flatDays(utc(2023, 3, 1), end, 900)}
+	for i := range 10 {
+		daily[fmt.Sprintf("A%02dUSDT", i)] = flatDays(start, end, int64(100-i))
+	}
+	members, excluded := Universe(daily)
+	if q := quarter(members, utc(2023, 7, 1)); len(q) != 10 || q["BIGUSDT"] != 0 || q["A08USDT"] != 10 {
+		t.Fatalf("members %v", q)
+	}
+	want := []Excluded{{"BIGUSDT", utc(2023, 7, 1), 2, 3}}
+	if fmt.Sprint(excluded) != fmt.Sprint(want) {
+		t.Fatalf("excluded %v, want %v", excluded, want)
 	}
 }

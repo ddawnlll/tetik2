@@ -1,10 +1,12 @@
 package edge
 
 import (
+	"crypto/sha256"
 	"database/sql"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -156,10 +158,11 @@ func TestPlanIsDeterministic(t *testing.T) {
 		t.Fatalf("only %d signals, the test proves little", n)
 	}
 	for name, query := range map[string]string{
-		"outside the universe interval": `SELECT COUNT(*) FROM signals s WHERE NOT EXISTS (SELECT 1 FROM universe u WHERE u.symbol = s.symbol AND s.decision_ms >= u.from_ms AND s.decision_ms < u.to_ms)`,
-		"without nine conditions":       `SELECT COUNT(*) FROM signals s WHERE (SELECT COUNT(*) FROM conditions c WHERE c.signal_id = s.signal_id) <> 9`,
-		"after the delisting":           fmt.Sprintf(`SELECT COUNT(*) FROM signals WHERE symbol = 'BBBUSDT' AND decision_ms > %d`, utc(2025, 7, 20)),
-		"outside the splits":            fmt.Sprintf(`SELECT COUNT(*) FROM signals WHERE decision_ms < %d`, utc(2020, 4, 1)),
+		"outside the universe interval":               `SELECT COUNT(*) FROM signals s WHERE NOT EXISTS (SELECT 1 FROM universe u WHERE u.symbol = s.symbol AND s.decision_ms >= u.from_ms AND s.decision_ms < u.to_ms)`,
+		"without nine conditions":                     `SELECT COUNT(*) FROM signals s WHERE (SELECT COUNT(*) FROM conditions c WHERE c.signal_id = s.signal_id) <> 9`,
+		"after the delisting":                         fmt.Sprintf(`SELECT COUNT(*) FROM signals WHERE symbol = 'BBBUSDT' AND decision_ms > %d`, utc(2025, 7, 20)),
+		"conditions without any BTC or funding input": `SELECT COUNT(*) FROM (SELECT condition_id FROM conditions JOIN signals USING (signal_id) WHERE symbol = 'AAAUSDT' AND condition_id IN ('btc_aligned', 'funding_extreme') GROUP BY 1 HAVING COUNT(value) = 0)`,
+		"outside the splits":                          fmt.Sprintf(`SELECT COUNT(*) FROM signals WHERE decision_ms < %d`, utc(2020, 4, 1)),
 	} {
 		if n := count(query); n != 0 {
 			t.Errorf("%d signals %s", n, name)
@@ -335,5 +338,118 @@ func TestCandidateFamilyIsExactly72(t *testing.T) {
 	}
 	if len(conditions) != 0 {
 		t.Errorf("Detect never returns %v", conditions)
+	}
+}
+
+// TestPlanHashesEveryRow recomputes dataset_sha256 from its definition: every
+// candle and funding row that was read, in primary-key order.
+func TestPlanHashesEveryRow(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "market.sqlite")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	if _, err := db.Exec(marketDDL); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	var candles, funding strings.Builder
+	from := utc(2025, 3, 20)
+	add := func(symbol, interval string, b Bar) {
+		if _, err := tx.Exec(`INSERT INTO candles VALUES (?,?,?,?,?,?,?,?,0,?,0,0,0)`, symbol, interval, b.OpenMS, b.CloseMS-1, b.Open, b.High, b.Low, b.Close, b.QuoteVolume); err != nil {
+			t.Fatal(err)
+		}
+		fmt.Fprintf(&candles, "candle|%s|%s|%d|%d|%d|%d|%d|%d\n", symbol, interval, b.OpenMS, b.Open, b.High, b.Low, b.Close, b.QuoteVolume)
+	}
+	bars := synthetic(1, 30*288, from)
+	day := bucket{step: dayMS}
+	days := []Bar{}
+	for _, b := range bars {
+		if d, ok := day.add(b); ok {
+			days = append(days, d)
+		}
+	}
+	for _, d := range days { // too young for the universe, but read by the ranking
+		add("AAAUSDT", "1d", d)
+	}
+	for _, d := range days {
+		add(btcSymbol, "1d", d)
+	}
+	for _, b := range bars {
+		add(btcSymbol, "5m", b)
+	}
+	for i := range int64(90) {
+		if _, err := tx.Exec(`INSERT INTO funding VALUES (?,?,?)`, btcSymbol, from+i*8*hourMS, i); err != nil {
+			t.Fatal(err)
+		}
+		fmt.Fprintf(&funding, "funding|%s|%d|%d\n", btcSymbol, from+i*8*hourMS, i)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	cfg := planConfig(path, filepath.Join(t.TempDir(), "e.sqlite"))
+	if err := Plan(t.Context(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	episodes, err := openReadOnly(cfg.DB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer episodes.Close()
+	var got string
+	if err := episodes.QueryRow(`SELECT dataset_sha256 FROM runs`).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if want := fmt.Sprintf("%x", sha256.Sum256([]byte(candles.String()+funding.String()))); got != want {
+		t.Fatalf("hash %s, want %s", got, want)
+	}
+}
+
+func TestPlanSpansAndGaps(t *testing.T) {
+	day := func(n int64) int64 { return n * dayMS }
+	members := []Member{{Symbol: "X", FromMS: day(1000), ToMS: day(1090)}, {Symbol: "X", FromMS: day(1090), ToMS: day(1180)},
+		{Symbol: "X", FromMS: day(1270), ToMS: day(1360)}, {Symbol: "X", FromMS: day(1540), ToMS: day(1630)}}
+	spans := memberSpans(members)["X"]
+	if fmt.Sprint(spans) != fmt.Sprint([]span{{day(1000), day(1180)}, {day(1270), day(1360)}, {day(1540), day(1630)}}) {
+		t.Fatalf("spans %v", spans)
+	}
+	// One quarter outside is bridged by the warm-up, two are not.
+	wide := withWarmup(spans)
+	if fmt.Sprint(wide) != fmt.Sprint([]span{{day(880), day(1360)}, {day(1420), day(1630)}}) {
+		t.Fatalf("with warm-up %v", wide)
+	}
+
+	var daily, bars []Bar
+	for d := int64(800); d < 1600; d++ { // trading ends inside the last span
+		daily = append(daily, Bar{OpenMS: day(d), CloseMS: day(d + 1)})
+	}
+	for _, s := range wide {
+		for at := s.from; at < min(s.to, day(1600)); at += m5MS {
+			bars = append(bars, Bar{OpenMS: at, CloseMS: at + m5MS})
+		}
+	}
+	without := func(from, to int64) []Bar {
+		return slices.DeleteFunc(slices.Clone(bars), func(b Bar) bool { return b.OpenMS >= from && b.OpenMS < to })
+	}
+	if got := findGaps("X", daily, bars, wide); len(got) != 0 {
+		t.Fatalf("complete data has gaps %v", got)
+	}
+	for name, hole := range map[string]span{
+		"inside":                {day(1000), day(1000) + m5MS},
+		"head of the first":     {day(880), day(881)},
+		"tail of the first":     {day(1359), day(1360)},
+		"head of the second":    {day(1420), day(1421)},
+		"tail, trading stopped": {day(1599), day(1600)},
+	} {
+		if got := findGaps("X", daily, without(hole.from, hole.to), wide); fmt.Sprint(got) != fmt.Sprint([]dataGap{{"X", hole.from, hole.to}}) {
+			t.Errorf("%s: %v", name, got)
+		}
 	}
 }
