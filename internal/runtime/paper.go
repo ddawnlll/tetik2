@@ -72,7 +72,7 @@ func (p *paper) completeReview(at int64) error {
 }
 
 func (p paper) validCheckpoint(now time.Time) bool {
-	if p.Mark < 0 || p.Fees < 0 || p.LastCandle < 0 || p.LastCandle > now.UnixMilli() || p.Observed.After(now) || p.Day < 0 || p.Day > now.UnixMilli()/utcDayMS || p.Pending != nil && p.Position != nil {
+	if p.Mark < 0 || p.Fees < 0 || p.LastCandle < 0 || p.LastCandle > now.UnixMilli() || p.Observed.After(now) || p.Day < 0 || p.Day == 0 && p.RealizedDay != 0 || p.Day > now.UnixMilli()/utcDayMS || p.Pending != nil && p.Position != nil {
 		return false
 	}
 	if x := p.Position; x != nil && (x.Lots == 0 || x.Lots == math.MinInt64 || x.Entry <= 0 || x.Stop <= 0 || x.Target < 0 || x.Leverage == 0 || x.Leverage > guard.MaxLeverage || x.OpenedAfter < 0 || x.OpenedAfter > now.UnixMilli()) {

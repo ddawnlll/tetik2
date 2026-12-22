@@ -160,11 +160,6 @@ func (s *shadow) paperTool(ctx context.Context, call llm.ToolCall) (any, error) 
 		p := *next.Position
 		next.Position = &p
 	}
-	next.rollDay(s.now().UnixMilli())
-	account := guard.Account{Balance: next.Wallet, Realized: next.RealizedDay}
-	if next.Position != nil {
-		account.Position, account.Entry = next.Position.Lots, next.Position.Entry
-	}
 	var market guard.Market
 	if name != "cancel_order" {
 		var err error
@@ -175,6 +170,12 @@ func (s *shadow) paperTool(ctx context.Context, call llm.ToolCall) (any, error) 
 		}
 		s.paper.Observed = now
 		next.Observed = now
+	}
+	// After the quote request, which may cross midnight.
+	next.rollDay(s.now().UnixMilli())
+	account := guard.Account{Balance: next.Wallet, Realized: next.RealizedDay}
+	if next.Position != nil {
+		account.Position, account.Entry = next.Position.Lots, next.Position.Entry
 	}
 	args := make(map[string]json.RawMessage)
 	set := func(k string, v any) { args[k], _ = json.Marshal(v) }
@@ -291,6 +292,7 @@ func (s *shadow) paperTool(ctx context.Context, call llm.ToolCall) (any, error) 
 		}
 		if arg.Kind == "market" {
 			wallet := next.Wallet
+			next.rollDay(now.UnixMilli())
 			if err := next.enter(order, executable, false); err != nil {
 				return nil, err
 			}
@@ -327,10 +329,12 @@ func (s *shadow) paperTool(ctx context.Context, call llm.ToolCall) (any, error) 
 			if account.Position < 0 {
 				price = market.Ask
 			}
+			at := s.now().UnixMilli()
+			next.rollDay(at)
 			if err := next.close(price, qty); err != nil {
 				return nil, err
 			}
-			if err := next.completeReview(s.now().UnixMilli()); err != nil {
+			if err := next.completeReview(at); err != nil {
 				return nil, err
 			}
 		case "set_stop":

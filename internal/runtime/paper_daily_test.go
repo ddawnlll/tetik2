@@ -71,6 +71,56 @@ func stopOut(t *testing.T, p *paper, lots, entry, stop int64, at time.Time) {
 	}
 }
 
+// A fill belongs to the day on which it happens, even when the request started
+// on the day before or nothing rolled the day by hand.
+func TestPaperDailyFillCrossingMidnight(t *testing.T) {
+	midnight := time.Date(2027, 1, 16, 0, 0, 0, 0, time.UTC)
+	yesterday := midnight.UnixMilli()/dayMS - 1
+
+	for _, tool := range []struct {
+		name, args string
+	}{
+		{"close", `{"state_version":1}`},
+		{"reduce", `{"qty_lots":6,"state_version":1}`},
+	} {
+		t.Run(tool.name, func(t *testing.T) {
+			now := midnight.Add(-100 * time.Millisecond)
+			fixture := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				now = midnight.Add(400 * time.Millisecond) // the quote arrives after midnight
+				fmt.Fprintf(w, `{"symbol":"BTCUSDT","bidPrice":"69599.9","askPrice":"69600.0","time":%d}`, now.UnixMilli())
+			}))
+			defer fixture.Close()
+			dir := t.TempDir()
+			db, err := ledger.Open(t.Context(), filepath.Join(dir, "ledger.sqlite"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			clock := func() time.Time { return now }
+			p := paper{Wallet: 20_000_000, ToolsMode: true, Version: 1, Fills: 1, Day: yesterday, RealizedDay: -245_000,
+				Position: &position{Lots: 7, Entry: 700_000, Stop: 690_000, Leverage: 20}}
+			s := &shadow{db: db, paper: &p, gate: guard.New(db.SQL(), &p, clock), now: clock, checkpoint: filepath.Join(dir, "checkpoint.json"), paperActions: true, feed: publicFeed{base: fixture.URL, http: fixture.Client()}}
+			if _, err := s.paperTool(t.Context(), llm.ToolCall{ID: "x", Type: "function", Function: llm.FunctionCall{Name: tool.name, Arguments: tool.args}}); err != nil {
+				t.Fatal(err)
+			}
+			if p.Day != yesterday+1 || p.RealizedDay != p.Wallet-20_000_000 || p.RealizedDay >= -2_400_000 {
+				t.Fatalf("day=%d (want %d) realized_day=%d wallet change=%d", p.Day, yesterday+1, p.RealizedDay, p.Wallet-20_000_000)
+			}
+		})
+	}
+
+	t.Run("candle", func(t *testing.T) {
+		p := paper{Wallet: 20_000_000, Day: yesterday, RealizedDay: -1_000_000, LastCandle: midnight.UnixMilli() - 1,
+			Position: &position{Lots: 1, Entry: 700_000, Stop: 696_000, Leverage: 20}}
+		if err := p.apply(candle{At: midnight.UnixMilli() + 59_999, Open: 700_000, High: 700_000, Low: 696_000, Close: 696_000}); err != nil {
+			t.Fatal(err)
+		}
+		if p.Day != yesterday+1 || p.RealizedDay != -400_000-34_800 {
+			t.Fatalf("day=%d realized_day=%d", p.Day, p.RealizedDay)
+		}
+	})
+}
+
 func wantDailyLoss(t *testing.T, err error) {
 	t.Helper()
 	if err == nil || !strings.Contains(err.Error(), "policy_daily_loss") {
@@ -211,6 +261,9 @@ func TestPaperDailyCheckpointRoundTrip(t *testing.T) {
 	encoded, err := json.Marshal(paper{})
 	if err != nil || strings.Contains(string(encoded), "day") {
 		t.Fatalf("empty day fields were written: %s %v", encoded, err)
+	}
+	if (paper{RealizedDay: -1}).validCheckpoint(dailyNoon) {
+		t.Fatal("accepted a day result without a day")
 	}
 	for _, day := range []int64{-1, dailyNoon.UnixMilli()/dayMS + 1, math.MaxInt64} {
 		bad := p
