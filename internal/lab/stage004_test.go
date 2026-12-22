@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -515,43 +516,74 @@ func calibrationDB(t *testing.T, days int) string {
 	return path
 }
 
-// finishInterrupted cuts the log after three seeds, as a full disk would, and
-// expects a second run to add exactly the rest. A logged seed with another
-// result stops it.
+// finishInterrupted damages a finished run in several ways. Whatever is missing
+// can be completed, and whatever contradicts the log stops the run.
 func finishInterrupted(t *testing.T, cfg CalibrateConfig) {
 	t.Helper()
 	trials, report := filepath.Join(cfg.OutDir, "trials.jsonl"), filepath.Join(cfg.OutDir, "004-stage-b.md")
-	full, err := os.ReadFile(trials)
-	if err != nil {
-		t.Fatal(err)
+	result := filepath.Join(cfg.OutDir, "results", "004b.json")
+	read := func(path string) string {
+		t.Helper()
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
 	}
-	lines := strings.SplitAfter(string(full), "\n")
-	cut := strings.Join(lines[:3], "")
-	if err := os.Remove(report); err != nil {
-		t.Fatal(err)
+	write := func(path, text string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
-	changed := strings.Replace(cut, `"seed":4101,"rotations":3`, `"seed":4101,"rotations":4`, 1)
-	if changed == cut {
-		t.Fatalf("unexpected log: %s", cut)
+	full, goodReport, goodResult := read(trials), read(report), read(result)
+	lines := strings.SplitAfter(full, "\n")
+	three := strings.Join(lines[:3], "")
+	verdict := "PASS"
+	if strings.Contains(full, `"verdict":"PASS"`) {
+		verdict = "FAIL"
 	}
-	if err := os.WriteFile(trials, []byte(changed), 0o600); err != nil {
-		t.Fatal(err)
+	verdictField := regexp.MustCompile(`"verdict":"[A-Z]+"`)
+	for name, log := range map[string]string{
+		"another result":  strings.Replace(three, `"seed":4101,"rotations":3`, `"seed":4101,"rotations":4`, 1),
+		"another verdict": verdictField.ReplaceAllString(full, `"verdict":"`+verdict+`"`),
+		"a repeated seed": full + lines[2],
+		"a torn line":     full + lines[2][:40],
+	} {
+		if log == full || log == three {
+			t.Fatalf("%s: unexpected log\n%s", name, full)
+		}
+		write(trials, log)
+		write(report, "")
+		if _, err := Calibrate(t.Context(), cfg); err == nil {
+			t.Errorf("%s was accepted", name)
+		}
+		if read(report) != "" || read(trials) != log {
+			t.Errorf("%s: something was written", name)
+		}
 	}
-	if _, err := Calibrate(t.Context(), cfg); err == nil {
-		t.Fatal("a different logged result was accepted")
-	}
-	if _, err := os.Stat(report); err == nil {
-		t.Fatal("a report was written for a contradicting log")
-	}
-	if err := os.WriteFile(trials, []byte(cut), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	// An empty report and seven missing seeds, as a full disk leaves them.
+	write(trials, three)
 	if _, err := Calibrate(t.Context(), cfg); err != nil {
 		t.Fatal(err)
 	}
-	after, err := os.ReadFile(trials)
-	if err != nil || !strings.HasPrefix(string(after), cut) || strings.Count(string(after), "\n") != 10 {
-		t.Fatalf("%v\n%s", err, after)
+	if after := read(trials); !strings.HasPrefix(after, three) || strings.Count(after, "\n") != 10 || read(report) != goodReport || read(result) != goodResult {
+		t.Fatalf("the completed run differs:\n%s", after)
+	}
+	// Files of other episodes do not count as finished.
+	if published(result, report, strings.Repeat("0", 64)) {
+		t.Error("files of other episodes count as published")
+	}
+	unlock, err := lockDir(filepath.Dir(result))
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(report, "")
+	if _, err := Calibrate(t.Context(), cfg); err == nil || !strings.Contains(err.Error(), "another stage") {
+		t.Errorf("ran beside another stage: %v", err)
+	}
+	if err := unlock(); err != nil {
+		t.Fatal(err)
 	}
 }
 

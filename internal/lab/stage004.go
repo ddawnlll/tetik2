@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 
 	"tetik/internal/edge"
 )
@@ -433,19 +434,19 @@ func Calibrate(ctx context.Context, cfg CalibrateConfig) (Calibration, error) {
 	if err != nil {
 		return Calibration{}, err
 	}
+	unlock, err := lockDir(filepath.Join(cfg.OutDir, "results"))
+	if err != nil {
+		return Calibration{}, err
+	}
+	defer unlock()
 	trials := filepath.Join(cfg.OutDir, "trials.jsonl")
 	resultPath, reportPath := filepath.Join(cfg.OutDir, "results", experiment004+".json"), filepath.Join(cfg.OutDir, "004-stage-b.md")
 	logged, err := loggedRuns(trials, experiment004, episodes)
 	if err != nil {
 		return Calibration{}, err
 	}
-	_, noResult := os.Stat(resultPath)
-	_, noReport := os.Stat(reportPath)
-	if len(logged) == seeds004 && noResult == nil && noReport == nil {
+	if len(logged) == seeds004 && published(resultPath, reportPath, episodes) {
 		return Calibration{}, errors.New("lab: Stage B has already run on these episodes")
-	}
-	if info, err := os.Stat(filepath.Dir(resultPath)); err != nil || !info.IsDir() {
-		return Calibration{}, fmt.Errorf("lab: %s has no results directory", cfg.OutDir)
 	}
 	runner := Runner{TrialsPath: trials, GitCommit: cfg.Commit}
 	parameters := map[string]any{"rotations": rotations, "episode_digest": episodes}
@@ -456,18 +457,24 @@ func Calibrate(ctx context.Context, cfg CalibrateConfig) (Calibration, error) {
 		}
 		return Calibration{}, err
 	}
+	parameters["verdict"] = first.Verdict
 	for _, seed := range first.Seeds {
-		if earlier, ok := logged[seed.Seed]; ok {
-			same, err := sameJSON(earlier, seed)
-			if err != nil {
-				return Calibration{}, err
-			}
-			if !same {
-				return Calibration{}, fmt.Errorf("lab: seed %d is logged with another result", seed.Seed)
-			}
+		earlier, ok := logged[seed.Seed]
+		if !ok {
 			continue
 		}
-		parameters["verdict"] = first.Verdict
+		same, err := sameJSON([]any{earlier.Parameters, earlier.Result}, []any{parameters, seed})
+		if err != nil {
+			return Calibration{}, err
+		}
+		if !same {
+			return Calibration{}, fmt.Errorf("lab: seed %d is logged with another result or verdict", seed.Seed)
+		}
+	}
+	for _, seed := range first.Seeds {
+		if _, ok := logged[seed.Seed]; ok {
+			continue
+		}
 		if _, err := runner.Run(ctx, experiment004, seed.Seed, parameters, func(context.Context) (any, error) { return seed, nil }); err != nil {
 			return Calibration{}, err
 		}
@@ -476,10 +483,10 @@ func Calibrate(ctx context.Context, cfg CalibrateConfig) (Calibration, error) {
 	if err != nil {
 		return Calibration{}, fmt.Errorf("lab: %w", err)
 	}
-	if err := os.WriteFile(resultPath, append(encoded, '\n'), 0o644); err != nil {
+	if err := replaceFile(resultPath, append(encoded, '\n')); err != nil {
 		return Calibration{}, fmt.Errorf("lab: %w", err)
 	}
-	if err := os.WriteFile(reportPath, []byte(reportStageB(first, cfg)), 0o644); err != nil {
+	if err := replaceFile(reportPath, []byte(reportStageB(first, cfg))); err != nil {
 		return Calibration{}, fmt.Errorf("lab: %w", err)
 	}
 	return first, nil
@@ -501,9 +508,43 @@ func calibrateTwice(ctx context.Context, groups map[string][]Trade, episodes str
 	return first, nil
 }
 
-// loggedRuns returns the results per seed that the append-only trial log holds
-// for an experiment on the same episodes. Failed runs are left out.
-func loggedRuns(trials, experiment, digest string) (map[uint64]any, error) {
+// lockDir makes sure that only one stage writes to a results directory. The
+// lock ends with the process.
+func lockDir(dir string) (unlock func() error, err error) {
+	file, err := os.Open(dir)
+	if err != nil {
+		return nil, fmt.Errorf("lab: results directory: %w", err)
+	}
+	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		return nil, errors.Join(fmt.Errorf("lab: another stage is using %s: %w", dir, err), file.Close())
+	}
+	return file.Close, nil
+}
+
+// published reports whether the result file and the report are complete and
+// belong to these episodes.
+func published(resultPath, reportPath, episodes string) bool {
+	raw, err := os.ReadFile(resultPath)
+	var result Calibration
+	if err != nil || json.Unmarshal(raw, &result) != nil || result.EpisodeDigest != episodes {
+		return false
+	}
+	report, err := os.ReadFile(reportPath)
+	return err == nil && strings.Contains(string(report), episodes)
+}
+
+// replaceFile never leaves a half-written file under the final name.
+func replaceFile(path string, data []byte) error {
+	temporary := path + ".tmp"
+	if err := os.WriteFile(temporary, data, 0o644); err != nil {
+		return errors.Join(err, os.Remove(temporary))
+	}
+	return os.Rename(temporary, path)
+}
+
+// loggedRuns returns the lines per seed that the append-only trial log holds for
+// an experiment on the same episodes. Failed runs are left out.
+func loggedRuns(trials, experiment, digest string) (map[uint64]TrialRecord, error) {
 	raw, err := os.ReadFile(trials)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
@@ -511,30 +552,38 @@ func loggedRuns(trials, experiment, digest string) (map[uint64]any, error) {
 	if err != nil {
 		return nil, fmt.Errorf("lab: %w", err)
 	}
-	out := map[uint64]any{}
+	out := map[uint64]TrialRecord{}
+	number := 0
 	for line := range strings.Lines(string(raw)) {
+		number++
 		var trial TrialRecord
 		if err := json.Unmarshal([]byte(line), &trial); err != nil {
-			return nil, fmt.Errorf("lab: trial log: %w", err)
+			return nil, fmt.Errorf("lab: line %d of %s is damaged, the owner must decide how to repair it: %w", number, trials, err)
 		}
-		if trial.ExperimentID == experiment && trial.Error == "" && trial.Parameters["episode_digest"] == digest {
-			out[trial.Seed] = trial.Result
+		if trial.ExperimentID != experiment || trial.Error != "" || trial.Parameters["episode_digest"] != digest {
+			continue
 		}
+		if _, twice := out[trial.Seed]; twice {
+			return nil, fmt.Errorf("lab: line %d of %s repeats seed %d", number, trials, trial.Seed)
+		}
+		out[trial.Seed] = trial
 	}
 	return out, nil
 }
 
-// sameJSON compares a decoded value with one that has not been encoded yet.
-func sameJSON(decoded, value any) (bool, error) {
-	encoded, err := json.Marshal(value)
-	if err != nil {
-		return false, fmt.Errorf("lab: %w", err)
+// sameJSON compares two values by their JSON form.
+func sameJSON(a, b any) (bool, error) {
+	var decoded [2]any
+	for i, value := range []any{a, b} {
+		encoded, err := json.Marshal(value)
+		if err != nil {
+			return false, fmt.Errorf("lab: %w", err)
+		}
+		if err := json.Unmarshal(encoded, &decoded[i]); err != nil {
+			return false, fmt.Errorf("lab: %w", err)
+		}
 	}
-	var again any
-	if err := json.Unmarshal(encoded, &again); err != nil {
-		return false, fmt.Errorf("lab: %w", err)
-	}
-	return reflect.DeepEqual(decoded, again), nil
+	return reflect.DeepEqual(decoded[0], decoded[1]), nil
 }
 
 func reportStageB(r Calibration, cfg CalibrateConfig) string {
