@@ -156,6 +156,11 @@ func TestR3TakeNeedsPositiveMean(t *testing.T) {
 	if !v.Promoted || v.PIn > 0.05 {
 		t.Fatalf("%+v", v)
 	}
+	// Better than the rest and above zero, but not reliably above zero.
+	v = verdictOf(t, itemsTrades(wave(60, 0.05, 1), wave(300, -2, 0.3)), "htf_aligned", "take")
+	if v.PDiff > 1e-6 || v.MeanIn <= 0 || v.PIn < 0.06 || v.PIn > 0.49 || v.Promoted {
+		t.Fatalf("%+v", v)
+	}
 	// A skip needs no positive mean of its own.
 	if v = verdictOf(t, itemsTrades(wave(60, 0.2, 0.3), wave(300, 1, 0.3)), "htf_aligned", "skip"); !v.Promoted {
 		t.Fatalf("%+v", v)
@@ -205,6 +210,7 @@ func correlatedWorld(days int) map[string][]Trade {
 }
 
 func TestRotationPreservesOutcomes(t *testing.T) {
+	t.Parallel()
 	groups := correlatedWorld(100)
 	before := correlatedWorld(100)
 	key := func(rows [][9]int8) string {
@@ -256,9 +262,160 @@ func TestRotationPreservesOutcomes(t *testing.T) {
 	if len(offsets) < 100 {
 		t.Fatalf("only %d different offsets", len(offsets))
 	}
+	// The stream key is fixed by the card, so the offsets are too. They come
+	// from SHA-256 of "tetik-lab-v1|004B|seed|rotation|setup|timeframe".
+	small := map[string][]Trade{}
+	for _, key := range groupKeys() {
+		small[key] = groups[key][:11]
+	}
+	drawn := map[int]bool{}
+	for rotation := range 200 {
+		for _, seed := range []uint64{4100, 4101} {
+			_, moved := rotate(small, seed, rotation)
+			for key, offset := range moved {
+				if want := 2 + NewStream(fmt.Sprintf("004B|%d|%d|%s", seed, rotation, key)).IntN(8); offset != want {
+					t.Fatalf("offset %d for %s, want %d", offset, key, want)
+				}
+				drawn[offset] = true
+			}
+		}
+	}
+	for offset := 2; offset <= 9; offset++ {
+		if !drawn[offset] {
+			t.Errorf("offset %d of 11 is never drawn", offset)
+		}
+	}
+	if len(drawn) != 8 {
+		t.Errorf("offsets %v", drawn)
+	}
+}
+
+// TestRotationNeverUsesRealLabels plants a huge effect in the real labels. A
+// run that looked at them would raise an alarm in every rotation.
+func TestRotationNeverUsesRealLabels(t *testing.T) {
+	t.Parallel()
+	groups := map[string][]Trade{}
+	for g, key := range groupKeys() {
+		rng := NewStream(fmt.Sprintf("test|planted|%d", g))
+		for i := range 600 {
+			trade := Trade{DecisionMS: int64(i), Symbol: "X", Cluster: fmt.Sprintf("c%d", i)}
+			for c := range trade.Conditions {
+				if rng.IntN(3) == 0 {
+					trade.Conditions[c] = 1
+				}
+			}
+			trade.NetR = rng.NormFloat64() + 3*float64(trade.Conditions[0])
+			groups[key] = append(groups[key], trade)
+		}
+	}
+	real, err := EvaluateR3(groups)
+	if err != nil || !slices.ContainsFunc(real, func(v Verdict) bool { return v.Promoted }) {
+		t.Fatalf("the planted effect is not visible: %v", err)
+	}
+	got, err := calibrateSeed(t.Context(), groups, 4100, 60)
+	if err != nil || got.FalseAlarms > 12 || got.FalsePerTrade > 12 {
+		t.Fatalf("%+v %v", got, err)
+	}
+}
+
+// TestRotationSeedCounts repeats the counts of one seed step by step.
+func TestRotationSeedCounts(t *testing.T) {
+	t.Parallel()
+	groups := correlatedWorld(450)
+	const rotations = 25
+	want := SeedResult{Seed: 4103, Rotations: rotations, Detected: make([]int, 3), PoweredMinimum: 72}
+	any := func(verdicts []Verdict) bool {
+		return slices.ContainsFunc(verdicts, func(v Verdict) bool { return v.Promoted })
+	}
+	evaluate := func(groups map[string][]Trade, single bool) []Verdict {
+		t.Helper()
+		verdicts, err := evaluate004(groups, single)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return verdicts
+	}
+	for rotation := range rotations {
+		labels, _ := rotate(groups, 4103, rotation)
+		plain := evaluate(labels, false)
+		if any(plain) {
+			want.FalseAlarms++
+		}
+		// One cluster per trade is what "per single trade" means.
+		apart := map[string][]Trade{}
+		for key, trades := range labels {
+			for i, trade := range trades {
+				trade.Cluster = fmt.Sprint(i)
+				apart[key] = append(apart[key], trade)
+			}
+		}
+		if any(evaluate(apart, false)) {
+			want.FalsePerTrade++
+		}
+		var takes []int
+		powered := 0
+		for i, v := range plain {
+			if !v.Underpowered {
+				powered++
+				if strings.HasSuffix(v.CandidateID, "|take") {
+					takes = append(takes, i)
+				}
+			}
+		}
+		want.PoweredMinimum = min(want.PoweredMinimum, powered)
+		want.Injected++
+		target := takes[NewStream(fmt.Sprintf("004B|4103|%d|inject", rotation)).IntN(len(takes))]
+		part := strings.Split(plain[target].CandidateID, "|")
+		condition := slices.Index(conditions004, part[2])
+		for e, effect := range []float64{0.25, 0.35, 0.5} {
+			changed := map[string][]Trade{}
+			for key, trades := range labels {
+				changed[key] = slices.Clone(trades)
+				for i := range trades {
+					if key == part[0]+"|"+part[1] && trades[i].Conditions[condition] == 1 {
+						changed[key][i].NetR += effect
+					}
+				}
+			}
+			if evaluate(changed, false)[target].Promoted {
+				want.Detected[e]++
+			}
+		}
+	}
+	got, err := calibrateSeed(t.Context(), groups, 4103, rotations)
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v, want %+v, %v", got, want, err)
+	}
+	if want.FalsePerTrade == want.FalseAlarms {
+		t.Fatal("the fixture cannot tell trades from clusters")
+	}
+}
+
+func TestRotationVerdictFollowsTheGate(t *testing.T) {
+	seeds := func(alarms, perTrade, powered int) []SeedResult {
+		var out []SeedResult
+		for i := range seeds004 {
+			out = append(out, SeedResult{Seed: firstSeed004 + uint64(i), Rotations: 1000, FalseAlarms: alarms, FalsePerTrade: perTrade, Injected: powered, Detected: []int{1, 2, 3}})
+		}
+		return out
+	}
+	for _, c := range []struct {
+		alarms, perTrade int
+		want             string
+	}{{10, 900, "PASS"}, {50, 0, "PASS"}, {65, 0, "FAIL"}, {200, 0, "FAIL"}} {
+		got, err := summarize(nil, "d", seeds(c.alarms, c.perTrade, 1000))
+		if err != nil || got.Verdict != c.want || got.FalseAlarms != 10*c.alarms || got.FalsePerTrade != 10*c.perTrade || got.Rotations != 10_000 {
+			t.Errorf("%d alarms: %+v, %v", c.alarms, got, err)
+		}
+	}
+	// No candidate could be promoted at all, so nothing was tested.
+	if got, err := summarize(nil, "d", seeds(0, 0, 0)); err == nil {
+		t.Errorf("a run without enough data gave %s", got.Verdict)
+	}
 }
 
 func TestRotationNullOnCorrelatedWorld(t *testing.T) {
+	t.Parallel()
 	groups := correlatedWorld(450)
 	const rotations = 2_000
 	var alarms, brokenAlarms atomic.Int64
@@ -276,8 +433,13 @@ func TestRotationNullOnCorrelatedWorld(t *testing.T) {
 				if slices.ContainsFunc(verdicts, func(v Verdict) bool { return v.Promoted }) {
 					alarms.Add(1)
 				}
-				// The broken learner promotes on any single p-value below 0.05.
-				if slices.ContainsFunc(verdicts, func(v Verdict) bool { return v.PDiff <= 0.05 }) {
+				// The broken learner ignores that trades of one day move together.
+				single, err := evaluate004(labels, true)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				if slices.ContainsFunc(single, func(v Verdict) bool { return v.Promoted }) {
 					brokenAlarms.Add(1)
 				}
 			}
@@ -354,12 +516,13 @@ func calibrationDB(t *testing.T, days int) string {
 }
 
 func TestRotationCalibrateReport(t *testing.T) {
-	db := calibrationDB(t, 40)
+	t.Parallel()
+	db := calibrationDB(t, 450)
 	groups, err := loadTrades(t.Context(), db)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for group, want := range correlatedWorld(40) {
+	for group, want := range correlatedWorld(450) {
 		got := groups[group]
 		if len(got) != len(want)-1 {
 			t.Fatalf("%s: %d trades, want %d", group, len(got), len(want)-1)
@@ -368,6 +531,33 @@ func TestRotationCalibrateReport(t *testing.T) {
 			if got[i].DecisionMS != want[i].DecisionMS || got[i].Symbol != want[i].Symbol || got[i].Cluster != want[i].Cluster || got[i].Conditions != want[i].Conditions || math.Abs(got[i].NetR-want[i].NetR) > 1e-6 {
 				t.Fatalf("trade %d: %+v, want %+v", i, got[i], want[i])
 			}
+		}
+	}
+
+	// Any missing piece stops the run.
+	for name, query := range map[string]string{
+		"labels of a trade":       `DELETE FROM conditions WHERE signal_id = 7`,
+		"one label":               `DELETE FROM conditions WHERE signal_id = 7 AND condition_id = 'vol_high'`,
+		"the outcome of a signal": `DELETE FROM outcomes WHERE signal_id = 7`,
+	} {
+		broken := filepath.Join(t.TempDir(), "broken.sqlite")
+		data, err := os.ReadFile(db)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(broken, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		handle, err := sql.Open("sqlite", broken)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := handle.Exec(query); err != nil {
+			t.Fatal(err)
+		}
+		handle.Close()
+		if _, err := loadTrades(t.Context(), broken); err == nil {
+			t.Errorf("%s can be missing", name)
 		}
 	}
 
@@ -383,6 +573,9 @@ func TestRotationCalibrateReport(t *testing.T) {
 		trials, err := os.ReadFile(filepath.Join(out, "trials.jsonl"))
 		if err != nil || strings.Count(string(trials), "\n") != 10 || strings.Count(string(trials), `"experiment_id":"004b"`) != 10 {
 			t.Fatalf("trial lines: %v\n%s", err, trials)
+		}
+		if _, err := Calibrate(context.Background(), CalibrateConfig{DB: db, OutDir: out, Commit: "c", Command: "test", Workers: workers, Rotations: 3}); err == nil {
+			t.Fatal("Stage B ran twice on the same episodes")
 		}
 		report, err := os.ReadFile(filepath.Join(out, "004-stage-b.md"))
 		if err != nil {

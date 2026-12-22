@@ -220,6 +220,9 @@ func edgeStages(args []string) error {
 		return err
 	}
 	fmt.Printf("Stage B verdict: %s (%d of %d rotations, digest %s)\n", result.Verdict, result.FalseAlarms, result.Rotations, result.Digest)
+	if result.Verdict != "PASS" {
+		return errors.New("Stage B failed, so the experiment stops here")
+	}
 	return nil
 }
 
