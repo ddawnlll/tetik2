@@ -19,28 +19,41 @@ Lower-ranked symbols take their places. LUNA is lost in the quarter in which it
 collapsed, so the universe is no longer free of survivorship bias there.
 `docs/lab/004-counts.md` lists every case.
 
-No fill, return or profit was computed when this was found.
+## State of the results when this was written
+
+The problem was found from data completeness alone. After that, the discovery
+split was settled twice on the lab host to test the code of issue #17, with the
+universe of option A. Those outcomes are stored in `var/lab/`. Nobody has read,
+counted by result, or reported them, and no holdout signal has an outcome. The
+Stage A report is held back until this decision, so that the choice stays blind.
+After the decision the dataset is built again from nothing.
 
 ## Options
 
 - **A. Keep the rule as written.** This is what the code does now. Simple, but it
   removes large symbols because of a download defect.
-- **B. Allow at most five missing days in the 180** and take the median over the
-  days that exist. This keeps the listed symbols. The 5m holes remain and restart
-  the detectors, as for any gap. It needs a small change of the approved plan and
-  its hash.
+- **B. Allow at most five missing days in the 180**, only for a symbol whose
+  first daily candle is on or before the start of the window and that still
+  trades at its end. The median is taken over the days that exist. This changes
+  exactly the two quarters above. The 5m holes remain and restart the detectors,
+  as for any gap. It needs a small change of the approved plan and its hash, and
+  a 5m and funding download for the symbols that are new, among them LUNA, FTM
+  and SAND.
 - **C. Fill the days from another source.** This needs a new download that the
   plan does not allow, and new checks.
 
-**Recommendation: B.** It is decided from data completeness alone, before any
-result exists.
+**Recommendation: B.** It depends only on data completeness, and no result has
+been looked at.
 
-## Second question: commodity contracts
+## Second question: contracts that are not crypto
 
 XAUUSDT enters the universe on 2026-07-01. XAUUSDT, XAGUSDT and CLUSDT are in it
-on 2026-10-01. They look like gold, silver and oil, not altcoins. The written
-rule allows them. They affect only the holdout, so this must be decided before
-Stage D. Recommendation: exclude them.
+on 2026-10-01. They look like gold, silver and oil. If only these three were
+removed, BZUSDT would enter, which looks like Brent oil, and stock contracts such
+as SNDKUSDT are close behind. The plan speaks of altcoins, but its written rule
+allows all of these. They affect only the holdout, so this must be decided before
+Stage D. Recommendation: exclude the whole class of commodity, stock and index
+contracts with an explicit list that is approved before the holdout is opened.
 
 ## Until the decision
 
