@@ -47,6 +47,10 @@ Warm incremental build under 3 seconds is a **target**, not an accepted fact. Ca
 
 The offline lab harness lives in `internal/lab` with the `lab stage-b` command. It uses only the Go standard library plus the read-only exported `learning.Confidence` function: no exchange, network, LLM or new dependency. Approved plans are `docs/lab/000-plan.md` through `003-plan.md` and their SHA-256 hashes are enforced by `TestPlanHashesMatchHASHES`. Stage B runs experiments 000, 001a, 001b, 002 and 003 (001c stays BLOCKED until an episode dataset is provided), appends one audit line per seed run to `docs/lab/trials.jsonl`, and writes deterministic results plus reports under `docs/lab/`.
 
+## Edge detectors (`internal/edge`)
+
+`edge.Detect` finds the two setups of `docs/lab/004-plan.md` on 1h or 4h bars built from e8 5m bars and labels each signal with nine conditions. It is pure research code: standard library only, no outcome, network, database or trading path. Missing input is nil, and any gap in 5m data restarts all state of that symbol. `TestDetectTruncation` guards against lookahead.
+
 ## Next coding task
 
 Finish G00 source inventory, record goldens from Rust, and add Clock/serialization + config parsing as independent tested Go packages. Do not start exchange order submission before the guard and demo safety review.

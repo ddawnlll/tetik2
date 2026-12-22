@@ -1,0 +1,38 @@
+{
+  "comment": "1h bars from 2024-01-01 00:00 UTC as [open, high, low, close] with an optional repeat count. Each case replaces or appends single bars.",
+  "sweep_reversal": {
+    "bars": [[100,101,99,100,17],[100,101,97,100],[100,101,99,100,2],
+      [100,106,100,105],[105,110,104,105],[105,106,101,102],[102,103,98,99],
+      [99,100,95,96],[96,97,90,95],[95,98,94,97],[97,99,95,98],[98,100,96,97],[97,98,93,94],
+      [94,95,90.1,93],[93,96,92,95],[95,97,94,96],[96,97,94,95],
+      [95,96,88,92],[92,98,91.5,97.5],[97.5,103,97,102]],
+    "cases": [
+      {"name": "positive", "replace": {}, "want": {"bar": 36, "entry": 96.5, "reference": 88, "target": 110}},
+      {"name": "one sweep gives one signal", "append": [[102,104,101.5,103]], "want": {"bar": 36, "entry": 96.5, "reference": 88, "target": 110}},
+      {"name": "old gap, later structure break", "replace": {"36": [97,99.5,97,99]}, "append": [[99,99.8,97.5,98.5,4],[98.5,103,98,102]], "want": {"bar": 41, "entry": 96.5, "reference": 88, "target": 110}},
+      {"name": "equal highs nearer than the previous day", "replace": {"8": [100,120,99,100], "13": [100,110.1,99,100]}, "want": {"bar": 36, "entry": 96.5, "reference": 88, "target": 110.1}},
+      {"name": "no sweep, low touches the pool", "replace": {"34": [95,96,90,92]}},
+      {"name": "sweep bar closes beyond the pool", "replace": {"34": [95,96,88,89.9]}},
+      {"name": "sweep closes in premium", "replace": {"34": [95,96,88,95.1]}},
+      {"name": "lows not equal", "replace": {"30": [94,95,90.9,93]}},
+      {"name": "low under the sweep low cancels", "replace": {"35": [92,98,87.9,97.5]}},
+      {"name": "no body close beyond the swing high", "replace": {"36": [97.5,103,97,100]}},
+      {"name": "no gap", "replace": {"36": [97.5,103,96,102]}}
+    ]
+  },
+  "target_first_fvg": {
+    "bars": [[100,101,99,100,17],[100,101,97,100],[100,101,99,100,2],
+      [100,106,100,105],[105,110,104,105],[105,106,101,102],[102,103,98,99],
+      [99,100,95,96],[96,97,90,95],[95,98,94,97],[97,99,95,98],[98,100,96,97],[97,98,93,94],
+      [94,95,90.1,93],[93,96,92,95],[95,97,94,96],[96,97,94,95],
+      [95,103.5,94.5,103],[103,105,99,104]],
+    "cases": [
+      {"name": "positive", "replace": {}, "want": {"bar": 35, "entry": 98, "reference": 92, "target": 110}},
+      {"name": "equal highs nearer than the previous day", "replace": {"8": [100,120,99,100], "13": [100,110.1,99,100]}, "want": {"bar": 35, "entry": 98, "reference": 92, "target": 110.1}},
+      {"name": "body too small", "replace": {"34": [98,103.5,94.5,103]}},
+      {"name": "close not in the top quarter", "replace": {"34": [95,106,94.5,103]}},
+      {"name": "bar before is in premium", "replace": {"33": [96,97,94,95.1]}},
+      {"name": "no gap", "replace": {"35": [103,105,97,104]}}
+    ]
+  }
+}
