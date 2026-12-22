@@ -123,11 +123,12 @@ func digestTable(ctx context.Context, db *sql.DB, sum io.Writer, name, query str
 	return rows.Err()
 }
 
-// market reads the V02 dataset and hashes every row it returns.
+// market reads the V02 dataset and hashes the rows it is given. Callers hash
+// candles in primary-key order.
 type market struct {
 	db      *sql.DB
-	candles hash.Hash // candle lines so far, in primary-key order
-	funding []byte    // funding lines, appended after all candles
+	candles hash.Hash
+	funding []byte // funding lines, appended after all candles
 }
 
 func openMarket(path string) (*market, error) {
@@ -148,7 +149,6 @@ func (m *market) bars(ctx context.Context, symbol, interval string, step, from, 
 	}
 	defer rows.Close()
 	var out []Bar
-	var line []byte
 	for rows.Next() {
 		var b Bar
 		if err := rows.Scan(&b.OpenMS, &b.Open, &b.High, &b.Low, &b.Close, &b.QuoteVolume); err != nil {
@@ -156,16 +156,32 @@ func (m *market) bars(ctx context.Context, symbol, interval string, step, from, 
 		}
 		b.CloseMS = b.OpenMS + step
 		out = append(out, b)
-		line = append(append(append(append(line[:0], "candle|"...), symbol...), '|'), interval...)
-		for _, v := range [...]int64{b.OpenMS, b.Open, b.High, b.Low, b.Close, b.QuoteVolume} {
-			line = strconv.AppendInt(append(line, '|'), v, 10)
-		}
-		m.candles.Write(append(line, '\n'))
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("edge: read %s %s: %w", symbol, interval, err)
 	}
 	return out, nil
+}
+
+func (m *market) hashBars(symbol, interval string, bars []Bar) {
+	prefix := "candle|" + symbol + "|" + interval
+	var line []byte
+	for _, b := range bars {
+		line = append(line[:0], prefix...)
+		for _, v := range [...]int64{b.OpenMS, b.Open, b.High, b.Low, b.Close, b.QuoteVolume} {
+			line = strconv.AppendInt(append(line, '|'), v, 10)
+		}
+		m.candles.Write(append(line, '\n'))
+	}
+}
+
+// hasBars reports whether any 5m candle opens in [from, to).
+func (m *market) hasBars(ctx context.Context, symbol string, from, to int64) (found bool, err error) {
+	err = m.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM candles WHERE symbol = ? AND interval = '5m' AND open_ms >= ? AND open_ms < ?)`, symbol, from, to).Scan(&found)
+	if err != nil {
+		return false, fmt.Errorf("edge: read %s 5m: %w", symbol, err)
+	}
+	return found, nil
 }
 
 func (m *market) settled(ctx context.Context, symbol string, from, to int64) ([]Funding, error) {

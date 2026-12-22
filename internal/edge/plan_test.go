@@ -23,9 +23,9 @@ CREATE TABLE failures (symbol TEXT NOT NULL, dataset TEXT NOT NULL, interval TEX
   attempts INTEGER NOT NULL, at_ms INTEGER NOT NULL, PRIMARY KEY (symbol, dataset, interval, month)) WITHOUT ROWID;`
 
 // planMarket returns a private copy of a small market: BTC and two altcoins,
-// 2025-01-02 to 2025-10-20. The altcoins have exactly the 180 days that the
+// ending 2025-07-25. The altcoins have exactly the 180 days that the
 // July quarter needs, and 5m bars from its warm-up on. BBBUSDT stops trading on
-// 2025-08-15.
+// 2025-07-20.
 func planMarket(t *testing.T) string {
 	t.Helper()
 	marketOnce.Do(func() { marketFile, marketErr = buildMarket() })
@@ -76,15 +76,15 @@ func buildMarket() ([]byte, error) {
 	}
 	from := utc(2025, 1, 2)
 	for i, symbol := range []string{btcSymbol, "AAAUSDT", "BBBUSDT"} {
-		end, fine := utc(2025, 10, 20), utc(2025, 3, 3)
+		begin, end, fine := from, utc(2025, 7, 25), utc(2025, 3, 3)
 		if symbol == btcSymbol {
-			fine = from
+			begin = fine // BTC needs no 180 days, and also has the April quarter
 		}
 		if symbol == "BBBUSDT" {
-			end = utc(2025, 8, 15)
+			end = utc(2025, 7, 20)
 		}
 		day := bucket{step: dayMS}
-		for _, b := range synthetic(uint64(i+1), int((end-from)/m5MS), from) {
+		for _, b := range synthetic(uint64(i+1), int((end-begin)/m5MS), begin) {
 			b.QuoteVolume = int64(1000 * (i + 1))
 			if b.OpenMS >= fine {
 				if err := put(symbol, "5m", b); err != nil {
@@ -97,7 +97,7 @@ func buildMarket() ([]byte, error) {
 				}
 			}
 		}
-		for at := from; at < end; at += 8 * hourMS {
+		for at := begin; at < end; at += 8 * hourMS {
 			if _, err := tx.Exec(`INSERT INTO funding VALUES (?,?,?)`, symbol, at, 100_000+at/hourMS%977); err != nil {
 				return nil, err
 			}
@@ -117,6 +117,7 @@ func planConfig(market, db string) PlanConfig {
 }
 
 func TestPlanIsDeterministic(t *testing.T) {
+	t.Parallel()
 	market, dir := planMarket(t), t.TempDir()
 	var digests []string
 	for i := range 2 {
@@ -157,7 +158,7 @@ func TestPlanIsDeterministic(t *testing.T) {
 	for name, query := range map[string]string{
 		"outside the universe interval": `SELECT COUNT(*) FROM signals s WHERE NOT EXISTS (SELECT 1 FROM universe u WHERE u.symbol = s.symbol AND s.decision_ms >= u.from_ms AND s.decision_ms < u.to_ms)`,
 		"without nine conditions":       `SELECT COUNT(*) FROM signals s WHERE (SELECT COUNT(*) FROM conditions c WHERE c.signal_id = s.signal_id) <> 9`,
-		"after the delisting":           fmt.Sprintf(`SELECT COUNT(*) FROM signals WHERE symbol = 'BBBUSDT' AND decision_ms > %d`, utc(2025, 8, 15)),
+		"after the delisting":           fmt.Sprintf(`SELECT COUNT(*) FROM signals WHERE symbol = 'BBBUSDT' AND decision_ms > %d`, utc(2025, 7, 20)),
 		"outside the splits":            fmt.Sprintf(`SELECT COUNT(*) FROM signals WHERE decision_ms < %d`, utc(2020, 4, 1)),
 	} {
 		if n := count(query); n != 0 {
@@ -184,7 +185,19 @@ func TestPlanIsDeterministic(t *testing.T) {
 	}
 }
 
+// noOutcomes checks that a planned database holds no result.
+func noOutcomes(t *testing.T, db *sql.DB) {
+	t.Helper()
+	for _, table := range []string{"outcomes", "holdout_opens"} {
+		var n int
+		if err := db.QueryRow(`SELECT COUNT(*) FROM ` + table).Scan(&n); err != nil || n != 0 {
+			t.Fatalf("%s has %d rows, %v", table, n, err)
+		}
+	}
+}
+
 func TestPlanWritesNoOutcomes(t *testing.T) {
+	t.Parallel()
 	cfg := planConfig(planMarket(t), filepath.Join(t.TempDir(), "e.sqlite"))
 	if err := Plan(t.Context(), cfg); err != nil {
 		t.Fatal(err)
@@ -194,12 +207,7 @@ func TestPlanWritesNoOutcomes(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	for _, table := range []string{"outcomes", "holdout_opens"} {
-		var n int
-		if err := db.QueryRow(`SELECT COUNT(*) FROM ` + table).Scan(&n); err != nil || n != 0 {
-			t.Fatalf("%s has %d rows, %v", table, n, err)
-		}
-	}
+	noOutcomes(t, db)
 	source, err := os.ReadFile("plan.go")
 	if err != nil {
 		t.Fatal(err)
@@ -210,9 +218,10 @@ func TestPlanWritesNoOutcomes(t *testing.T) {
 }
 
 func TestPlanRefusesMissingData(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct{ damage, want string }{
-		"5m month":       {fmt.Sprintf(`DELETE FROM candles WHERE symbol = 'AAAUSDT' AND interval = '5m' AND open_ms >= %d AND open_ms < %d`, utc(2025, 9, 1), utc(2025, 10, 1)), "AAAUSDT 2025-09"},
-		"no 5m":          {`DELETE FROM candles WHERE symbol = 'BBBUSDT' AND interval = '5m'`, "BBBUSDT"},
+		"5m month":       {fmt.Sprintf(`DELETE FROM candles WHERE symbol = 'AAAUSDT' AND interval = '5m' AND open_ms >= %d AND open_ms < %d`, utc(2025, 6, 1), utc(2025, 7, 1)), "AAAUSDT 2025-06"},
+		"last 5m month":  {fmt.Sprintf(`DELETE FROM candles WHERE symbol = 'BBBUSDT' AND interval = '5m' AND open_ms >= %d`, utc(2025, 7, 1)), "BBBUSDT 2025-07"},
 		"btc day":        {fmt.Sprintf(`DELETE FROM candles WHERE symbol = 'BTCUSDT' AND interval = '1d' AND open_ms = %d`, utc(2025, 5, 5)), "2025-05"},
 		"failed sync":    {`INSERT INTO failures VALUES ('ZZZUSDT', 'klines', '1d', '2025-03', 'x', 3, 1)`, "ZZZUSDT 2025-03"},
 		"failed 5m":      {`INSERT INTO failures VALUES ('AAAUSDT', 'klines', '5m', '2025-08', 'x', 3, 1)`, "AAAUSDT 2025-08"},
@@ -240,12 +249,13 @@ func TestPlanRefusesMissingData(t *testing.T) {
 }
 
 func TestPlanRecordsGaps(t *testing.T) {
+	t.Parallel()
 	market := planMarket(t)
 	db, err := sql.Open("sqlite", market)
 	if err != nil {
 		t.Fatal(err)
 	}
-	hole := utc(2025, 9, 10)
+	hole := utc(2025, 7, 8)
 	if _, err := db.Exec(`DELETE FROM candles WHERE symbol = 'AAAUSDT' AND interval = '5m' AND open_ms >= ? AND open_ms < ?`, hole, hole+3*m5MS); err != nil {
 		t.Fatal(err)
 	}
@@ -258,7 +268,7 @@ func TestPlanRecordsGaps(t *testing.T) {
 	if err := WriteCounts(t.Context(), cfg.DB, &report); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(report.String(), "| AAAUSDT | 2025-09-10 00:00 | 2025-09-10 00:15 | 3 |") {
+	if !strings.Contains(report.String(), "| AAAUSDT | 2025-07-08 00:00 | 2025-07-08 00:15 | 3 |") {
 		t.Fatalf("the gap is not listed:\n%s", report.String())
 	}
 }

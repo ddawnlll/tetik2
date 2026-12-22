@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -140,23 +141,24 @@ func inside(spans []span, at int64) bool {
 	return slices.ContainsFunc(spans, func(s span) bool { return at >= s.from && at < s.to })
 }
 
-// missingMonths returns the months in which the symbol traded according to its
-// daily candles, inside the spans, without any of the given times.
-func missingMonths(daily []Daily, spans []span, times func(yield func(int64) bool)) []string {
-	present := map[string]bool{}
-	for at := range times {
-		present[monthOf(at)] = true
-	}
-	var out []string
+// tradedMonths returns the months in which the symbol has daily candles inside
+// the spans, as the part of each month from its first to its last such day.
+func tradedMonths(daily []Bar, spans []span) []span {
+	var out []span
 	for _, d := range daily {
-		if month := monthOf(d.OpenMS); inside(spans, d.OpenMS) && !present[month] {
-			out = append(out, month)
+		if !inside(spans, d.OpenMS) {
+			continue
 		}
+		if n := len(out); n > 0 && monthOf(out[n-1].from) == monthOf(d.OpenMS) {
+			out[n-1].to = d.CloseMS
+			continue
+		}
+		out = append(out, span{d.OpenMS, d.CloseMS})
 	}
-	return slices.Compact(out)
+	return out
 }
 
-func readDaily(ctx context.Context, m *market) (map[string][]Daily, error) {
+func readDaily(ctx context.Context, m *market) (map[string][]Bar, error) {
 	if failed, err := m.failed(ctx, "klines", "1d"); err != nil {
 		return nil, err
 	} else if len(failed) > 0 {
@@ -166,22 +168,18 @@ func readDaily(ctx context.Context, m *market) (map[string][]Daily, error) {
 	if err != nil {
 		return nil, err
 	}
-	// A pass without hashing: the hash is taken in key order with the 5m bars.
-	peek := &market{db: m.db, candles: discardHash{}}
-	daily := map[string][]Daily{}
+	daily := map[string][]Bar{}
 	for _, symbol := range symbols {
-		bars, err := peek.bars(ctx, symbol, "1d", dayMS, 0, holdoutEndMS)
+		bars, err := m.bars(ctx, symbol, "1d", dayMS, 0, holdoutEndMS)
 		if err != nil {
 			return nil, err
 		}
-		days := make([]Daily, len(bars))
-		for i, b := range bars {
+		for _, b := range bars {
 			if b.OpenMS%dayMS != 0 || b.QuoteVolume < 0 {
 				return nil, fmt.Errorf("edge: %s has an invalid 1d candle at %d", symbol, b.OpenMS)
 			}
-			days[i] = Daily{b.OpenMS, b.QuoteVolume}
 		}
-		daily[symbol] = days
+		daily[symbol] = bars
 	}
 	btc := daily[btcSymbol]
 	if len(btc) == 0 {
@@ -212,11 +210,21 @@ func Plan(ctx context.Context, cfg PlanConfig) error {
 	if err != nil {
 		return err
 	}
-	members := Universe(daily)
+	volumes := make(map[string][]Daily, len(daily))
+	for symbol, bars := range daily {
+		for _, b := range bars {
+			volumes[symbol] = append(volumes[symbol], Daily{b.OpenMS, b.QuoteVolume})
+		}
+	}
+	members := Universe(volumes)
 	if len(members) == 0 {
 		return errors.New("edge: no quarter has a universe")
 	}
-	signals, params, err := detectAll(ctx, m, daily, memberSpans(members), cfg.Fees)
+	spans := memberSpans(members)
+	if err := checkPresent(ctx, m, daily, spans); err != nil {
+		return err
+	}
+	signals, params, err := detectAll(ctx, m, daily, spans, cfg.Fees)
 	if err != nil {
 		return err
 	}
@@ -240,54 +248,54 @@ func refuseUsed(ctx context.Context, path string) error {
 	return nil
 }
 
-func detectAll(ctx context.Context, m *market, daily map[string][]Daily, spans map[string][]span, fees Fees) ([]Signal, planParams, error) {
-	btcDays := daily[btcSymbol]
-	params := planParams{Fees: fees, DailyFromMS: btcDays[0].OpenMS, DailyToMS: btcDays[len(btcDays)-1].OpenMS + dayMS, Gaps: []dataGap{}, NoFunding: []string{}}
-	if failed, err := failedFor(ctx, m, spans); err != nil {
-		return nil, params, err
-	} else if len(failed) > 0 {
-		return nil, params, fmt.Errorf("edge: the sync failed for: %s", strings.Join(failed, ", "))
+// checkPresent fails when a month that Detect needs has no 5m candle at all.
+// Shorter holes are data gaps: Detect restarts after them and the report lists them.
+func checkPresent(ctx context.Context, m *market, daily map[string][]Bar, spans map[string][]span) error {
+	missing, err := failedFor(ctx, m, spans)
+	if err != nil {
+		return err
 	}
-	// BTC comes first for btc_aligned. Its rows are hashed later, in key order.
-	btcSpans := withWarmup(spans[btcSymbol])
-	peek := &market{db: m.db, candles: discardHash{}}
-	btc, err := readSpans(ctx, peek, btcSymbol, btcSpans)
+	if len(missing) > 0 {
+		return fmt.Errorf("edge: the sync failed for: %s", strings.Join(missing, ", "))
+	}
+	for _, symbol := range slices.Sorted(maps.Keys(spans)) {
+		for _, month := range tradedMonths(daily[symbol], withWarmup(spans[symbol])) {
+			found, err := m.hasBars(ctx, symbol, month.from, month.to)
+			if err != nil {
+				return err
+			}
+			if !found {
+				missing = append(missing, symbol+" "+monthOf(month.from))
+			}
+		}
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("edge: 5m data is missing for: %s", strings.Join(missing, ", "))
+	}
+	return nil
+}
+
+func detectAll(ctx context.Context, m *market, daily map[string][]Bar, spans map[string][]span, fees Fees) ([]Signal, planParams, error) {
+	days := daily[btcSymbol]
+	params := planParams{Fees: fees, DailyFromMS: days[0].OpenMS, DailyToMS: days[len(days)-1].CloseMS, Gaps: []dataGap{}, NoFunding: []string{}}
+	btc, err := readSpans(ctx, m, btcSymbol, withWarmup(spans[btcSymbol]))
 	if err != nil {
 		return nil, params, err
 	}
-
 	var signals []Signal
-	var missing []string
 	counts := map[counter]int{}
-	symbols := make([]string, 0, len(daily))
-	for symbol := range daily {
-		symbols = append(symbols, symbol)
-	}
-	slices.Sort(symbols)
-	for _, symbol := range symbols {
-		if _, err := m.bars(ctx, symbol, "1d", dayMS, 0, holdoutEndMS); err != nil {
-			return nil, params, err
-		}
+	for _, symbol := range slices.Sorted(maps.Keys(daily)) {
+		m.hashBars(symbol, "1d", daily[symbol])
 		if len(spans[symbol]) == 0 {
 			continue
 		}
-		wide := withWarmup(spans[symbol])
-		bars, err := readSpans(ctx, m, symbol, wide)
-		if err != nil {
-			return nil, params, err
-		}
-		for _, month := range missingMonths(daily[symbol], wide, func(yield func(int64) bool) {
-			for _, b := range bars {
-				if !yield(b.OpenMS) {
-					return
-				}
+		wide, bars := withWarmup(spans[symbol]), btc
+		if symbol != btcSymbol {
+			if bars, err = readSpans(ctx, m, symbol, wide); err != nil {
+				return nil, params, err
 			}
-		}) {
-			missing = append(missing, symbol+" "+month)
 		}
-		if len(missing) > 0 {
-			continue // report every missing month at once
-		}
+		m.hashBars(symbol, "5m", bars)
 		for i := 1; i < len(bars); i++ {
 			// The hole between two separate spans was never requested.
 			if from, to := bars[i-1].CloseMS, bars[i].OpenMS; from != to && !separate(wide, from, to) {
@@ -302,14 +310,14 @@ func detectAll(ctx context.Context, m *market, daily map[string][]Daily, spans m
 			}
 			settled = append(settled, part...)
 		}
-		for _, month := range missingMonths(daily[symbol], wide, func(yield func(int64) bool) {
-			for _, f := range settled {
-				if !yield(f.AtMS) {
-					return
-				}
+		funded := map[string]bool{}
+		for _, f := range settled {
+			funded[monthOf(f.AtMS)] = true
+		}
+		for _, month := range tradedMonths(daily[symbol], wide) {
+			if name := monthOf(month.from); !funded[name] {
+				params.NoFunding = append(params.NoFunding, symbol+" "+name)
 			}
-		}) {
-			params.NoFunding = append(params.NoFunding, symbol+" "+month)
 		}
 
 		in := Input{Symbol: symbol, M5: bars, Funding: settled, BTC5: btc}
@@ -327,9 +335,6 @@ func detectAll(ctx context.Context, m *market, daily map[string][]Daily, spans m
 				}
 			}
 		}
-	}
-	if len(missing) > 0 {
-		return nil, params, fmt.Errorf("edge: 5m data is missing for: %s", strings.Join(missing, ", "))
 	}
 	for c, n := range counts {
 		c.Count = n
@@ -460,12 +465,3 @@ func writeSignals(ctx context.Context, tx *sql.Tx, runID int, signals []Signal) 
 	}
 	return nil
 }
-
-// discardHash is a hash for reads that are hashed elsewhere.
-type discardHash struct{}
-
-func (discardHash) Write(p []byte) (int, error) { return len(p), nil }
-func (discardHash) Sum(b []byte) []byte         { return b }
-func (discardHash) Reset()                      {}
-func (discardHash) Size() int                   { return 0 }
-func (discardHash) BlockSize() int              { return 1 }
