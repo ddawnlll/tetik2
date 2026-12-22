@@ -192,7 +192,7 @@ func correlatedWorld(days int) map[string][]Trade {
 				state[i] = 0.7*state[i] + rng.NormFloat64()
 			}
 			for n := range 2 {
-				t := Trade{DecisionMS: int64(day)*86_400_000 + int64(n), Symbol: fmt.Sprintf("S%d", n), Cluster: fmt.Sprintf("d%05d", day),
+				t := Trade{DecisionMS: int64(day) * 86_400_000, Symbol: fmt.Sprintf("S%d", n), Cluster: fmt.Sprintf("d%05d", day),
 					NetR: -0.05 + math.Sqrt(0.4)*common + math.Sqrt(0.6)*rng.NormFloat64()}
 				for i := range t.Conditions {
 					if state[i]+0.5*rng.NormFloat64() > 0.4 {
@@ -488,11 +488,11 @@ func calibrationDB(t *testing.T, days int) string {
 	for id, stage := range []string{"plan", "settle"} {
 		exec(`INSERT INTO runs VALUES (?,?,?,?,?,'{}',1)`, id+1, stage, hash, hash, strings.Repeat("b", 40))
 	}
-	id := 0
+	id := 1_000_000 // counts down, so the order must come from time and symbol
 	for group, trades := range correlatedWorld(days) {
 		setup, timeframe, _ := strings.Cut(group, "|")
 		for i, trade := range trades {
-			id++
+			id--
 			split := "discovery"
 			if i == len(trades)-1 {
 				split = "embargo" // must be ignored
@@ -536,9 +536,9 @@ func TestRotationCalibrateReport(t *testing.T) {
 
 	// Any missing piece stops the run.
 	for name, query := range map[string]string{
-		"labels of a trade":       `DELETE FROM conditions WHERE signal_id = 7`,
-		"one label":               `DELETE FROM conditions WHERE signal_id = 7 AND condition_id = 'vol_high'`,
-		"the outcome of a signal": `DELETE FROM outcomes WHERE signal_id = 7`,
+		"labels of a trade":       `DELETE FROM conditions WHERE signal_id = 999993`,
+		"one label":               `DELETE FROM conditions WHERE signal_id = 999993 AND condition_id = 'vol_high'`,
+		"the outcome of a signal": `DELETE FROM outcomes WHERE signal_id = 999993`,
 	} {
 		broken := filepath.Join(t.TempDir(), "broken.sqlite")
 		data, err := os.ReadFile(db)
