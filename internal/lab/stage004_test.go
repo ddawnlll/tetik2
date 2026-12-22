@@ -993,7 +993,7 @@ func TestDiscoverRunsOnce(t *testing.T) {
 	again("without the result file")
 	trials := filepath.Join(w.cfg.OutDir, "trials.jsonl")
 	log, err := os.ReadFile(trials)
-	if err != nil || strings.Count(string(log), "\n") != 1 {
+	if err != nil || strings.Count(string(log), "\n") != 2 {
 		t.Fatalf("%v\n%s", err, log)
 	}
 	if err := os.Remove(trials); err != nil {
@@ -1121,7 +1121,7 @@ func TestHoldoutFinishesTheSameOpening(t *testing.T) {
 		t.Fatalf("%v\n%s", err, finished)
 	}
 	lines := strings.SplitAfter(string(log), "\n")
-	for name, left := range map[string]string{"before the log line": lines[0] + lines[1], "after the log line": string(log)} {
+	for name, left := range map[string]string{"before the log line": lines[0] + lines[1] + lines[2], "after the log line": string(log)} {
 		if err := os.Remove(result); err != nil {
 			t.Fatal(err)
 		}
@@ -1140,7 +1140,7 @@ func TestHoldoutFinishesTheSameOpening(t *testing.T) {
 			t.Fatalf("%s: %+v, %v", name, got, err)
 		}
 		after, err := os.ReadFile(trials)
-		if err != nil || strings.Count(string(after), "\n") != 3 {
+		if err != nil || strings.Count(string(after), "\n") != 4 {
 			t.Fatalf("%s: %v\n%s", name, err, after)
 		}
 		again, err := os.ReadFile(report)
@@ -1172,13 +1172,14 @@ func TestHoldoutFinishesTheSameOpening(t *testing.T) {
 			t.Fatalf("%s: %v", name, err)
 		}
 	}
-	refuse("no intent", lines[0], "does not say so")
-	refuse("unfinished Stage C", lines[1], "Stage C is not finished")
+	refuse("no intent", lines[0]+lines[1], "does not say so")
+	refuse("another Stage C result", lines[0]+strings.Replace(lines[1], w.cfg.SurvivorsSHA256, "0", 1), "another Stage C result")
+	refuse("unfinished Stage C", lines[0], "Stage C is not finished")
 	w.exec(w.db, `UPDATE holdout_opens SET survivors_json = '["other"]'`)
-	refuse("another list", lines[0]+lines[1], "another list")
+	refuse("another list", lines[0]+lines[1]+lines[2], "another list")
 	w.exec(w.db, `UPDATE holdout_opens SET survivors_json = '["`+planted+`"]'`)
 	w.batch(w.db, func(tx *sql.Tx) { w.signal(tx, worldStart, "extra", "discovery", true) })
-	refuse("other episodes", lines[0]+lines[1], "episodes changed")
+	refuse("other episodes", lines[0]+lines[1]+lines[2], "episodes changed")
 }
 
 func TestHoldoutRefusesASecondCopy(t *testing.T) {
@@ -1208,7 +1209,7 @@ func TestHoldoutRefusesASecondCopy(t *testing.T) {
 	}
 	// With the result line, and after a stop right behind the opening.
 	lines := strings.SplitAfter(string(log), "\n")
-	for _, left := range []string{string(log), lines[0] + lines[1]} {
+	for _, left := range []string{string(log), lines[0] + lines[1] + lines[2]} {
 		if err := os.WriteFile(trials, []byte(left), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -1514,6 +1515,14 @@ func TestDriftTestPairsClusters(t *testing.T) {
 func TestDiscoverFinishesTheSameRun(t *testing.T) {
 	w := newWorld(t)
 	w.discovery(1)
+	data, err := os.ReadFile(w.cfg.DB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	copied := filepath.Join(t.TempDir(), "copy.sqlite")
+	if err := os.WriteFile(copied, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	want := w.mustDiscover()
 	if n := w.count(`PRAGMA user_version`); n != discoveryDone {
 		t.Fatalf("mark %d", n)
@@ -1523,12 +1532,30 @@ func TestDiscoverFinishesTheSameRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	log, err := os.ReadFile(trials)
+	if err != nil {
+		t.Fatal(err)
+	}
+	intent := strings.SplitAfter(string(log), "\n")[0]
 	sum := sha256.Sum256(append([]byte(w.cfg.Commit+"\n"), encoded...))
 	claim := binary.BigEndian.Uint32(sum[:4])>>2 | 1<<30
-	for name, gone := range map[string][]string{"before the files": {trials, report, result}, "before the result": {trials, result}, "before the log line": {trials}} {
+	for name, gone := range map[string][]string{"before the files": {report, result}, "before the result": {result}, "before the log line": nil} {
 		for _, path := range gone {
 			if err := os.Remove(path); err != nil {
 				t.Fatal(err)
+			}
+		}
+		if err := os.WriteFile(trials, []byte(intent), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		// Another copy, which nobody claimed, cannot start a second run.
+		if len(gone) > 0 {
+			for _, commit := range []string{w.cfg.Commit, strings.Repeat("c", 40)} {
+				second := w.cfg
+				second.DB, second.Commit = copied, commit
+				if _, err := Discover(t.Context(), second); err == nil || !strings.Contains(err.Error(), "another copy") {
+					t.Fatalf("%s: a second copy: %v", name, err)
+				}
 			}
 		}
 		w.exec(w.db, fmt.Sprintf(`PRAGMA user_version = %d`, claim))
@@ -1549,11 +1576,25 @@ func TestDiscoverFinishesTheSameRun(t *testing.T) {
 			t.Fatalf("%s: mark %d", name, n)
 		}
 	}
+	// The claim in the database holds without the log as well.
+	if err := errors.Join(os.Remove(trials), os.Remove(result)); err != nil {
+		t.Fatal(err)
+	}
+	w.exec(w.db, fmt.Sprintf(`PRAGMA user_version = %d`, claim))
+	other := w.cfg
+	other.Commit = strings.Repeat("c", 40)
+	if _, err := Discover(t.Context(), other); err == nil || !strings.Contains(err.Error(), "another commit") {
+		t.Fatalf("without the log: %v", err)
+	}
+	if _, err := Discover(t.Context(), w.cfg); err != nil {
+		t.Fatal(err)
+	}
 	// A run that has not finished cannot continue with other prices.
-	for _, path := range []string{trials, result} {
-		if err := os.Remove(path); err != nil {
-			t.Fatal(err)
-		}
+	if err := os.Remove(result); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(trials, []byte(intent), 0o600); err != nil {
+		t.Fatal(err)
 	}
 	w.exec(w.db, fmt.Sprintf(`PRAGMA user_version = %d`, claim))
 	w.exec(w.market, `UPDATE candles SET open_e8 = open_e8 - 100000000, low_e8 = low_e8 - 100000000`)

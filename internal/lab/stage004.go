@@ -882,9 +882,36 @@ func Discover(ctx context.Context, cfg StageConfig) (Discovery, error) {
 	// result, so an interrupted run cannot continue as another one.
 	sum := sha256.Sum256(append([]byte(cfg.Commit+"\n"), encoded...))
 	claim := int32(binary.BigEndian.Uint32(sum[:4])>>2 | 1<<30)
+	database, err := databaseName(cfg)
+	if err != nil {
+		return Discovery{}, err
+	}
+	runner := Runner{TrialsPath: trials, GitCommit: cfg.Commit}
+	opened, err := loggedRuns(trials, "004c-open", digest)
+	if err != nil {
+		return Discovery{}, err
+	}
+	parameters := map[string]any{"episode_digest": digest, "claim": claim, "database": database}
+	intent, intended := opened[driftSeed]
+	if intended {
+		same, err := sameJSON(intent.Parameters, parameters)
+		if err != nil {
+			return Discovery{}, err
+		}
+		if !same {
+			return Discovery{}, errors.New("lab: discovery was started with another copy, another commit or other data, only the same run can finish it")
+		}
+	}
 	if mark == 0 {
 		if err := writable(trials, resultPath+".tmp", reportPath+".tmp"); err != nil {
 			return Discovery{}, err
+		}
+		// The log knows about the run before anything else does, so another
+		// copy of the database cannot start a second one.
+		if !intended {
+			if _, err := runner.Run(ctx, "004c-open", driftSeed, parameters, func(context.Context) (any, error) { return nil, nil }); err != nil {
+				return Discovery{}, err
+			}
 		}
 		if err := edge.MarkDiscovery(ctx, cfg.DB, 0, claim); err != nil {
 			return Discovery{}, err
@@ -896,7 +923,6 @@ func Discover(ctx context.Context, cfg StageConfig) (Discovery, error) {
 		return Discovery{}, fmt.Errorf("lab: run the same command again to finish: %w", err)
 	}
 	// The log line comes after the files: it marks the run as finished.
-	runner := Runner{TrialsPath: trials, GitCommit: cfg.Commit}
 	if _, err := runner.Run(ctx, "004c", driftSeed, map[string]any{"episode_digest": digest, "plan_sha256": cfg.PlanSHA256}, func(context.Context) (any, error) {
 		return map[string]any{"survivors": out.Survivors, "survivors_sha256": out.SurvivorsSHA256}, nil
 	}); err != nil {
@@ -1125,6 +1151,9 @@ func OpenHoldout(ctx context.Context, cfg StageConfig) (Holdout, error) {
 	}
 	if len(finished) != 1 {
 		return Holdout{}, errors.New("lab: Stage C is not finished, run it again")
+	}
+	if same, err := sameJSON(finished[driftSeed].Result, map[string]any{"survivors": c.Survivors, "survivors_sha256": hash}); err != nil || !same {
+		return Holdout{}, errors.Join(errors.New("lab: the trial log holds another Stage C result"), err)
 	}
 	opened, err := loggedRuns(trials, "004d-open", c.EpisodeDigest)
 	if err != nil {
