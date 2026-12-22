@@ -37,6 +37,10 @@ type paperRig struct {
 	seen  []llm.Request
 }
 
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
 func textReply(text string) string {
 	return fmt.Sprintf(`{"model":"test-model","choices":[{"message":{"role":"assistant","content":%q}}],"usage":{"prompt_tokens":1000,"completion_tokens":100}}`, text)
 }
@@ -85,7 +89,7 @@ func newPaperRig(t *testing.T) (*paperRig, context.Context) {
 	}
 	r.s = &shadow{db: db, paper: p, gate: guard.New(db.SQL(), p, clock), started: r.now, now: clock, client: client, model: "test-model", trader: "fixture", root: root,
 		checkpoint: filepath.Join(root, "checkpoint.json"), statusPath: filepath.Join(root, "state.json"), paperActions: true,
-		feed:       publicFeed{base: server.URL, http: &http.Client{Timeout: time.Second}},
+		feed:       publicFeed{base: server.URL, http: &http.Client{Timeout: 30 * time.Second}},
 		resilience: config.Resilience{RetryBase: 5 * time.Second, RetryMax: 5 * time.Minute, MaxBackfillCandles: 1000}}
 	r.s.wait = func(_ context.Context, d time.Duration) {
 		r.waits = append(r.waits, d)
@@ -157,23 +161,26 @@ func TestPaperLoopSurvivesFeedOutage(t *testing.T) {
 	r, ctx := newPaperRig(t)
 	start := r.lastClosed()
 	failures := 0
-	hang := make(chan struct{})
-	defer close(hang)
+	r.s.feed.http.Transport = roundTrip(func(req *http.Request) (*http.Response, error) {
+		// The second failure is a request that never gets an answer. Its own
+		// deadline is already over, so the test does not wait for it.
+		if req.URL.Query().Get("interval") == "1m" && failures == 1 {
+			failures++
+			ctx, cancel := context.WithTimeout(req.Context(), 0)
+			defer cancel()
+			req = req.WithContext(ctx)
+		}
+		return http.DefaultTransport.RoundTrip(req)
+	})
 	r.feed = func(w http.ResponseWriter, req *http.Request) bool {
 		if req.URL.Query().Get("interval") != "1m" || r.s.klines == 0 {
 			return false
 		}
-		switch failures++; failures {
-		case 1:
-			w.WriteHeader(500)
-		case 2:
-			select { // longer than the feed client's timeout
-			case <-hang:
-			case <-req.Context().Done():
-			}
-		default:
+		if failures > 0 {
 			return false
 		}
+		failures++
+		w.WriteHeader(500)
 		return true
 	}
 	r.onWait = func(n int) {
