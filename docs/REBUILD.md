@@ -61,7 +61,7 @@ The 12% policy loss limit in paper mode compares the result since 00:00 UTC, PnL
 
 ## Paper Trader wakes
 
-The paper loop still reads 1m candles every five seconds and applies stops, targets and the breaker on each one. It calls the model only at startup, on the closes in `[wake] on_close` (1h and 4h), and after a fill, an exit or a cancelled order. Missed closes give one wake. The dossier now has 1h and 4h structure with their own level ids. `--paper-tools` uses `prompts/trader_paper.md`, which names only the tools that exist.
+The paper loop still reads 1m candles every five seconds and applies stops, targets and the breaker on each one. It calls the model only at startup, on the closes in `[wake] on_close` (1h and 4h), and after a fill, an exit or a cancelled order. Missed closes give one wake. A wake waits up to three minutes for a missing timeframe, and two cancelled orders in a row give one wake. Observation-only mode follows the same closes. The dossier now has 1h and 4h structure with their own level ids. `--paper-tools` uses `prompts/trader_paper.md`, which names only the tools that exist.
 
 ## Next coding task
 

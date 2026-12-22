@@ -83,7 +83,7 @@ base_ms = 250
 max_ms = 8000
 jitter = true
 
-[wake]                             # paper Trader; protection still runs on every 1m candle
+[wake]                             # both shadow modes; protection still runs on every 1m candle
 on_close = ["1h", "4h"]            # candle closes that call the model: 1m, 5m, 15m, 1h, 4h
 
 [resilience]                       # paper loop during feed and model outages

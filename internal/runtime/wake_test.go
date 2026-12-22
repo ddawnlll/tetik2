@@ -1,6 +1,9 @@
 package runtime
 
 import (
+	"context"
+	"encoding/json"
+	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -8,9 +11,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"context"
-	"encoding/json"
 
 	"tetik/internal/guard"
 	"tetik/internal/llm"
@@ -164,7 +164,6 @@ func TestProtectionRunsBetweenWakes(t *testing.T) {
 	}
 	r.openLong(696_000)
 	r.s.seen = *r.s.paper
-	r.s.modelDisabled = true // the stop must not depend on the model
 	hit := r.now.Add(7*time.Minute).UnixMilli()/60_000*60_000 - 1
 	r.bar = func(at int64) candle {
 		c := candle{At: at, Open: 700_000, High: 700_010, Low: 699_990, Close: 700_000}
@@ -177,10 +176,12 @@ func TestProtectionRunsBetweenWakes(t *testing.T) {
 	if r.s.paper.Position == nil {
 		t.Fatal("closed too early")
 	}
+	r.wantReasons("startup") // no call while the stop is watched
 	r.minutes(ctx, 1)
-	if r.s.paper.Position != nil || r.s.paper.LastCandle != hit || r.s.paper.Realized != -400_000 || r.calls != 1 {
-		t.Fatalf("paper=%+v calls=%d", r.s.paper, r.calls)
+	if r.s.paper.Position != nil || r.s.paper.LastCandle != hit || r.s.paper.Realized != -400_000 {
+		t.Fatalf("paper=%+v", r.s.paper)
 	}
+	r.wantReasons("startup", "closed")
 }
 
 func TestWakeOnceAfterOutage(t *testing.T) {
@@ -277,4 +278,104 @@ func TestPaperPromptNamesOnlyRealTools(t *testing.T) {
 	if !strings.Contains(string(text), "No trading edge is proven") {
 		t.Error("the prompt does not state that no edge is proven")
 	}
+}
+
+// restingEntry places a simulated entry far from the market.
+func (r *paperRig) restingEntry() {
+	r.s.paper.Pending = &guard.Order{Direction: 1, Lots: 1, Entry: 690_000, Stop: 686_000, Leverage: 20, Kind: "post_only"}
+	r.s.paper.PendingAfter = r.now.UnixMilli()
+	r.s.seen = *r.s.paper
+}
+
+func TestWakeWaitsForMissingFrame(t *testing.T) {
+	for _, tc := range []struct{ failures, minutes int }{{1, 1}, {100, 3}} {
+		r, ctx := wakeRig(t)
+		if err := r.s.poll(ctx); err != nil {
+			t.Fatal(err)
+		}
+		r.minutes(ctx, 59)
+		failed := 0
+		r.feed = func(w http.ResponseWriter, req *http.Request) bool {
+			if req.URL.Query().Get("interval") != "1h" || failed >= tc.failures {
+				return false
+			}
+			failed++
+			w.WriteHeader(503)
+			return true
+		}
+		r.minutes(ctx, tc.minutes) // the close, and all but the last retry
+		r.wantReasons("startup")
+		r.minutes(ctx, 1)
+		r.wantReasons("startup", "close_1h") // bounded: it does not wait for ever
+		if missing := strings.Contains(observed(t, r), `"candles_1h"`); missing != (tc.failures == 100) {
+			t.Fatalf("%d failures: 1h candles missing: %t", tc.failures, missing)
+		}
+		r.minutes(ctx, 5)
+		r.wantReasons("startup", "close_1h")
+	}
+}
+
+func TestWakeCancelledOrderDoesNotLoop(t *testing.T) {
+	r, ctx := wakeRig(t)
+	if err := r.s.poll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for range 4 {
+		r.restingEntry()
+		r.now = r.now.Add(2 * time.Minute) // two candles at once: the entry is cancelled
+		if err := r.s.poll(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if r.s.paper.Pending != nil {
+			t.Fatal("the entry survived a backfill")
+		}
+	}
+	r.wantReasons("startup", "order_cancelled")
+	r.minutes(ctx, 51)
+	r.restingEntry()
+	r.now = r.now.Add(2 * time.Minute) // cancelled again, but on the hour
+	if err := r.s.poll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	r.wantReasons("startup", "order_cancelled", "close_1h")
+}
+
+func TestWakeReportsOrderCancelledByProviderFailure(t *testing.T) {
+	r, ctx := wakeRig(t)
+	r.model = func(call int, _ llm.Request) (int, string) {
+		if call == 2 {
+			return 500, ""
+		}
+		return 200, textReply("wait")
+	}
+	if err := r.s.poll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	r.minutes(ctx, 59)
+	r.restingEntry()
+	r.minutes(ctx, 3)
+	if r.s.paper.Pending != nil {
+		t.Fatal("the entry survived the provider failure")
+	}
+	r.wantReasons("startup", "close_1h", "order_cancelled")
+}
+
+func TestStatusShowsStopAndTarget(t *testing.T) {
+	r, ctx := wakeRig(t)
+	r.openLong(696_000)
+	r.s.paper.Position.Target = 710_000
+	p, _ := r.s.status(ctx)["position"].(map[string]any)
+	if p["stop_ticks"] != int64(696_000) || p["target_ticks"] != int64(710_000) {
+		t.Fatalf("position %v", p)
+	}
+}
+
+// observed is the dossier of the last model call.
+func observed(t *testing.T, r *paperRig) string {
+	t.Helper()
+	b, err := json.Marshal(r.s.dossier)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
 }
