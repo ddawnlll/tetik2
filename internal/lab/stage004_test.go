@@ -478,6 +478,26 @@ func calibrationWorld() map[string][]Trade {
 	return groups
 }
 
+// prepared runs statements in one transaction and parses each text only once,
+// which matters under the race detector.
+func prepared(t *testing.T, tx *sql.Tx) func(query string, args ...any) {
+	statements := map[string]*sql.Stmt{}
+	return func(query string, args ...any) {
+		t.Helper()
+		statement := statements[query]
+		if statement == nil {
+			var err error
+			if statement, err = tx.Prepare(query); err != nil {
+				t.Fatal(err)
+			}
+			statements[query] = statement
+		}
+		if _, err := statement.Exec(args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 // calibrationDB stores the synthetic world in the real schema.
 func calibrationDB(t *testing.T) string {
 	t.Helper()
@@ -500,12 +520,7 @@ func calibrationDB(t *testing.T) string {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	exec := func(query string, args ...any) {
-		t.Helper()
-		if _, err := tx.Exec(query, args...); err != nil {
-			t.Fatal(err)
-		}
-	}
+	exec := prepared(t, tx)
 	hash := strings.Repeat("a", 64)
 	for id, stage := range []string{"plan", "settle"} {
 		exec(`INSERT INTO runs VALUES (?,?,?,?,?,'{}',1)`, id+1, stage, hash, hash, strings.Repeat("b", 40))
@@ -772,24 +787,24 @@ func newWorld(t *testing.T) *world {
 	return w
 }
 
-func (w *world) exec(db interface {
-	Exec(string, ...any) (sql.Result, error)
-}, query string, args ...any) {
+func (w *world) exec(db *sql.DB, query string, args ...any) {
 	w.t.Helper()
 	if _, err := db.Exec(query, args...); err != nil {
 		w.t.Fatal(err)
 	}
 }
 
+type insert func(query string, args ...any)
+
 // batch runs fill in one transaction.
-func (w *world) batch(db *sql.DB, fill func(*sql.Tx)) {
+func (w *world) batch(db *sql.DB, fill func(insert)) {
 	w.t.Helper()
 	tx, err := db.Begin()
 	if err != nil {
 		w.t.Fatal(err)
 	}
 	defer tx.Rollback()
-	fill(tx)
+	fill(prepared(w.t, tx))
 	if err := tx.Commit(); err != nil {
 		w.t.Fatal(err)
 	}
@@ -797,30 +812,30 @@ func (w *world) batch(db *sql.DB, fill func(*sql.Tx)) {
 
 // signal stores one armed long target_first_fvg 1h signal: entry 100, stop 98,
 // target 104. Only the first condition is known.
-func (w *world) signal(tx *sql.Tx, at int64, cluster, split string, in bool) int {
+func (w *world) signal(tx insert, at int64, cluster, split string, in bool) int {
 	w.t.Helper()
 	w.id++
-	w.exec(tx, `INSERT INTO signals VALUES (?,1,'XUSDT','target_first_fvg','1h','long',?,?,?,?,10000000000,9800000000,10400000000,100000000,'armed',NULL,'{}')`, w.id, at, at+12*3_600_000, cluster, split)
+	tx(`INSERT INTO signals VALUES (?,1,'XUSDT','target_first_fvg','1h','long',?,?,?,?,10000000000,9800000000,10400000000,100000000,'armed',NULL,'{}')`, w.id, at, at+12*3_600_000, cluster, split)
 	for c, name := range conditions004 {
 		if c == 0 {
-			w.exec(tx, `INSERT INTO conditions VALUES (?,?,?,0)`, w.id, name, in)
+			tx(`INSERT INTO conditions VALUES (?,?,?,0)`, w.id, name, in)
 		} else {
-			w.exec(tx, `INSERT INTO conditions VALUES (?,?,NULL,NULL)`, w.id, name)
+			tx(`INSERT INTO conditions VALUES (?,?,NULL,NULL)`, w.id, name)
 		}
 	}
 	return w.id
 }
 
-func (w *world) bar(tx *sql.Tx, at int64, o, h, l, c float64) {
+func (w *world) bar(tx insert, at int64, o, h, l, c float64) {
 	w.t.Helper()
 	e := func(v float64) int64 { return int64(math.Round(v * 1e8)) }
-	w.exec(tx, `INSERT INTO candles VALUES ('XUSDT','5m',?,?,?,?,?,1)`, at, e(o), e(h), e(l), e(c))
+	tx(`INSERT INTO candles VALUES ('XUSDT','5m',?,?,?,?,?,1)`, at, e(o), e(h), e(l), e(c))
 }
 
 func (w *world) funding(from, to int64) {
-	w.batch(w.market, func(tx *sql.Tx) {
+	w.batch(w.market, func(tx insert) {
 		for at := from; at < to; at += 8 * 3_600_000 {
-			w.exec(tx, `INSERT INTO funding VALUES ('XUSDT',?,0)`, at)
+			tx(`INSERT INTO funding VALUES ('XUSDT',?,0)`, at)
 		}
 	})
 }
@@ -833,7 +848,7 @@ func (w *world) discovery(edgeR float64) { w.trades(edgeR-0.05, -0.05, 20_000, 0
 // the trades with it, and the rise of the market per bar.
 func (w *world) trades(meanIn, meanOut float64, slipIn int64, rise float64) {
 	rng := NewStream("test|discovery")
-	w.batch(w.db, func(tx *sql.Tx) {
+	w.batch(w.db, func(tx insert) {
 		for i := range 320 {
 			in := i%4 == 0
 			mean, slip := meanOut, int64(20_000)
@@ -843,11 +858,11 @@ func (w *world) trades(meanIn, meanOut float64, slipIn int64, rise float64) {
 			net := mean + 0.8*rng.NormFloat64()
 			at := worldStart + int64(i+1)*2*3_600_000
 			id := w.signal(tx, at, fmt.Sprintf("c%04d", i), "discovery", in)
-			w.exec(tx, `INSERT INTO outcomes (signal_id,run_id,fill,opened_ms,closed_ms,exit_e8,exit_reason,gross_r_ppm,fee_r_ppm,slip_r_ppm,funding_r_ppm,mae_r_ppm,mfe_r_ppm) VALUES (?,2,'filled',?,?,1,'stop',?,30000,?,0,0,0)`,
+			tx(`INSERT INTO outcomes (signal_id,run_id,fill,opened_ms,closed_ms,exit_e8,exit_reason,gross_r_ppm,fee_r_ppm,slip_r_ppm,funding_r_ppm,mae_r_ppm,mfe_r_ppm) VALUES (?,2,'filled',?,?,1,'stop',?,30000,?,0,0,0)`,
 				id, at, at, int64(net*1e6)+30_000+slip, slip)
 		}
 	})
-	w.batch(w.market, func(tx *sql.Tx) {
+	w.batch(w.market, func(tx insert) {
 		price := 100.0
 		for at := worldStart; at < worldStart+33*dayMS; at += 300_000 {
 			level := 100 + rise*float64((at-worldStart)/300_000)
@@ -862,13 +877,13 @@ func (w *world) trades(meanIn, meanOut float64, slipIn int64, rise float64) {
 // holdout stores one signal per day. Those with the condition reach the target
 // and the others the stop.
 func (w *world) holdout(in, out int) {
-	w.batch(w.db, func(tx *sql.Tx) {
+	w.batch(w.db, func(tx insert) {
 		for i := range in + out {
 			at := holdoutStart + int64(i)*dayMS
 			w.signal(tx, at, fmt.Sprintf("h%04d", i), "holdout", i < in)
 		}
 	})
-	w.batch(w.market, func(tx *sql.Tx) {
+	w.batch(w.market, func(tx insert) {
 		for i := range in + out {
 			at := holdoutStart + int64(i)*dayMS
 			w.bar(tx, at, 100, 100, 99, 99.5)
@@ -930,6 +945,7 @@ func (w *world) sealed() {
 const planted = "target_first_fvg|1h|htf_aligned|take"
 
 func TestDiscoverRequiresStageBPass(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	w.discovery(1)
 	if _, err := Discover(t.Context(), w.cfg); err == nil {
@@ -963,6 +979,7 @@ func TestDiscoverRequiresStageBPass(t *testing.T) {
 }
 
 func TestDiscoverRunsOnce(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	w.discovery(1)
 	first := w.mustDiscover()
@@ -1009,6 +1026,7 @@ func TestDiscoverRunsOnce(t *testing.T) {
 }
 
 func TestHoldoutRequiresMatchingSurvivorHash(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	w.discovery(1)
 	w.holdout(30, 50)
@@ -1058,6 +1076,7 @@ func TestHoldoutRequiresMatchingSurvivorHash(t *testing.T) {
 }
 
 func TestHoldoutOpensOnce(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	w.discovery(1)
 	w.holdout(30, 50)
@@ -1103,6 +1122,7 @@ func TestHoldoutOpensOnce(t *testing.T) {
 // TestHoldoutFinishesTheSameOpening stops the run after the opening and after
 // the log line. The same command must finish it with the same result.
 func TestHoldoutFinishesTheSameOpening(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	w.discovery(1)
 	w.holdout(30, 50)
@@ -1178,11 +1198,12 @@ func TestHoldoutFinishesTheSameOpening(t *testing.T) {
 	w.exec(w.db, `UPDATE holdout_opens SET survivors_json = '["other"]'`)
 	refuse("another list", lines[0]+lines[1]+lines[2], "another list")
 	w.exec(w.db, `UPDATE holdout_opens SET survivors_json = '["`+planted+`"]'`)
-	w.batch(w.db, func(tx *sql.Tx) { w.signal(tx, worldStart, "extra", "discovery", true) })
+	w.batch(w.db, func(tx insert) { w.signal(tx, worldStart, "extra", "discovery", true) })
 	refuse("other episodes", lines[0]+lines[1]+lines[2], "episodes changed")
 }
 
 func TestHoldoutRefusesASecondCopy(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	w.discovery(1)
 	w.holdout(30, 50)
@@ -1224,6 +1245,7 @@ func TestHoldoutRefusesASecondCopy(t *testing.T) {
 
 // TestHoldoutNeedsCompleteMarket: missing data must not use up the only opening.
 func TestHoldoutNeedsCompleteMarket(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	w.discovery(1)
 	w.holdout(30, 50)
@@ -1251,6 +1273,7 @@ func TestHoldoutNeedsCompleteMarket(t *testing.T) {
 // TestDiscoverDropsDrift: in a market that only rises, trades with the
 // condition look excellent and pass R3, but random entries do as well.
 func TestDiscoverDropsDrift(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	w.trades(1.7, 0.2, 20_000, 0.05)
 	got := w.mustDiscover()
@@ -1261,6 +1284,7 @@ func TestDiscoverDropsDrift(t *testing.T) {
 }
 
 func TestDiscoverNumbers(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	w.trades(0.9, -0.05, 850_000, 0) // the edge is gone at double slippage
 	got := w.mustDiscover()
@@ -1326,6 +1350,7 @@ func TestDiscoverNumbers(t *testing.T) {
 // TestDiscoverCannotLoseItsResult: outputs that cannot be written stop the run
 // before it is used up.
 func TestDiscoverCannotLoseItsResult(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	w.discovery(1)
 	w.stageB(nil)
@@ -1353,6 +1378,7 @@ func TestDiscoverCannotLoseItsResult(t *testing.T) {
 }
 
 func TestHoldoutNoSurvivorsStaysSealed(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	w.discovery(0)
 	w.holdout(30, 50)
@@ -1423,7 +1449,7 @@ func driftPass(t *testing.T, choose func([]float64) float64) (passed, positive, 
 	w := newWorld(t)
 	const days = 95
 	rng := NewStream("test|drift")
-	w.batch(w.market, func(tx *sql.Tx) {
+	w.batch(w.market, func(tx insert) {
 		price := 100.0
 		for at := worldStart; at < worldStart+days*dayMS; at += 300_000 {
 			next := price * (1 + 0.00006 + 0.0012*rng.NormFloat64())
@@ -1479,6 +1505,7 @@ func driftPass(t *testing.T, choose func([]float64) float64) (passed, positive, 
 }
 
 func TestDriftControlRejectsPureDrift(t *testing.T) {
+	t.Parallel()
 	passed, positive, sets := driftPass(t, func(r []float64) float64 { return r[0] })
 	t.Logf("%d of %d sets pass the control, %d look profitable", passed, sets, positive)
 	// The market alone makes most sets look profitable. By chance 5% pass.
@@ -1488,6 +1515,7 @@ func TestDriftControlRejectsPureDrift(t *testing.T) {
 }
 
 func TestDriftControlAcceptsPlantedEdge(t *testing.T) {
+	t.Parallel()
 	passed, _, sets := driftPass(t, func(r []float64) float64 { return slices.Max(r) })
 	if passed < sets*9/10 {
 		t.Fatalf("only %d of %d sets with real selection pass", passed, sets)
@@ -1513,6 +1541,7 @@ func TestDriftTestPairsClusters(t *testing.T) {
 
 // TestDiscoverFinishesTheSameRun stops the run at every point after the claim.
 func TestDiscoverFinishesTheSameRun(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	w.discovery(1)
 	data, err := os.ReadFile(w.cfg.DB)
