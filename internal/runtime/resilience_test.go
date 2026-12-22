@@ -126,6 +126,12 @@ func (r *paperRig) serve(w http.ResponseWriter, req *http.Request) {
 		fmt.Fprint(w, reply)
 		return
 	}
+	// Programs that look for new local servers ask for "/". The paper loop never
+	// does, and these requests must not count as feed requests.
+	if req.URL.Path == "/" {
+		http.NotFound(w, req)
+		return
+	}
 	if r.feed != nil && r.feed(w, req) {
 		return
 	}
