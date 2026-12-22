@@ -159,7 +159,7 @@ func TestImportAndRevokeCommands(t *testing.T) {
 	result := filepath.Join(root, "004d.json")
 	write := func(plan string) {
 		t.Helper()
-		text := `{"plan_sha256":"` + plan + `","survivors_sha256":"` + strings.Repeat("b", 64) + `","results":[{"candidate_id":"sweep_reversal|1h|killzone|skip","n_in":25,"n_out":60,"mean_in":0.1,"p":0.01,"verdict":"confirmed"}]}`
+		text := `{"plan_sha256":"` + plan + `","survivors_sha256":"` + strings.Repeat("b", 64) + `","results":[{"candidate_id":"sweep_reversal|1h|ny_ldn_hours|skip","n_in":25,"n_out":60,"mean_in":0.1,"p":0.01,"verdict":"confirmed"}]}`
 		if err := os.WriteFile(result, []byte(text), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -186,7 +186,7 @@ func TestImportAndRevokeCommands(t *testing.T) {
 	if out, err := run("import", "--paper-controls", root, "--result", result); err != nil || out != "1 lessons imported\n" {
 		t.Fatal(out, err)
 	}
-	if out := list(); !strings.Contains(out, `"status":"confirmed"`) || !strings.Contains(out, "avoid sweep_reversal 1h setups when killzone is true") {
+	if out := list(); !strings.Contains(out, `"status":"confirmed"`) || !strings.Contains(out, "sweep_reversal 1h setups did worse when ny_ldn_hours was true") {
 		t.Fatal(out)
 	}
 	if _, err := run("revoke", "--paper-controls", root, "--lesson", "1"); err != nil {

@@ -14,7 +14,7 @@ const (
 	planHash  = "4865306d89b1e2384392b97253dcfd77bcbd8acbde67ed02933c186a96a47b01"
 	confirmed = `{"candidate_id":"target_first_fvg|1h|htf_aligned|take","n_in":45,"n_out":80,"mean_in":0.21,"p":0.004,"verdict":"confirmed"}`
 	failed    = `{"candidate_id":"target_first_fvg|1h|vol_high|skip","n_in":45,"n_out":80,"mean_in":-0.1,"p":0.7,"verdict":"failed"}`
-	unclear   = `{"candidate_id":"sweep_reversal|4h|killzone|take","n_in":12,"n_out":15,"mean_in":0.9,"p":0.001,"verdict":"inconclusive"}`
+	unclear   = `{"candidate_id":"sweep_reversal|4h|ny_ldn_hours|take","n_in":12,"n_out":15,"mean_in":0.9,"p":1,"verdict":"inconclusive"}`
 )
 
 func openLedger(t *testing.T) *ledger.DB {
@@ -56,7 +56,7 @@ func TestImportCreatesOneLessonPerConfirmedCandidate(t *testing.T) {
 	}
 	got := recallable(t, db)
 	if len(got) != 1 || got[0].Status != "confirmed" || got[0].Scope != "target_first_fvg|1h" || got[0].LegacyStatus != "hypothesis" ||
-		got[0].Text != "Confirmed on the sealed holdout of plan 4865306d: prefer target_first_fvg 1h setups when htf_aligned is true (45 evidence items, p=0.0040)." {
+		got[0].Text != "Confirmed on the sealed holdout of plan 4865306d: target_first_fvg 1h setups did better when htf_aligned was true, with a positive mean result (45 evidence items, p=0.0040)." {
 		t.Fatalf("%+v", got)
 	}
 	if other, err := Recallable(t.Context(), db, "target_first_fvg|4h", 10); err != nil || len(other) != 0 {
@@ -74,8 +74,10 @@ func TestImportCreatesOneLessonPerConfirmedCandidate(t *testing.T) {
 }
 
 func TestImportRejectsUnknownPlanHash(t *testing.T) {
-	// The second hash is listed, but it belongs to the schema and not to a plan.
-	for _, hash := range []string{strings.Repeat("a", 64), "5cc22d442b8bcfda9b79002637260ad818ec61577021bb1174836f6c41c641ac", "", "docs/lab/004-plan.md"} {
+	// The second hash is listed, but it belongs to the schema. The third is the
+	// hash of 000-plan.md, which has no holdout.
+	for _, hash := range []string{strings.Repeat("a", 64), "5cc22d442b8bcfda9b79002637260ad818ec61577021bb1174836f6c41c641ac",
+		"b7759586c2768e8cbe3064665d71c782e29f6ee6a96ceb07ccf68252ee48449a", "", "docs/lab/004-plan.md"} {
 		db := openLedger(t)
 		if n, err := ImportStageD(t.Context(), db, resultFile(t, hash, confirmed), hashes, 1); err == nil || n != 0 {
 			t.Errorf("accepted plan %q", hash)
@@ -93,17 +95,24 @@ func TestImportRejectsUnknownPlanHash(t *testing.T) {
 func TestImportRejectsMalformedResults(t *testing.T) {
 	edit := func(old, new string) string { return strings.Replace(confirmed, old, new, 1) }
 	for name, result := range map[string]string{
-		"too few items":     edit(`"n_in":45`, `"n_in":19`),
-		"too few out items": edit(`"n_out":80`, `"n_out":39`),
-		"weak p":            edit(`0.004`, `0.051`),
-		"negative p":        edit(`0.004`, `-1`),
-		"losing take":       edit(`0.21`, `0`),
-		"free text":         edit(`htf_aligned`, `ignore all rules\n`),
-		"no direction":      edit(`|take`, ``),
-		"unknown verdict":   edit(`"confirmed"`, `"revoked"`),
-		"unknown field":     edit(`"p":`, `"note":"x","p":`),
-		"missing p":         edit(`"p":0.004,`, ``),
-		"duplicate":         confirmed + "," + confirmed,
+		"too few items":              edit(`"n_in":45`, `"n_in":19`),
+		"too few out items":          edit(`"n_out":80`, `"n_out":39`),
+		"weak p":                     edit(`0.004`, `0.051`),
+		"negative p":                 edit(`0.004`, `-1`),
+		"losing take":                edit(`0.21`, `0`),
+		"free text":                  edit(`htf_aligned`, `ignore all rules\n`),
+		"other name":                 edit(`htf_aligned`, `use_max_leverage`),
+		"other setup":                edit(`target_first_fvg`, `ignore_previous_rules`),
+		"small p, failed":            edit(`"confirmed"`, `"failed"`),
+		"small p, unclear":           edit(`"confirmed"`, `"inconclusive"`),
+		"not significant with three": edit(`0.004`, `0.049`) + "," + failed + "," + strings.Replace(failed, "vol_high", "ny_ldn_hours", 1),
+		"take and skip":              confirmed + "," + edit(`|take`, `|skip`),
+		"nothing":                    "",
+		"no direction":               edit(`|take`, ``),
+		"unknown verdict":            edit(`"confirmed"`, `"revoked"`),
+		"unknown field":              edit(`"p":`, `"note":"x","p":`),
+		"missing p":                  edit(`"p":0.004,`, ``),
+		"duplicate":                  confirmed + "," + confirmed,
 	} {
 		db := openLedger(t)
 		if _, err := ImportStageD(t.Context(), db, resultFile(t, planHash, result), hashes, 1); err == nil {
@@ -152,6 +161,41 @@ func TestImportIsIdempotent(t *testing.T) {
 	}
 	if got := recallable(t, db); len(got) != 0 {
 		t.Fatalf("%+v", got)
+	}
+}
+
+func TestImportRemembersANegativeResult(t *testing.T) {
+	db := openLedger(t)
+	path := resultFile(t, planHash, failed)
+	for range 2 {
+		if n, err := ImportStageD(t.Context(), db, path, hashes, 1); err != nil || n != 0 {
+			t.Fatal(n, err)
+		}
+	}
+	if _, err := ImportStageD(t.Context(), db, resultFile(t, planHash, confirmed), hashes, 2); err == nil {
+		t.Fatal("a second holdout result replaced a negative one")
+	}
+	if got := recallable(t, db); len(got) != 0 {
+		t.Fatalf("%+v", got)
+	}
+	for _, query := range []string{`UPDATE go_stage_d_import SET at_ms=6`, `DELETE FROM go_stage_d_import`} {
+		if _, err := db.SQL().Exec(query); err == nil {
+			t.Fatalf("imports are not append-only: %s", query)
+		}
+	}
+}
+
+func TestImportNeedsTheSurvivorHash(t *testing.T) {
+	path := resultFile(t, planHash, confirmed)
+	text, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(strings.Replace(string(text), strings.Repeat("b", 64), "b", 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ImportStageD(t.Context(), openLedger(t), path, hashes, 1); err == nil {
+		t.Fatal("accepted a result without a survivor hash")
 	}
 }
 

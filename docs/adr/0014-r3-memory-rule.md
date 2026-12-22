@@ -13,19 +13,24 @@ promoted 33% of the lessons in pure noise.
 
 1. R0 no longer decides what is recalled. A lesson is recalled only when its
    latest verdict is `confirmed`.
-2. A verdict comes only from the Stage D result file of a plan that is listed in
-   `docs/lab/HASHES.md`. No command accepts a typed verdict.
-3. One plan gives one result. The same file can be imported again without
-   effect; a different file for the same plan is refused.
-4. `tetik lessons revoke` hides a lesson again. Verdicts are append-only.
-5. The counters `support` and `contradict` stay for information. They are not in
+2. A verdict comes only from the Stage D result file of plan 004, whose hash is
+   read from `docs/lab/HASHES.md`. Plans 000 to 003 have no holdout. No command
+   accepts a typed verdict. A later plan with a holdout needs a code change.
+3. The import accepts only the setups and conditions of the plan, and it repeats
+   the decision of Stage D from the numbers in the file: sample sizes,
+   Benjamini-Hochberg over all candidates, and a positive mean for "take".
+4. One plan gives one result, also when it confirms nothing. The same file can be
+   imported again without effect; a different file is refused. The Go-only table
+   `go_stage_d_import` remembers this.
+5. `tetik lessons revoke` hides a lesson again. Verdicts are append-only.
+6. The counters `support` and `contradict` stay for information. They are not in
    the Trader's prompt or in the `recall_lessons` answer, not even for ordering.
-6. A recalled lesson is for the paper session only. Demo needs its own approval.
+7. A recalled lesson is for the paper session only. Demo needs its own approval.
 
 ## What stays compatible
 
-- The shared ledger schema stays at 0005. `go_lesson_verdict` is a Go-only table
-  that the first import creates.
+- The shared ledger schema stays at 0005. `go_lesson_verdict` and `go_stage_d_import`
+  are Go-only tables that the first import creates.
 - `learning.Confidence` is unchanged, because the lab uses it as R0.
 - `tetik lessons` prints the old status as `legacy_status`.
 
@@ -35,5 +40,17 @@ promoted 33% of the lessons in pure noise.
 - The recall text is part of the first message of a paper session. A revocation
   therefore reaches that text at the next start of the session. The
   `recall_lessons` tool sees it at once. Restart the paper session after a revoke.
-- The import trusts the file on the owner's disk. It checks the plan hash and
-  that the numbers allow the verdict, but the file is not signed.
+- The import trusts the numbers in the file on the owner's disk. The file is not
+  signed.
+- The owner console still shows the old stored status of a lesson.
+
+## Open question for the owner
+
+`docs/lab/004-plan.md` says that a confirmed candidate may enter **shadow mode
+only** and that paper keeps its own gate. Issue #21 says that a recalled lesson
+is for the paper session. The code follows the issue. Nothing reaches the Trader
+until the owner runs `tetik lessons import`, so nothing changes by itself.
+
+- **A.** The issue is right: running the import is the owner's paper approval.
+- **B.** The plan is right: show lessons in shadow mode first. This needs a small
+  change before the first import.

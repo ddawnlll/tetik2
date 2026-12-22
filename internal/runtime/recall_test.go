@@ -144,8 +144,26 @@ func TestRevokedLessonIsNotRecalled(t *testing.T) {
 	}
 }
 
+func TestRecallBlockIsEmptyAfterReadError(t *testing.T) {
+	db := lessonDB(t, 100, 0)
+	confirm(t, db, 1)
+	// Without this column the verdict cannot be read.
+	if _, err := db.SQL().Exec(`ALTER TABLE go_lesson_verdict RENAME COLUMN result TO other`); err != nil {
+		t.Fatal(err)
+	}
+	s := shadow{db: db, paperActions: true}
+	if block := s.recallBlock(t.Context()); block != "" {
+		t.Fatalf("a read error shows lessons: %s", block)
+	}
+	call := llm.ToolCall{ID: "1", Type: "function"}
+	call.Function.Name, call.Function.Arguments = "recall_lessons", `{"scope":"range"}`
+	if answer, err := s.paperTool(t.Context(), call); err == nil {
+		t.Fatalf("a read error shows lessons: %v", answer)
+	}
+}
+
 func TestReinforceCannotChangeRecall(t *testing.T) {
-	db := lessonDB(t, 3, 0)
+	db := lessonDB(t, 0, 0)
 	if _, err := db.SQL().Exec(`INSERT INTO lessons(text,scope,status,support,contradict) VALUES('second idea','range','hypothesis',0,0),('unproven','range','hypothesis',9,0)`); err != nil {
 		t.Fatal(err)
 	}

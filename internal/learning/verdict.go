@@ -11,13 +11,15 @@ import (
 	"io"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 
 	"tetik/internal/ledger"
 )
 
-// go_lesson_verdict is a Go-only table like go_lesson_evidence. The shared
-// ledger schema stays at 0005.
+// These are Go-only tables like go_lesson_evidence. The shared ledger schema
+// stays at 0005. go_stage_d_import remembers every imported result, also one
+// that confirmed nothing, so that no second result can follow it.
 const verdictSchema = `
 CREATE TABLE IF NOT EXISTS go_lesson_verdict (
     id            INTEGER PRIMARY KEY,
@@ -31,21 +33,31 @@ CREATE TABLE IF NOT EXISTS go_lesson_verdict (
 CREATE TRIGGER IF NOT EXISTS go_lesson_verdict_no_update BEFORE UPDATE ON go_lesson_verdict
 BEGIN SELECT RAISE(ABORT, 'lesson verdicts are append-only'); END;
 CREATE TRIGGER IF NOT EXISTS go_lesson_verdict_no_delete BEFORE DELETE ON go_lesson_verdict
-BEGIN SELECT RAISE(ABORT, 'lesson verdicts are append-only'); END;`
+BEGIN SELECT RAISE(ABORT, 'lesson verdicts are append-only'); END;
+CREATE TABLE IF NOT EXISTS go_stage_d_import (
+    plan_sha256   TEXT PRIMARY KEY,
+    result_sha256 TEXT NOT NULL,
+    at_ms         INTEGER NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS go_stage_d_import_no_update BEFORE UPDATE ON go_stage_d_import
+BEGIN SELECT RAISE(ABORT, 'imports are append-only'); END;
+CREATE TRIGGER IF NOT EXISTS go_stage_d_import_no_delete BEFORE DELETE ON go_stage_d_import
+BEGIN SELECT RAISE(ABORT, 'imports are append-only'); END;`
 
-// Limits of Stage D in docs/lab/004-plan.md. A "confirmed" verdict that breaks
-// them was not produced by an approved run.
+// Rules of Stage D in docs/lab/004-plan.md, the only approved plan with a
+// holdout. The verdicts of a file must follow from its own numbers.
 const (
 	minHoldoutIn  = 20
 	minHoldoutOut = 40
-	maxHoldoutP   = 0.05
+	holdoutQ      = 0.05
 	maxResultSize = 1 << 20
 )
 
+// Names are fixed, so that a file cannot bring its own words into a prompt.
 var (
-	candidateForm = regexp.MustCompile(`^([a-z0-9_]{1,40})\|(1h|4h)\|([a-z0-9_]{1,40})\|(take|skip)$`)
+	candidateForm = regexp.MustCompile(`^(sweep_reversal|target_first_fvg)\|(1h|4h)\|(htf_aligned|regime_range|regime_trend|band_edge|ny_ldn_hours|vol_high|funding_extreme|btc_aligned|rr_ge_2)\|(take|skip)$`)
 	hashForm      = regexp.MustCompile(`^[0-9a-f]{64}$`)
-	planLine      = regexp.MustCompile(`(?m)^([0-9a-f]{64})  docs/lab/[0-9]{3}-plan\.md$`)
+	planLine      = regexp.MustCompile(`(?m)^([0-9a-f]{64})  docs/lab/004-plan\.md$`)
 )
 
 type stageDResult struct {
@@ -88,12 +100,8 @@ func ImportStageD(ctx context.Context, db *ledger.DB, resultPath, hashesPath str
 	if err != nil {
 		return 0, fmt.Errorf("plan hashes: %w", err)
 	}
-	approved := false
-	for _, line := range planLine.FindAllSubmatch(hashes, -1) {
-		approved = approved || string(line[1]) == result.Plan
-	}
-	if !approved {
-		return 0, fmt.Errorf("stage D result: plan %q is not an approved plan", result.Plan)
+	if line := planLine.FindSubmatch(hashes); line == nil || string(line[1]) != result.Plan {
+		return 0, fmt.Errorf("stage D result: plan %q is not an approved plan with a holdout", result.Plan)
 	}
 
 	tx, err := db.SQL().BeginTx(ctx, nil)
@@ -106,7 +114,7 @@ func ImportStageD(ctx context.Context, db *ledger.DB, resultPath, hashesPath str
 	}
 	digest := fmt.Sprintf("%x", sha256.Sum256(raw))
 	var earlier string
-	err = tx.QueryRowContext(ctx, `SELECT result_sha256 FROM go_lesson_verdict WHERE plan_sha256=? LIMIT 1`, result.Plan).Scan(&earlier)
+	err = tx.QueryRowContext(ctx, `SELECT result_sha256 FROM go_stage_d_import WHERE plan_sha256=?`, result.Plan).Scan(&earlier)
 	switch {
 	case err == nil && earlier == digest:
 		return 0, nil
@@ -115,18 +123,24 @@ func ImportStageD(ctx context.Context, db *ledger.DB, resultPath, hashesPath str
 	case !errors.Is(err, sql.ErrNoRows):
 		return 0, err
 	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO go_stage_d_import VALUES (?,?,?)`, result.Plan, digest, at); err != nil {
+		return 0, err
+	}
 	created := 0
 	for _, r := range result.Results {
 		if r.Verdict != "confirmed" {
 			continue
 		}
 		part := candidateForm.FindStringSubmatch(r.CandidateID)
-		advice := "prefer"
+		effect, chance := "better when %s was true, with a positive mean result", fmt.Sprintf("p=%.4f", *r.P)
 		if part[4] == "skip" {
-			advice = "avoid"
+			effect = "worse when %s was true"
 		}
-		text := fmt.Sprintf("Confirmed on the sealed holdout of plan %s: %s %s %s setups when %s is true (%d evidence items, p=%.4f).",
-			result.Plan[:8], advice, part[1], part[2], part[3], *r.NIn, *r.P)
+		if *r.P < 0.0001 {
+			chance = "p<0.0001"
+		}
+		text := fmt.Sprintf("Confirmed on the sealed holdout of plan %s: %s %s setups did "+effect+" (%d evidence items, %s).",
+			result.Plan[:8], part[1], part[2], part[3], *r.NIn, chance)
 		inserted, err := tx.ExecContext(ctx, `INSERT INTO lessons(text,scope,status,support,contradict) VALUES(?,?,'hypothesis',0,0)`, text, part[1]+"|"+part[2])
 		if err != nil {
 			return 0, err
@@ -159,24 +173,48 @@ func parseStageD(raw []byte) (stageDFile, error) {
 	if !hashForm.MatchString(out.Plan) || !hashForm.MatchString(out.Survivors) {
 		return out, errors.New("plan and survivor hashes are required")
 	}
-	seen := map[string]bool{}
+	if len(out.Results) == 0 {
+		return out, errors.New("no candidates")
+	}
+	enough := func(r stageDResult) bool { return *r.NIn >= minHoldoutIn && *r.NOut >= minHoldoutOut }
+	seen, p := map[string]bool{}, make([]float64, 0, len(out.Results))
 	for _, r := range out.Results {
 		if !candidateForm.MatchString(r.CandidateID) || seen[r.CandidateID] {
 			return out, fmt.Errorf("invalid or repeated candidate %q", r.CandidateID)
 		}
 		seen[r.CandidateID] = true
-		if r.NIn == nil || r.NOut == nil || r.MeanIn == nil || r.P == nil {
+		if r.NIn == nil || r.NOut == nil || r.MeanIn == nil || r.P == nil || *r.P < 0 || *r.P > 1 {
 			return out, fmt.Errorf("candidate %s is incomplete", r.CandidateID)
 		}
-		switch r.Verdict {
-		case "failed", "inconclusive":
-		case "confirmed":
-			take := strings.HasSuffix(r.CandidateID, "|take")
-			if *r.NIn < minHoldoutIn || *r.NOut < minHoldoutOut || *r.P < 0 || *r.P > maxHoldoutP || take && *r.MeanIn <= 0 {
-				return out, fmt.Errorf("candidate %s cannot be confirmed by its own numbers", r.CandidateID)
-			}
-		default:
-			return out, fmt.Errorf("candidate %s has unknown verdict %q", r.CandidateID, r.Verdict)
+		if enough(r) {
+			p = append(p, *r.P)
+		}
+	}
+	// Benjamini-Hochberg over all candidates. One without enough items counts
+	// in the family and is never rejected.
+	slices.Sort(p)
+	limit := -1.0
+	for i, value := range p {
+		if value <= float64(i+1)*holdoutQ/float64(len(out.Results)) {
+			limit = value
+		}
+	}
+	for _, r := range out.Results {
+		condition, take := strings.CutSuffix(r.CandidateID, "|take")
+		want := "failed"
+		switch {
+		case !enough(r):
+			want = "inconclusive"
+		case *r.P <= limit && (!take || *r.MeanIn > 0):
+			want = "confirmed"
+		}
+		if r.Verdict != want {
+			return out, fmt.Errorf("candidate %s is %q, but its numbers say %q", r.CandidateID, r.Verdict, want)
+		}
+		if take && want == "confirmed" && slices.ContainsFunc(out.Results, func(o stageDResult) bool {
+			return o.CandidateID == condition+"|skip" && o.Verdict == "confirmed"
+		}) {
+			return out, fmt.Errorf("take and skip of %s are both confirmed", condition)
 		}
 	}
 	return out, nil
