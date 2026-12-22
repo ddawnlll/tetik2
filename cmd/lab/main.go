@@ -218,6 +218,9 @@ func stageA(ctx context.Context, market, db, compare, out, review string) error 
 	if gates.SameDigest == "NO" || len(gates.TruncationFailed) > 0 {
 		return errors.New("a Stage A gate failed, see " + out)
 	}
+	if gates.SameDigest != "yes" || gates.TruncationChecked < 200 || gates.Charts < 40 {
+		fmt.Println("Stage A is not complete yet, see the gates in " + out)
+	}
 	return nil
 }
 

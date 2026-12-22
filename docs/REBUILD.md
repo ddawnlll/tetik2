@@ -55,7 +55,7 @@ The offline lab harness lives in `internal/lab` with the `lab stage-b` command. 
 
 `lab episodes plan` ranks the universe from `1d` candles before each quarter, runs the detectors, and writes every signal, its conditions and the 72 candidates to a new SQLite file in one transaction. It fails when a needed month is missing, and lists symbols that holes in the daily archive keep out of the universe (ADR 0016, open). `lab episodes digest` prints one SHA-256 of the content and `lab episodes counts` writes `docs/lab/004-counts.md`. None of them computes a fill or a profit.
 
-`lab episodes settle --split discovery` simulates every armed discovery signal with pessimistic fills, stores the outcomes, checks the Stage A gates and draws 40 charts to `var/lab/review/`. The charts end at the decision, and `docs/lab/004-stage-a.md` shows counts only. Other splits are refused, and no price after 2025-12-01 is read. A trade that runs into missing data has no result but still blocks later signals until its latest possible exit.
+`lab episodes settle --split discovery` simulates every armed discovery signal with pessimistic fills, stores the outcomes, checks the Stage A gates and draws 40 charts to `var/lab/review/`. The charts end at the decision, and `docs/lab/004-stage-a.md` shows counts only. Other splits are refused, and no price after 2025-12-01 is read. A trade that runs into missing data has no result but still blocks later signals until its latest possible exit. An order with a hole before any known fill blocks nothing. A single lost funding settlement is found and gives no result; two lost ones with one between them look like a new funding interval and are not found.
 
 ## Paper daily loss limit
 

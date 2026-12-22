@@ -58,11 +58,17 @@ func VerifyTruncation(ctx context.Context, marketPath, path string, n int) (chec
 	if err != nil {
 		return 0, nil, err
 	}
+	if err := checkBars(btcSymbol, btc); err != nil {
+		return 0, nil, err
+	}
 	for group := range chunksBy(sample, func(s storedSignal) string { return s.Symbol }) {
 		symbol := group[0].Symbol
 		wide, bars := discoverySpans(spans[symbol]), btc
 		if symbol != btcSymbol {
 			if bars, err = readSpans(ctx, m, symbol, wide); err != nil {
+				return 0, nil, err
+			}
+			if err := checkBars(symbol, bars); err != nil {
 				return 0, nil, err
 			}
 		}
