@@ -41,6 +41,9 @@ type roundTrip func(*http.Request) (*http.Response, error)
 
 func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
+// brokenBody makes the fake provider drop the connection inside its reply.
+const brokenBody = "broken body"
+
 func textReply(text string) string {
 	return fmt.Sprintf(`{"model":"test-model","choices":[{"message":{"role":"assistant","content":%q}}],"usage":{"prompt_tokens":1000,"completion_tokens":100}}`, text)
 }
@@ -113,6 +116,12 @@ func (r *paperRig) serve(w http.ResponseWriter, req *http.Request) {
 		r.calls++
 		r.seen = append(r.seen, body)
 		status, reply := r.model(r.calls, body)
+		if reply == brokenBody {
+			w.WriteHeader(status)
+			fmt.Fprint(w, "{")
+			w.(http.Flusher).Flush()
+			panic(http.ErrAbortHandler)
+		}
 		w.WriteHeader(status)
 		fmt.Fprint(w, reply)
 		return
@@ -161,7 +170,12 @@ func TestPaperLoopSurvivesFeedOutage(t *testing.T) {
 	r, ctx := newPaperRig(t)
 	start := r.lastClosed()
 	failures := 0
+	begin := r.now
+	var asked []time.Duration
 	r.s.feed.http.Transport = roundTrip(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Query().Get("interval") == "1m" {
+			asked = append(asked, r.now.Sub(begin))
+		}
 		// The second failure is a request that never gets an answer. Its own
 		// deadline is already over, so the test does not wait for it.
 		if req.URL.Query().Get("interval") == "1m" && failures == 1 {
@@ -191,15 +205,16 @@ func TestPaperLoopSurvivesFeedOutage(t *testing.T) {
 				t.Errorf("status hides the outage: %v", c)
 			}
 			r.now = r.now.Add(2 * time.Minute)
-		case 4:
+		case 5:
 			r.stop()
 		}
 	}
 	if err := runLoop(ctx, 0, io.Discard, r.s); err != nil && !errors.Is(err, context.Canceled) {
 		t.Fatalf("loop died: %v", err)
 	}
-	if want := []time.Duration{5 * time.Second, 5 * time.Second, 10 * time.Second, 5 * time.Second}; fmt.Sprint(r.waits) != fmt.Sprint(want) {
-		t.Fatalf("waits %v, want %v", r.waits, want)
+	// Success, failure, failure 5s later, one idle tick, success 10s later.
+	if fmt.Sprint(r.waits) != "[5s 5s 5s 5s 5s]" || fmt.Sprint(asked) != "[0s 5s 2m10s 2m20s]" {
+		t.Fatalf("waits %v, feed requests at %v", r.waits, asked)
 	}
 	missed := (r.s.paper.LastCandle - start) / 60_000
 	if missed < 2 || r.s.klines != uint64(missed)+1 || r.s.gaps != 0 || r.s.feedFailures != 0 {
@@ -329,6 +344,9 @@ func TestPaperModelFailureRecovers(t *testing.T) {
 	if r.s.paper.Pending != nil || r.s.halted || r.s.modelDisabled || r.s.modelFailures != 1 || r.events("shadow_model_retry") != 1 {
 		t.Fatalf("after one failure: %+v halted=%v disabled=%v failures=%d", r.s.paper, r.s.halted, r.s.modelDisabled, r.s.modelFailures)
 	}
+	if data, err := readCheckpoint(r.s.checkpoint); err != nil || !strings.Contains(string(data), `"pending": null`) {
+		t.Fatalf("the cancellation is not durable: %s %v", data, err)
+	}
 	c := r.s.status(ctx)["counters"].(map[string]any)
 	if c["model_failures"] != 1 || c["model_retry_at_ms"] != r.now.Add(90*time.Second).UnixMilli() {
 		t.Fatalf("status %v", c)
@@ -422,5 +440,119 @@ func TestPaperPersistenceErrorIsFatal(t *testing.T) {
 	var feed feedError
 	if err == nil || errors.As(err, &feed) || !r.s.halted {
 		t.Fatalf("err=%v halted=%v", err, r.s.halted)
+	}
+}
+
+// The backoff applies to the feed request only. The owner's halt and the
+// status file keep the normal five-second rhythm.
+func TestPaperOwnerHaltDuringFeedOutage(t *testing.T) {
+	r, ctx := newPaperRig(t)
+	r.s.resilience.RetryBase = 5 * time.Minute
+	requests := 0
+	r.feed = func(w http.ResponseWriter, _ *http.Request) bool {
+		requests++
+		w.WriteHeader(503)
+		return true
+	}
+	r.onWait = func(n int) {
+		switch n {
+		case 2:
+			if _, err := r.s.db.AppendEvent(ctx, r.now.UnixMilli(), "human", json.RawMessage(`{"human":{"halt":{}}}`)); err != nil {
+				t.Error(err)
+			}
+		case 3:
+			if !r.s.halted {
+				t.Error("the owner halt waited for the feed")
+			}
+			r.stop()
+		}
+	}
+	if err := runLoop(ctx, 0, io.Discard, r.s); err != nil && !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	if requests != 1 || len(r.waits) != 3 {
+		t.Fatalf("requests=%d waits=%v", requests, r.waits)
+	}
+}
+
+// A reply that was billed but cannot be used must still reach the budget. When
+// its usage is missing, spending is not measured and the stop is permanent.
+func TestPaperUnusableReplyIsMeasured(t *testing.T) {
+	const usage = `"usage":{"prompt_tokens":1000,"completion_tokens":1200}`
+	for name, tc := range map[string]struct {
+		body     string
+		measured bool
+	}{
+		"empty content":           {`{"choices":[{"message":{"role":"assistant","content":""},"finish_reason":"length"}],` + usage + `}`, true},
+		"bad tool call":           {`{"choices":[{"message":{"role":"assistant","tool_calls":[{"id":"a","type":"function","function":{"name":"close","arguments":""}}]}}],` + usage + `}`, true},
+		"empty content, no usage": {`{"choices":[{"message":{"role":"assistant","content":""}}]}`, false},
+		"not JSON":                {`<html>`, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, ctx := newPaperRig(t)
+			r.model = func(int, llm.Request) (int, string) { return 200, tc.body }
+			if err := r.s.poll(ctx); err != nil {
+				t.Fatal(err)
+			}
+			var rows int
+			if err := r.s.db.SQL().QueryRow(`SELECT COUNT(*) FROM budget WHERE cost_micro_usd > 0`).Scan(&rows); err != nil {
+				t.Fatal(err)
+			}
+			if (rows == 1) != tc.measured || r.s.modelDisabled == tc.measured || (r.s.modelFailures == 1) != tc.measured {
+				t.Fatalf("budget rows=%d disabled=%v failures=%d", rows, r.s.modelDisabled, r.s.modelFailures)
+			}
+		})
+	}
+
+	// A connection that breaks inside the reply is an outage like any other.
+	cut, ctx := newPaperRig(t)
+	cut.model = func(int, llm.Request) (int, string) { return 200, brokenBody }
+	if err := cut.s.poll(ctx); err != nil || cut.s.modelDisabled || cut.s.modelFailures != 1 {
+		t.Fatalf("err=%v disabled=%v failures=%d", err, cut.s.modelDisabled, cut.s.modelFailures)
+	}
+
+	// A good first turn must not reset the backoff of a wake that then fails.
+	r, ctx := newPaperRig(t)
+	r.model = func(call int, _ llm.Request) (int, string) {
+		if call%2 == 1 {
+			return 200, toolReply(toolCall("a", "get_state", "{}"))
+		}
+		return 500, ""
+	}
+	for want := 1; want <= 3; want++ {
+		if err := r.s.poll(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if r.s.modelFailures != want {
+			t.Fatalf("failures=%d, want %d", r.s.modelFailures, want)
+		}
+		r.now = r.now.Add(time.Minute)
+	}
+}
+
+// Losses backfilled after midnight belong to the new day, so its opening
+// balance is the one from before them.
+func TestPaperBackfillRecordsOpeningBeforeLosses(t *testing.T) {
+	r, ctx := newPaperRig(t)
+	r.now = time.Date(2027, 1, 15, 23, 50, 1, 0, time.UTC)
+	r.openLong(696_000)
+	midnight := time.Date(2027, 1, 16, 0, 0, 0, 0, time.UTC)
+	r.bar = func(at int64) candle {
+		low := int64(699_990)
+		if at == midnight.Add(30*time.Minute).UnixMilli()-1 {
+			low = 696_000
+		}
+		return candle{At: at, Open: 700_000, High: 700_010, Low: low, Close: 700_000}
+	}
+	r.now = midnight.Add(170 * time.Minute)
+	if err := r.s.poll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var opening int64
+	if err := r.s.db.SQL().QueryRow(`SELECT opening_balance_micro_usdt FROM guard_state WHERE day_utc=?`, midnight.Unix()/86400).Scan(&opening); err != nil {
+		t.Fatal(err)
+	}
+	if opening != 20_000_000 || r.s.paper.Wallet >= opening || r.s.paper.RealizedDay != r.s.paper.Wallet-opening {
+		t.Fatalf("opening=%d wallet=%d day=%d", opening, r.s.paper.Wallet, r.s.paper.RealizedDay)
 	}
 }

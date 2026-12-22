@@ -126,7 +126,7 @@ func TestResilienceConfig(t *testing.T) {
 	if err != nil || custom != (config.Resilience{RetryBase: time.Second, RetryMax: time.Minute, MaxBackfillCandles: 60}) {
 		t.Fatalf("custom = %+v, %v", custom, err)
 	}
-	for _, bad := range []string{`retry_base = "0s"`, `retry_base = "-5s"`, `retry_base = "5"`, `retry_max = "1s"`, `retry_max = "soon"`, `max_backfill_candles = 0`, `max_backfill_candles = 1499`} {
+	for _, bad := range []string{`retry_base = "0s"`, `retry_base = "-5s"`, `retry_base = "999ms"`, `retry_base = "5"`, `retry_max = "1s"`, `retry_max = "soon"`, `max_backfill_candles = 0`, `max_backfill_candles = 1499`} {
 		if _, err := config.ParseResilience([]byte("[resilience]\n" + bad + "\n")); err == nil {
 			t.Errorf("accepted %s", bad)
 		}

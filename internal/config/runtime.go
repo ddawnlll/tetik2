@@ -230,8 +230,8 @@ func ParseResilience(data []byte) (Resilience, error) {
 		}
 		*key.dst = d
 	}
-	if out.RetryBase <= 0 || out.RetryMax < out.RetryBase {
-		return Resilience{}, errors.New("resilience.retry_base must be positive and not above retry_max")
+	if out.RetryBase < time.Second || out.RetryMax < out.RetryBase {
+		return Resilience{}, errors.New("resilience.retry_base must be at least 1s and not above retry_max")
 	}
 	if n := raw.Resilience.MaxBackfillCandles; n != nil {
 		if *n < 1 || *n > maxBackfillCandles {

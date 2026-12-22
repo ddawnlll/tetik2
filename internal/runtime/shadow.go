@@ -43,7 +43,7 @@ type shadow struct {
 	resilience                                  config.Resilience
 	wait                                        func(context.Context, time.Duration) // nil: real time
 	feedFailures, modelFailures                 int                                  // consecutive
-	modelRetryAt                                time.Time                            // zero: no backoff
+	feedRetryAt, modelRetryAt                   time.Time                            // zero: no backoff
 }
 
 func (s *shadow) status(ctx context.Context) map[string]any {
@@ -153,45 +153,26 @@ func (s *shadow) wake(ctx context.Context, rows []candle) error {
 		}
 		s.calls++
 		reply, err := s.client.Complete(ctx, llm.Request{Model: s.model, Messages: requestMessages, MaxTokens: 1200, Tools: tools})
-		if err != nil {
+		unusable := errors.Is(err, llm.ErrUnusableReply)
+		if err != nil && !unusable {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
 			return s.delayModel(ctx, "provider_failure")
 		}
+		if reply.Model == "" {
+			reply.Model = s.model
+		}
+		// A billed reply is measured even when it cannot be used.
+		if reason, err := s.recordUsage(ctx, now, reply); err != nil {
+			return err
+		} else if reason != "" {
+			return s.disableModel(ctx, reason)
+		}
+		if unusable {
+			return s.delayModel(ctx, "unusable_reply")
+		}
 		m := reply.Choices[0].Message
-		prices := llm.Prices{Input: 150_000, Cache: 3_000, Output: 600_000, PeakMultiplier: 2}
-		hour := now.UTC().Hour()
-		weekday := now.UTC().Weekday()
-		peak := weekday >= time.Monday && weekday <= time.Friday && (hour >= 1 && hour < 4 || hour >= 6 && hour < 10)
-		used := reply.Usage
-		cached := max(used.CacheHit, used.InputDetails.Cached)
-		if used.Input == 0 || used.Input > math.MaxInt64 || used.Output > math.MaxInt64 {
-			return s.disableModel(ctx, "unavailable_usage")
-		}
-		cost, err := prices.Cost(used.Input, cached, used.Output, peak)
-		if err != nil {
-			return s.disableModel(ctx, "invalid_usage")
-		}
-		model := reply.Model
-		if model == "" {
-			model = s.model
-		}
-		tx, err := s.db.SQL().BeginTx(ctx, nil)
-		if err != nil {
-			return err
-		}
-		defer tx.Rollback()
-		if _, err = tx.ExecContext(ctx, `INSERT INTO budget(ts_ms,provider,model,cost_micro_usd) VALUES (?,?,?,?)`, now.UnixMilli(), "opencode-go", model, cost); err != nil {
-			return err
-		}
-		if _, err = tx.ExecContext(ctx, `INSERT INTO llm_steps(role,model,provider,prompt_sha,input_tokens,cache_hit_tokens,output_tokens,cost_micro_usd,latency_ms) VALUES (?,?,?,?,?,?,?,?,?)`, "trader", model, "opencode-go", fmt.Sprintf("%x", sha256.Sum256([]byte(s.trader))), used.Input, cached, used.Output, cost, reply.Latency.Milliseconds()); err != nil {
-			return err
-		}
-		if err = tx.Commit(); err != nil {
-			return err
-		}
-		s.modelFailures, s.modelRetryAt = 0, time.Time{}
 		if len(m.ToolCalls) != 0 {
 			if !s.paperActions {
 				return s.disableModel(ctx, "unexpected_tool_batch")
@@ -226,13 +207,45 @@ func (s *shadow) wake(ctx context.Context, rows []candle) error {
 		if truncated {
 			text = text[:4000]
 		}
-		s.decision = map[string]any{"at_ms": s.now().UnixMilli(), "model": model, "text": string(text), "truncated": truncated}
+		s.decision = map[string]any{"at_ms": s.now().UnixMilli(), "model": reply.Model, "text": string(text), "truncated": truncated}
 		// Save only complete user/assistant pairs between wakes. Provider tool IDs
 		// are local to one invocation and cannot be replayed after restart.
 		s.thread = append(s.thread, llm.Message{Role: "user", Content: string(blob)}, m)
+		s.modelFailures, s.modelRetryAt = 0, time.Time{}
 		return nil
 	}
+	s.modelFailures, s.modelRetryAt = 0, time.Time{}
 	return nil
+}
+
+// recordUsage stores the cost of one billed reply. A non-empty reason means the
+// cost cannot be measured.
+func (s *shadow) recordUsage(ctx context.Context, now time.Time, reply llm.Reply) (string, error) {
+	prices := llm.Prices{Input: 150_000, Cache: 3_000, Output: 600_000, PeakMultiplier: 2}
+	hour := now.UTC().Hour()
+	weekday := now.UTC().Weekday()
+	peak := weekday >= time.Monday && weekday <= time.Friday && (hour >= 1 && hour < 4 || hour >= 6 && hour < 10)
+	used := reply.Usage
+	cached := max(used.CacheHit, used.InputDetails.Cached)
+	if used.Input == 0 || used.Input > math.MaxInt64 || used.Output > math.MaxInt64 {
+		return "unavailable_usage", nil
+	}
+	cost, err := prices.Cost(used.Input, cached, used.Output, peak)
+	if err != nil {
+		return "invalid_usage", nil
+	}
+	tx, err := s.db.SQL().BeginTx(ctx, nil)
+	if err != nil {
+		return "", err
+	}
+	defer tx.Rollback()
+	if _, err = tx.ExecContext(ctx, `INSERT INTO budget(ts_ms,provider,model,cost_micro_usd) VALUES (?,?,?,?)`, now.UnixMilli(), "opencode-go", reply.Model, cost); err != nil {
+		return "", err
+	}
+	if _, err = tx.ExecContext(ctx, `INSERT INTO llm_steps(role,model,provider,prompt_sha,input_tokens,cache_hit_tokens,output_tokens,cost_micro_usd,latency_ms) VALUES (?,?,?,?,?,?,?,?,?)`, "trader", reply.Model, "opencode-go", fmt.Sprintf("%x", sha256.Sum256([]byte(s.trader))), used.Input, cached, used.Output, cost, reply.Latency.Milliseconds()); err != nil {
+		return "", err
+	}
+	return "", tx.Commit()
 }
 
 // delayModel pauses model calls after a provider error. It must not use the
@@ -362,6 +375,11 @@ func (s *shadow) poll(ctx context.Context) error {
 			}
 		}
 	}
+	// The backoff covers only the feed request: the owner brake above and the
+	// status file keep the normal rhythm.
+	if s.now().Before(s.feedRetryAt) {
+		return nil
+	}
 	start := s.paper.LastCandle
 	limit := klineWindow
 	if start > 0 {
@@ -380,6 +398,7 @@ func (s *shadow) poll(ctx context.Context) error {
 	if s.now().UnixMilli()-latest.At > 120_000 {
 		return feedError{errors.New("stale public feed")}
 	}
+	s.feedFailures, s.feedRetryAt = 0, time.Time{}
 	if latest.At <= start {
 		return nil
 	}
@@ -427,6 +446,12 @@ func (s *shadow) poll(ctx context.Context) error {
 				}
 			}
 		}
+		// The first candle of today: record the opening balance before its fills.
+		if today := s.now().UnixMilli() / utcDayMS; s.paperActions && c.At/utcDayMS == today && s.paper.LastCandle/utcDayMS < today {
+			if err := s.recordOpening(ctx); err != nil {
+				return err
+			}
+		}
 		if err := s.paper.apply(c); err != nil {
 			return err
 		}
@@ -445,11 +470,7 @@ func (s *shadow) poll(ctx context.Context) error {
 	}
 	s.paper.Observed = s.now()
 	if s.paperActions {
-		balance, err := s.paper.Balance(ctx)
-		if err != nil {
-			return err
-		}
-		if err := s.gate.OnTick(ctx, balance); err != nil {
+		if err := s.recordOpening(ctx); err != nil {
 			return err
 		}
 	}
@@ -457,6 +478,17 @@ func (s *shadow) poll(ctx context.Context) error {
 		return err
 	}
 	return s.wake(ctx, rows[max(0, len(rows)-klineWindow):])
+}
+
+// recordOpening gives the guard the current equity. It keeps only the first
+// value of a UTC day, as the opening balance of the daily breaker.
+func (s *shadow) recordOpening(ctx context.Context) error {
+	s.paper.Observed = s.now()
+	balance, err := s.paper.Balance(ctx)
+	if err != nil {
+		return err
+	}
+	return s.gate.OnTick(ctx, balance)
 }
 
 const pollInterval = 5 * time.Second
@@ -496,27 +528,19 @@ func runLoop(ctx context.Context, duration time.Duration, out io.Writer, s *shad
 	}
 	var fatal error
 	for {
-		delay := pollInterval
-		err := s.poll(run)
-		var outage feedError
-		switch {
-		case err == nil:
-			s.feedFailures = 0
-		case run.Err() != nil:
-		case errors.As(err, &outage):
+		if err := s.poll(run); err != nil && run.Err() == nil {
+			if outage := (feedError{}); !errors.As(err, &outage) {
+				fatal = err
+				break
+			}
 			s.feedFailures++
-			delay = backoff(s.feedFailures, s.resilience.RetryBase, s.resilience.RetryMax)
-		default:
-			fatal = err
-		}
-		if fatal != nil {
-			break
+			s.feedRetryAt = s.now().Add(backoff(s.feedFailures, s.resilience.RetryBase, s.resilience.RetryMax))
 		}
 		if err := s.persist(ctx); err != nil {
 			fatal = err
 			break
 		}
-		wait(run, delay)
+		wait(run, pollInterval)
 		if run.Err() != nil {
 			break
 		}
