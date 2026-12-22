@@ -54,13 +54,23 @@ func VerifyTruncation(ctx context.Context, marketPath, path string, n int) (chec
 	}
 	defer m.db.Close()
 	spans := memberSpans(members)
-	btc, err := readSpans(ctx, m, btcSymbol, withWarmup(spans[btcSymbol]))
+	// Discovery signals need nothing from the embargo or the holdout.
+	discovery := func(symbol string) []span {
+		var out []span
+		for _, s := range withWarmup(spans[symbol]) {
+			if s.from < embargoStartMS {
+				out = append(out, span{s.from, min(s.to, embargoStartMS)})
+			}
+		}
+		return out
+	}
+	btc, err := readSpans(ctx, m, btcSymbol, discovery(btcSymbol))
 	if err != nil {
 		return 0, nil, err
 	}
 	for group := range chunksBy(sample, func(s storedSignal) string { return s.Symbol }) {
 		symbol := group[0].Symbol
-		wide, bars := withWarmup(spans[symbol]), btc
+		wide, bars := discovery(symbol), btc
 		if symbol != btcSymbol {
 			if bars, err = readSpans(ctx, m, symbol, wide); err != nil {
 				return 0, nil, err
@@ -245,7 +255,10 @@ func reviewChart(ctx context.Context, m *market, s Signal) (string, error) {
 	}
 	var bars []Bar
 	k := bucket{step: step}
-	for _, b := range m5 {
+	for i, b := range m5 {
+		if i > 0 && b.OpenMS != m5[i-1].CloseMS {
+			k = bucket{step: step}
+		}
 		if bar, ok := k.add(b); ok {
 			bars = append(bars, bar)
 		}
@@ -291,6 +304,7 @@ func drawChart(s Signal, e evidence, bars []Bar, step int64) string {
 		byOpen[bar.OpenMS] = bar
 	}
 	side := slices.Index(sideNames[:], s.Side)
+	gapLabel := func() {}
 	if gap, ok := byOpen[e.FVGMS]; ok {
 		if before, ok := byOpen[e.FVGMS-2*step]; ok {
 			a, c := y(gap.Low), y(before.High)
@@ -298,7 +312,9 @@ func drawChart(s Signal, e evidence, bars []Bar, step int64) string {
 				a, c = y(before.Low), y(gap.High)
 			}
 			p(`<rect x="%.1f" y="%.1f" width="%.1f" height="%.1f" fill="%s" fill-opacity="0.18"/>`, x(e.FVGMS-2*step), min(a, c), x(s.DecisionMS)-x(e.FVGMS-2*step), max(max(a, c)-min(a, c), 1), blue)
-			p(`<text x="%.1f" y="%.1f" text-anchor="end" fill="%s">FVG</text>`, x(e.FVGMS-2*step)-4, (a+c)/2+4, ink)
+			gapLabel = func() {
+				p(`<text x="%.1f" y="%.1f" text-anchor="end" fill="%s" stroke="#ffffff" stroke-width="4" paint-order="stroke">FVG</text>`, x(e.FVGMS-2*step)-4, (a+c)/2+4, ink)
+			}
 		}
 	}
 	for _, bar := range bars {
@@ -310,6 +326,7 @@ func drawChart(s Signal, e evidence, bars []Bar, step int64) string {
 		p(`<rect x="%.1f" y="%.1f" width="%.1f" height="%.1f" fill="%s" stroke="%s"/>`, x(bar.OpenMS)+slot*0.15, y(max(bar.Open, bar.Close)), slot*0.7,
 			max(y(min(bar.Open, bar.Close))-y(max(bar.Open, bar.Close)), 1), fill, muted)
 	}
+	gapLabel()
 	// extreme is the price that a swing or sweep on the given side is about.
 	extreme := func(bar Bar, side int) int64 {
 		if side == long {
@@ -326,7 +343,11 @@ func drawChart(s Signal, e evidence, bars []Bar, step int64) string {
 			}
 		}
 		if len(prices) < len(times) || len(times) == 0 {
-			p(`<text x="%.0f" y="%.0f" fill="%s">%s starts before this chart</text>`, left, top-4, muted, label)
+			note := left
+			if label != "pool" {
+				note += 200
+			}
+			p(`<text x="%.0f" y="%.0f" fill="%s">%s starts before this chart</text>`, note, top-4, muted, label)
 			return
 		}
 		at := slices.Min(prices)
@@ -349,11 +370,15 @@ func drawChart(s Signal, e evidence, bars []Bar, step int64) string {
 	if e.Target == "equal_pool" {
 		pool(e.TargetMS, 1-side, s.DecisionMS, "target pool")
 	}
+	targetName := "target"
+	if e.Target == "previous_day" {
+		targetName = "prev. day target"
+	}
 	labels := []struct {
 		name   string
 		value  int64
 		colour string
-	}{{"target", s.Target, green}, {"entry", s.Entry, blue}, {"stop", s.Stop, red}}
+	}{{targetName, s.Target, green}, {"entry", s.Entry, blue}, {"stop", s.Stop, red}}
 	slices.SortFunc(labels, func(a, b struct {
 		name   string
 		value  int64
