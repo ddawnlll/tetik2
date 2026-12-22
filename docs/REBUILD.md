@@ -55,6 +55,10 @@ The offline lab harness lives in `internal/lab` with the `lab stage-b` command. 
 
 `lab episodes plan` ranks the universe from `1d` candles before each quarter, runs the detectors, and writes every signal, its conditions and the 72 candidates to a new SQLite file in one transaction. It fails when a needed month is missing. `lab episodes digest` prints one SHA-256 of the content and `lab episodes counts` writes `docs/lab/004-counts.md`. None of them computes a fill or a profit.
 
+## Paper daily loss limit
+
+The 12% policy loss limit in paper mode compares the result since 00:00 UTC, PnL minus fees, with the balance (`RealizedDay` in the paper checkpoint). It used to compare the lifetime PnL without fees. A checkpoint written before this change starts the current day at zero.
+
 ## Next coding task
 
 Finish G00 source inventory, record goldens from Rust, and add Clock/serialization + config parsing as independent tested Go packages. Do not start exchange order submission before the guard and demo safety review.
