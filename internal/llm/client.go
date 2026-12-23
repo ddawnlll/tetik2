@@ -4,6 +4,8 @@ package llm
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -72,6 +74,7 @@ var ErrUnusableReply = errors.New("unusable model reply")
 // Client bounds concurrent requests and shares HTTP connections across wakes.
 type Client struct {
 	endpoint, keyEnv string
+	session          string
 	http             *http.Client
 	permits          chan struct{}
 }
@@ -85,8 +88,12 @@ func New(baseURL, keyEnv string, timeout time.Duration, parallel int) (*Client, 
 	if timeout <= 0 || parallel < 1 || parallel > 128 || keyEnv == "" {
 		return nil, errors.New("invalid model client limits")
 	}
+	var session [16]byte
+	if _, err := rand.Read(session[:]); err != nil {
+		return nil, errors.New("invalid model client session")
+	}
 	u.Path = strings.TrimRight(u.Path, "/") + "/chat/completions"
-	return &Client{endpoint: u.String(), keyEnv: keyEnv, http: &http.Client{Timeout: timeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, permits: make(chan struct{}, parallel)}, nil
+	return &Client{endpoint: u.String(), keyEnv: keyEnv, session: hex.EncodeToString(session[:]), http: &http.Client{Timeout: timeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, permits: make(chan struct{}, parallel)}, nil
 }
 
 // Complete returns one validated assistant message. Only explicit throttling or
@@ -118,6 +125,8 @@ func (c *Client) Complete(ctx context.Context, req Request) (Reply, error) {
 		}
 		request.Header.Set("Authorization", "Bearer "+key)
 		request.Header.Set("Content-Type", "application/json")
+		request.Header.Set("User-Agent", "tetik-llm/0.1")
+		request.Header.Set("x-opencode-session", c.session)
 		resp, err := c.http.Do(request)
 		if err != nil {
 			if ctx.Err() != nil {
