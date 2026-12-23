@@ -16,8 +16,11 @@ func TestLoadGuardRuntimeFromShippedConfig(t *testing.T) {
 	if grc.Fees != config.DefaultFees() {
 		t.Fatalf("fees = %+v, want %+v", grc.Fees, config.DefaultFees())
 	}
-	if grc.Condition != config.DefaultConditionConfig() {
-		t.Fatalf("condition = %+v, want %+v", grc.Condition, config.DefaultConditionConfig())
+	condition := config.DefaultConditionConfig()
+	condition.SleepOptional = true
+	condition.LosingStreakCooldown = 24 * time.Hour
+	if grc.Condition != condition {
+		t.Fatalf("condition = %+v, want %+v", grc.Condition, condition)
 	}
 	if grc.Tilt != config.DefaultTiltConfig() {
 		t.Fatalf("tilt = %+v, want %+v", grc.Tilt, config.DefaultTiltConfig())
@@ -70,6 +73,9 @@ revenge_window = "20m"
 		{"bad_scorecard_eq_medium", "[condition]\nmedium_scorecard_below = 4\nbad_scorecard_below = 4\n"},
 		{"bad_scorecard_gt_medium", "[condition]\nmedium_scorecard_below = 3\nbad_scorecard_below = 5\n"},
 		{"zero_bad_consecutive_losses", "[condition]\nbad_consecutive_losses = 0\n"},
+		{"negative_losing_streak_cooldown", "[condition]\nlosing_streak_cooldown = \"-1h\"\n"},
+		{"bad_losing_streak_cooldown", "[condition]\nlosing_streak_cooldown = \"24\"\n"},
+		{"bad_require_sleep", "[condition]\nrequire_sleep = \"no\"\n"},
 		{"zero_cooldown_after_stops", "[tilt]\ncooldown_after_stops = 0\n"},
 		{"zero_cooldown", "[tilt]\ncooldown = \"0s\"\n"},
 		{"negative_cooldown", "[tilt]\ncooldown = \"-5m\"\n"},
@@ -80,6 +86,28 @@ revenge_window = "20m"
 		t.Run(tc.name, func(t *testing.T) {
 			if _, err := config.ParseGuardRuntime([]byte(tc.toml)); err == nil {
 				t.Fatalf("expected error for %s", tc.name)
+			}
+		})
+	}
+}
+
+func TestParseConditionPolicyKeys(t *testing.T) {
+	for _, tc := range []struct {
+		name, toml    string
+		sleepOptional bool
+		cooldown      time.Duration
+	}{
+		{"absent", "[condition]\nbad_consecutive_losses = 3\n", false, 0},
+		{"both_set", "[condition]\nrequire_sleep = false\nlosing_streak_cooldown = \"24h\"\n", true, 24 * time.Hour},
+		{"sleep_required", "[condition]\nrequire_sleep = true\nlosing_streak_cooldown = \"0s\"\n", false, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := config.ParseGuardRuntime([]byte(tc.toml))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Condition.SleepOptional != tc.sleepOptional || got.Condition.LosingStreakCooldown != tc.cooldown {
+				t.Fatalf("condition = %+v", got.Condition)
 			}
 		})
 	}

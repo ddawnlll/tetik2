@@ -42,6 +42,8 @@ bad_sleep_minutes = 240            # below this the score drops to bad
 medium_scorecard_below = 5         # fewer passes than this means medium
 bad_scorecard_below = 3            # fewer passes than this means bad
 bad_consecutive_losses = 3         # this losing streak means bad
+require_sleep = false              # sleep is not scored for the agent (docs/adr/0013); absent means true
+losing_streak_cooldown = "24h"     # the streak lock ends this long after the newest loss; absent means never
 
 [tilt]
 cooldown_after_stops = 2           # consecutive stops that force a cooldown

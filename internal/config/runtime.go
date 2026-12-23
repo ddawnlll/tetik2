@@ -52,11 +52,13 @@ type rawGuardRuntimeFile struct {
 		TakerBPS *int64 `toml:"taker_bps"`
 	} `toml:"fees"`
 	Condition *struct {
-		MediumSleepMinutes   *int64 `toml:"medium_sleep_minutes"`
-		BadSleepMinutes      *int64 `toml:"bad_sleep_minutes"`
-		MediumScorecardBelow *int64 `toml:"medium_scorecard_below"`
-		BadScorecardBelow    *int64 `toml:"bad_scorecard_below"`
-		BadConsecutiveLosses *int64 `toml:"bad_consecutive_losses"`
+		MediumSleepMinutes   *int64  `toml:"medium_sleep_minutes"`
+		BadSleepMinutes      *int64  `toml:"bad_sleep_minutes"`
+		MediumScorecardBelow *int64  `toml:"medium_scorecard_below"`
+		BadScorecardBelow    *int64  `toml:"bad_scorecard_below"`
+		BadConsecutiveLosses *int64  `toml:"bad_consecutive_losses"`
+		RequireSleep         *bool   `toml:"require_sleep"`
+		LosingStreakCooldown *string `toml:"losing_streak_cooldown"`
 	} `toml:"condition"`
 	Tilt *struct {
 		CooldownAfterStops *int64  `toml:"cooldown_after_stops"`
@@ -130,6 +132,16 @@ func ParseGuardRuntime(data []byte) (GuardRuntimeConfig, error) {
 				return GuardRuntimeConfig{}, errors.New("condition.bad_consecutive_losses out of range")
 			}
 			out.Condition.BadConsecutiveLosses = uint32(*raw.Condition.BadConsecutiveLosses)
+		}
+		if raw.Condition.RequireSleep != nil {
+			out.Condition.SleepOptional = !*raw.Condition.RequireSleep
+		}
+		if raw.Condition.LosingStreakCooldown != nil {
+			d, err := time.ParseDuration(*raw.Condition.LosingStreakCooldown)
+			if err != nil || d < 0 {
+				return GuardRuntimeConfig{}, errors.New("condition.losing_streak_cooldown must be a duration of zero or more")
+			}
+			out.Condition.LosingStreakCooldown = d
 		}
 	}
 	if out.Condition.BadSleepMinutes >= out.Condition.MediumSleepMinutes {

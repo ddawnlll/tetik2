@@ -24,10 +24,59 @@ func TestOfflineChecks(t *testing.T) {
 	}
 }
 
+// legacyConditionConfig copies the shipped config without the two keys of ADR
+// 0013, so the reference sleep rules stay covered.
+func legacyConditionConfig(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.CopyFS(dir, os.DirFS("../../config")); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "tetik.toml")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var kept []string
+	removed := 0
+	for _, line := range strings.Split(string(data), "\n") {
+		if strings.HasPrefix(line, "require_sleep") || strings.HasPrefix(line, "losing_streak_cooldown") {
+			removed++
+			continue
+		}
+		kept = append(kept, line)
+	}
+	if removed != 2 {
+		t.Fatalf("removed %d condition keys, want 2", removed)
+	}
+	if err := os.WriteFile(path, []byte(strings.Join(kept, "\n")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
 func TestDoctorConditionStatus(t *testing.T) {
 	now := time.Now().UTC()
 	endMS := now.UnixMilli() - 60_000
 	startMS := endMS - 300*60_000
+	legacy := legacyConditionConfig(t)
+
+	t.Run("shipped_config_without_sleep", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "nosleep.sqlite")
+		db, err := ledger.Open(t.Context(), path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		db.Close()
+
+		var buf bytes.Buffer
+		if err := Run(t.Context(), "doctor", []string{"--config-only", "--config-dir", "../../config", "--ledger", path}, &buf); err != nil {
+			t.Fatalf("doctor: %v", err)
+		}
+		if got := buf.String(); !strings.Contains(got, "condition: good reasons=[sleep_not_required,scorecard_not_measured] next_entry_min=0") {
+			t.Fatalf("unexpected doctor output:\n%s", got)
+		}
+	})
 
 	t.Run("good_with_sleep", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "sleep.sqlite")
@@ -41,7 +90,7 @@ func TestDoctorConditionStatus(t *testing.T) {
 		db.Close()
 
 		var buf bytes.Buffer
-		if err := Run(t.Context(), "doctor", []string{"--config-only", "--config-dir", "../../config", "--ledger", path}, &buf); err != nil {
+		if err := Run(t.Context(), "doctor", []string{"--config-only", "--config-dir", legacy, "--ledger", path}, &buf); err != nil {
 			t.Fatalf("doctor: %v", err)
 		}
 		got := buf.String()
@@ -59,7 +108,7 @@ func TestDoctorConditionStatus(t *testing.T) {
 		db.Close()
 
 		var buf bytes.Buffer
-		if err := Run(t.Context(), "doctor", []string{"--config-only", "--config-dir", "../../config", "--ledger", path}, &buf); err != nil {
+		if err := Run(t.Context(), "doctor", []string{"--config-only", "--config-dir", legacy, "--ledger", path}, &buf); err != nil {
 			t.Fatalf("doctor: %v", err)
 		}
 		got := buf.String()
@@ -84,7 +133,7 @@ func TestDoctorConditionStatus(t *testing.T) {
 		db.Close()
 
 		var buf bytes.Buffer
-		if err := Run(t.Context(), "doctor", []string{"--config-only", "--config-dir", "../../config", "--ledger", path}, &buf); err != nil {
+		if err := Run(t.Context(), "doctor", []string{"--config-only", "--config-dir", legacy, "--ledger", path}, &buf); err != nil {
 			t.Fatalf("doctor: %v", err)
 		}
 		got := buf.String()
