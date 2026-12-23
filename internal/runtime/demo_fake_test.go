@@ -201,6 +201,12 @@ func (f *fakeDemo) serve(w http.ResponseWriter, r *http.Request) {
 		reply(rows)
 		return
 	}
+	// Programs that look for new local servers ask for "/". The demo client
+	// never does, and these requests must not count as demo exchange requests.
+	if r.URL.Path == "/" {
+		http.NotFound(w, r)
+		return
+	}
 	if r.Header.Get("X-MBX-APIKEY") != "fixture" || q.Get("signature") == "" {
 		f.t.Errorf("unsigned or unknown request %s", r.URL.Path)
 		w.WriteHeader(http.StatusUnauthorized)
