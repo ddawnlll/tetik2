@@ -655,9 +655,10 @@ func (d *DemoExecution) closeUncovered(ctx context.Context, r DemoRecovery) erro
 	return err
 }
 
-// stopLots returns the size of the largest stop that was confirmed for a trade.
+// stopLots returns the size of the largest stop that was confirmed for a trade
+// since its position was last flat. An older stop is used up.
 func (j *entryJournal) stopLots(ctx context.Context, id string) (int64, error) {
-	rows, err := j.db.QueryContext(ctx, `SELECT detail FROM demo_step WHERE intent_id=? AND kind='stop_confirmed'`, id)
+	rows, err := j.db.QueryContext(ctx, `SELECT detail FROM demo_step WHERE intent_id=?1 AND kind='stop_confirmed' AND seq>(SELECT coalesce(max(seq),0) FROM demo_step WHERE intent_id=?1 AND kind='flat')`, id)
 	if err != nil {
 		return 0, err
 	}
@@ -797,6 +798,7 @@ func (d *DemoExecution) reconcileFills(ctx context.Context, r DemoRecovery, sett
 	if initial == cursor && !settle {
 		return cursor, nil
 	}
+	flat := lots == 0 // the stops so far are used up; a later fill needs its own
 	tx, err := d.journal.db.BeginTx(ctx, nil)
 	if err != nil {
 		return initial, err
@@ -819,12 +821,19 @@ func (d *DemoExecution) reconcileFills(ctx context.Context, r DemoRecovery, sett
 			return initial, err
 		}
 		entryLots = 0
+	} else if flat {
+		if err := step(ctx, tx, d.now().UnixMilli(), r.ID, "flat", ""); err != nil {
+			return initial, err
+		}
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE demo_cursor SET id=?,lots=?,entry_lots=? WHERE slot=1`, cursor, lots, entryLots); err != nil {
 		return initial, err
 	}
 	if err := tx.Commit(); err != nil {
 		return initial, err
+	}
+	if flat {
+		d.covered, d.seen = 0, true
 	}
 	return cursor, nil
 }

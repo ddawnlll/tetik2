@@ -485,6 +485,42 @@ func TestDemoEntryPartlyClosed(t *testing.T) {
 	r.flat()
 }
 
+// TestDemoEntryFillsAgainAfterStop: the stop of the first lot is used up when the
+// rest of the entry fills, so all of the rest must be closed in an outage.
+func TestDemoEntryFillsAgainAfterStop(t *testing.T) {
+	for _, restart := range []bool{false, true} {
+		t.Run(map[bool]string{false: "same process", true: "after a restart"}[restart], func(t *testing.T) {
+			r := newDemoRig(t)
+			r.x.fill, r.x.keepEntry, r.limit = 1, true, 500*time.Millisecond
+			id := demoClientID("one")
+			ctx, stop := context.WithCancel(t.Context())
+			defer stop()
+			wait := r.start(ctx, "one", demoOrder())
+			r.until("a stop for one lot", r.stopFor(1))
+			time.Sleep(500 * time.Millisecond)
+			r.x.with(r.x.trigger)
+			time.Sleep(time.Second) // the checkpoint now shows the closed lot
+			outage := func() { r.x.fillEntry(id, 3); r.x.positionOut = true }
+			if restart {
+				stop()
+				if err := wait(); err == nil {
+					t.Fatal("no error for a stopped trade")
+				}
+				r.x.with(outage)
+				wait = r.start(t.Context(), "two", nil)
+			} else {
+				r.x.with(outage)
+			}
+			r.until("a close of all three lots", func() bool { return r.x.lots == 0 && r.x.positionOut })
+			r.x.with(func() { r.x.positionOut, r.x.keepEntry = false, false })
+			if err := wait(); err == nil {
+				t.Fatal("an emergency close reported success")
+			}
+			r.flat()
+		})
+	}
+}
+
 // TestDemoEntryStopShownLate: both confirmations of the stop miss it and the last
 // check shows it. An outage right after that must not lead to a close.
 func TestDemoEntryStopShownLate(t *testing.T) {
