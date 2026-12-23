@@ -17,6 +17,8 @@ The owner decided on 2026-12-23:
    commands.
 3. **Demo account:** a new account with no BTCUSDT trades.
 4. **Rejected order:** it stays blocked until the owner clears it with a command.
+5. **Amounts below one micro-USDT:** round them against the account, do not refuse
+   them (owner, 2026-12-23). This applies to `internal/binance/guard_source.go`.
 
 Part 2 starts after #12, #13, #14 and #20 are merged. Agents send nothing to Binance.
 The rest of this record is the comparison on which the decision was based.
@@ -198,8 +200,9 @@ the invented market data, or the tables that PR #9 adds to the main ledger.
 | `README.md`, `docs/cutover.md`, `docs/REBUILD.md` | Describe the result |
 
 **Added on 2026-12-23, during part 2:** `internal/binance/account.go` (rounds the available
-balance down to whole micro-USDT), `internal/binance/fills.go` (eight decimals) and the
-credential names in `internal/binance/guard_source_test.go`.
+balance down to whole micro-USDT), `internal/binance/fills.go` (eight decimals),
+`internal/binance/guard_source.go` (rounds wallet, unrealized profit and income against
+the account) and the credential names in `internal/binance/guard_source_test.go`.
 
 **Delete:** nothing on `main`, because path B was never merged. Close PR #9 unmerged.
 Its `internal/demoloop/`, `scripts/demo-rehearsal.sh`, `STATUS.md` and `DECISIONS.md` do

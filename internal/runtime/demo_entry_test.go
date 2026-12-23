@@ -212,6 +212,34 @@ func TestDemoEntryFullFill(t *testing.T) {
 	})
 }
 
+// TestDemoEntryAcceptsSubMicroRestAfterATrade: the first trade leaves an
+// eight-decimal wallet and income. The next entry through the guard must accept
+// the rounded amounts instead of refusing them.
+func TestDemoEntryAcceptsSubMicroRestAfterATrade(t *testing.T) {
+	r := newDemoRig(t)
+	for _, trade := range []string{"one", "two"} {
+		r.x.with(func() { r.x.fill = 4 })
+		wait := r.start(t.Context(), trade, demoOrder())
+		r.until("a stop for four lots", r.stopFor(4))
+		r.x.with(r.x.trigger)
+		if err := wait(); err != nil {
+			t.Fatal(err)
+		}
+		r.flat()
+		if reason := r.haltReason(); reason != "" {
+			t.Fatal(reason)
+		}
+	}
+	r.x.with(func() {
+		if len(r.x.incomeRows) == 0 || r.x.wallet == "2000" {
+			t.Fatalf("the first trade left no eight-decimal wallet or income: %q %+v", r.x.wallet, r.x.incomeRows)
+		}
+	})
+	if n := r.entries(); n != 2 {
+		t.Fatalf("%d entries, want 2", n)
+	}
+}
+
 func TestDemoEntryPartialFill(t *testing.T) {
 	r := newDemoRig(t)
 	r.x.fill = 1

@@ -51,8 +51,8 @@ func (d *Demo) readRiskAccount(ctx context.Context) (guard.RecoveryAccount, guar
 			continue
 		}
 		var e1, e2 error
-		bal.Wallet, e1 = fixed.Parse(a.Wallet, 6)
-		bal.Unrealized, e2 = fixed.Parse(a.Unrealized, 6)
+		bal.Wallet, e1 = microUSDT(a.Wallet, false)
+		bal.Unrealized, e2 = microUSDT(a.Unrealized, false)
 		if e1 != nil || e2 != nil || bal.Wallet < 0 || a.Updated == nil || *a.Updated < 0 {
 			return account, bal, errors.New("invalid exact USDT risk balance")
 		}
@@ -130,7 +130,7 @@ func (d *Demo) History(ctx context.Context, start, end time.Time) (guard.History
 	}
 	seen := make(map[incomeKey]bool)
 	if err := scanRiskPages(ctx, d, "/fapi/v1/income", start.UnixMilli(), end.UnixMilli(), func(row riskIncome, lo, hi int64) error {
-		amount, err := fixed.Parse(row.Amount, 6)
+		amount, err := microUSDT(row.Amount, false)
 		if err != nil || row.Kind == "" || row.Asset == "" || row.ID == nil || row.Time < lo || row.Time > hi || row.Asset != "USDT" && amount != 0 {
 			return errors.New("invalid or unsupported demo income evidence")
 		}
