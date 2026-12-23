@@ -80,6 +80,7 @@ One path opens a demo position: `runtime.demoEntry` calls `execution.Executor`, 
 - An order that the exchange does not know stays blocked. `core --demo-clear` is for the owner: it clears the halt, and drops such an order by name after one minute on a flat and empty account.
 - All demo commands use `var/demo` and only `TETIK_DEMO_API_KEY` and `TETIK_DEMO_API_SECRET`. Every request checks the host first.
 - `[demo] poll_ms` is 1000, not the 500 proposed in the ADR: one cycle reads five endpoints, and together with the watchdog 500 ms would come close to the request limit.
+- After every complete and successful supervision cycle it renews `var/heartbeat`. No timer does this, so a stuck or failing process looks dead. `watchdog --demo` then cancels the resting `ent-*` orders after 30 seconds and keeps the stops. Start the watchdog first, with the same file.
 - Everything was tested on a local fake exchange only. Nothing was sent to Binance.
 
 ## Next coding task

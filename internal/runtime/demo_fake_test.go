@@ -35,6 +35,8 @@ type fakeDemo struct {
 	hideStop    bool // the stop is acknowledged, but it is in no list
 	hideFill    int  // position readings that still show a flat account
 	accountDown bool
+	hang        chan struct{} // every signed request waits until it is closed
+	onEntry     func()
 	otherOrders bool // an open order in another symbol
 	bid, ask    int64
 	quoteAge    time.Duration
@@ -129,6 +131,15 @@ func (o *fakeOrder) wire() map[string]any {
 
 func (f *fakeDemo) serve(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
+	if hang := f.hang; hang != nil {
+		f.mu.Unlock()
+		select {
+		case <-hang:
+		case <-r.Context().Done():
+			return
+		}
+		f.mu.Lock()
+	}
 	defer f.mu.Unlock()
 	q := r.URL.Query()
 	now := time.Now()
@@ -242,6 +253,9 @@ func (f *fakeDemo) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		if q.Get("timeInForce") != "GTX" {
 			f.t.Error("an entry that is not post-only")
+		}
+		if f.onEntry != nil {
+			f.onEntry()
 		}
 		if f.rejectEntry {
 			refuse(-5022)

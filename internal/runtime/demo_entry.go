@@ -42,17 +42,18 @@ type demoEntry struct {
 	now     func() time.Time
 	confirm func(context.Context, string) (bool, error)
 	out     io.Writer
+	beat    string // heartbeat file for the watchdog
 
 	brakeBaseline int64
 	brakeReady    bool
 }
 
-func newDemoEntry(x *binance.DemoExecution, db *ledger.DB, g cfg.GuardRuntimeConfig, d cfg.Demo, now func() time.Time, confirm func(context.Context, string) (bool, error), out io.Writer) (*demoEntry, error) {
+func newDemoEntry(x *binance.DemoExecution, db *ledger.DB, g cfg.GuardRuntimeConfig, d cfg.Demo, beat string, now func() time.Time, confirm func(context.Context, string) (bool, error), out io.Writer) (*demoEntry, error) {
 	base, err := x.Endpoint()
 	if err != nil {
 		return nil, err
 	}
-	e := &demoEntry{x: x, db: db, guard: g, demo: d, now: now, confirm: confirm, out: out, flight: &guard.Preflight{}}
+	e := &demoEntry{x: x, db: db, guard: g, demo: d, beat: beat, now: now, confirm: confirm, out: out, flight: &guard.Preflight{}}
 	e.feed = publicFeed{base: base, http: &http.Client{Timeout: 2 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 	e.gate = guard.New(db.SQL(), x, now).EnableConditionGate(g.Condition, g.Tilt)
 	e.exec, err = execution.New(x, e, e.gate, e.flight, now)
@@ -162,6 +163,19 @@ func (e *demoEntry) preflight(ctx context.Context, o guard.Order) (uint64, error
 	return state.Version, nil
 }
 
+// cycle runs one supervision cycle and then, only if it was complete and
+// successful, renews the heartbeat. No timer writes it, because a stuck core
+// would then look alive. Without a heartbeat the watchdog cancels the entry.
+func (e *demoEntry) cycle(ctx context.Context, stopEntry bool) (binance.DemoRecovery, error) {
+	r, err := e.x.Supervise(ctx, stopEntry)
+	if err == nil {
+		if beatErr := writeHeartbeat(e.beat); beatErr != nil {
+			e.report("heartbeat", beatErr)
+		}
+	}
+	return r, err
+}
+
 // enter asks the owner when required, then checks everything again: the answer
 // may take minutes. No lock is held while it waits.
 func (e *demoEntry) enter(ctx context.Context, id string, o guard.Order) error {
@@ -177,6 +191,10 @@ func (e *demoEntry) enter(ctx context.Context, id string, o guard.Order) error {
 		ok, err := e.confirm(ctx, fmt.Sprintf("demo trade %d of the first %d: %s, order %s", len(done)+1, e.demo.ConfirmFirst, describe(o), id))
 		if err != nil || !ok {
 			return errors.Join(err, errors.New("entry not confirmed by the owner"))
+		}
+		// The heartbeat is as old as the answer. The entry needs a fresh one.
+		if r, err := e.cycle(ctx, true); err != nil || r.ID != "" {
+			return errors.Join(err, errors.New("the demo account changed while the owner was asked"))
 		}
 		if version, err = e.preflight(ctx, o); err != nil {
 			return err
@@ -215,7 +233,7 @@ func (e *demoEntry) supervise(ctx context.Context, deadline time.Time) error {
 			e.report("halt", errors.Join(err, e.exec.Halt(step, err.Error())))
 		}
 		late := !e.now().Before(deadline)
-		r, err := e.x.Supervise(step, stopping || halted || late)
+		r, err := e.cycle(step, stopping || halted || late)
 		// An order that the exchange never confirms ends the wait only when a new
 		// reading proves an empty account.
 		unknown := err != nil && late && r.ID != "" && r.Entry.ExchangeID == 0
@@ -286,7 +304,7 @@ func (e *demoEntry) record(ctx context.Context) error {
 // run finishes an earlier trade if there is one. Otherwise it enters the given
 // order and supervises it until the account is flat again.
 func (e *demoEntry) run(ctx context.Context, id string, order *guard.Order) error {
-	earlier, err := e.x.Supervise(ctx, true)
+	earlier, err := e.cycle(ctx, true)
 	if err != nil || earlier.ID != "" {
 		if err != nil {
 			e.report("recovery", err)
@@ -356,6 +374,7 @@ func runDemoEntry(ctx context.Context, args []string, in io.Reader, out io.Write
 	flags.SetOutput(out)
 	dir := flags.String("dir", demoDir, "demo state directory, the same for every demo command")
 	config := flags.String("config-dir", "config", "configuration directory")
+	beat := flags.String("heartbeat", heartbeatFile, "file that shows the watchdog a working supervision; use the same path there")
 	trade := flags.String("trade-id", "", "name of the trade; a repeated name is refused")
 	side := flags.String("side", "", "buy or sell")
 	lots := flags.Int64("lots", 0, "quantity in 0.001 BTC")
@@ -397,7 +416,10 @@ func runDemoEntry(ctx context.Context, args []string, in io.Reader, out io.Write
 		return err
 	}
 	defer db.Close()
-	e, err := newDemoEntry(x, db, guards, settings, time.Now, askOwner(in, out), out)
+	if err := os.MkdirAll(filepath.Dir(*beat), 0700); err != nil {
+		return err
+	}
+	e, err := newDemoEntry(x, db, guards, settings, *beat, time.Now, askOwner(in, out), out)
 	if err != nil {
 		return err
 	}
