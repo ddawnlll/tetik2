@@ -748,6 +748,7 @@ func (d *DemoExecution) reconcileFills(ctx context.Context, r DemoRecovery, sett
 	}
 	var fills []DemoFill
 	reductions := make(map[int64]int64)
+	wasFlat := false // the stops so far are used up; a later fill needs its own
 	done := false
 	for range 4 {
 		page, more, err := d.FillsAfter(ctx, cursor, 250)
@@ -784,6 +785,7 @@ func (d *DemoExecution) reconcileFills(ctx context.Context, r DemoRecovery, sett
 				}
 			}
 			lots += fill.Side * fill.Lots
+			wasFlat = wasFlat || lots == 0
 			cursor = fill.ID
 			fills = append(fills, fill)
 		}
@@ -798,7 +800,6 @@ func (d *DemoExecution) reconcileFills(ctx context.Context, r DemoRecovery, sett
 	if initial == cursor && !settle {
 		return cursor, nil
 	}
-	flat := lots == 0 // the stops so far are used up; a later fill needs its own
 	tx, err := d.journal.db.BeginTx(ctx, nil)
 	if err != nil {
 		return initial, err
@@ -821,7 +822,7 @@ func (d *DemoExecution) reconcileFills(ctx context.Context, r DemoRecovery, sett
 			return initial, err
 		}
 		entryLots = 0
-	} else if flat {
+	} else if wasFlat {
 		if err := step(ctx, tx, d.now().UnixMilli(), r.ID, "flat", ""); err != nil {
 			return initial, err
 		}
@@ -832,7 +833,7 @@ func (d *DemoExecution) reconcileFills(ctx context.Context, r DemoRecovery, sett
 	if err := tx.Commit(); err != nil {
 		return initial, err
 	}
-	if flat {
+	if lots == 0 {
 		d.covered, d.seen = 0, true
 	}
 	return cursor, nil

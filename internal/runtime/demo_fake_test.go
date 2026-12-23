@@ -35,8 +35,9 @@ type fakeDemo struct {
 	hideStop    bool // the stop is acknowledged, but it is in no list
 	hideFill    int  // position readings that still show a flat account
 	accountDown bool
-	onQuote     func()        // runs before each quote
-	keepEntry   bool          // every cancel of the entry fails
+	onQuote     func() // runs before each quote
+	keepEntry   bool   // every cancel of the entry fails
+	rejectClose bool
 	positionOut bool          // only the position reading fails
 	hideReads   int           // trigger lists that miss the stop
 	outOnShow   bool          // the position reading fails once the stop was shown
@@ -260,7 +261,7 @@ func (f *fakeDemo) serve(w http.ResponseWriter, r *http.Request) {
 			if q.Get("reduceOnly") != "true" {
 				f.t.Error("a market order that is not reduce-only")
 			}
-			if f.lots == 0 || (f.lots > 0) != (q.Get("side") == "SELL") {
+			if f.rejectClose || f.lots == 0 || (f.lots > 0) != (q.Get("side") == "SELL") {
 				refuse(-2022)
 				return
 			}
