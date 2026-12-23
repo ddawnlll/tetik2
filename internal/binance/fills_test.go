@@ -46,3 +46,18 @@ func TestDemoFillsAfterRejectsNonadvancingPage(t *testing.T) {
 		})
 	}
 }
+
+func TestMicroUSDTRoundsAgainstTheAccount(t *testing.T) {
+	for _, tc := range []struct {
+		text string
+		cost bool
+		want int64
+	}{{"0.05600008", true, 56001}, {"-0.05600008", true, -56000}, {"0.05600008", false, 56000}, {"-0.05600008", false, -56001}, {"0.01", true, 10000}, {"-0.00000001", false, -1}, {"0", false, 0}} {
+		if got, err := microUSDT(tc.text, tc.cost); err != nil || got != tc.want {
+			t.Errorf("%s cost %v: %d, %v; want %d", tc.text, tc.cost, got, err, tc.want)
+		}
+	}
+	if _, err := microUSDT("0.000000001", true); err == nil {
+		t.Error("nine decimals accepted")
+	}
+}

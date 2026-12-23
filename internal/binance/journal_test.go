@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -119,5 +120,22 @@ func TestDemoCursorDoesNotAdvanceOnPositionMismatch(t *testing.T) {
 	var fills, active int
 	if err := j.db.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM demo_fill),(SELECT COUNT(*) FROM demo_intent WHERE active=1)`).Scan(&fills, &active); err != nil || fills != 2 || active != 0 {
 		t.Fatalf("fills: %d; active: %d; err: %v", fills, active, err)
+	}
+}
+
+func TestOneDirectoryPerDemoAccount(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	first, other := filepath.Join(t.TempDir(), "demo"), t.TempDir()
+	for _, tc := range []struct {
+		dir, account string
+		ok           bool
+	}{{first, "a", true}, {first, "a", true}, {other, "a", false}, {other, "b", true}, {first, "b", false}, {"", "a", false}} {
+		if err := pinDirectory(tc.dir, tc.account); (err == nil) != tc.ok {
+			t.Errorf("%s in %q: %v", tc.account, tc.dir, err)
+		}
+	}
+	t.Chdir(filepath.Dir(first))
+	if err := pinDirectory("demo", "a"); err != nil {
+		t.Error("a relative name of the same directory is refused:", err)
 	}
 }

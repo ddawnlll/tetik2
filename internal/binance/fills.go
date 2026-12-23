@@ -21,6 +21,23 @@ type DemoFill struct {
 	Maker                           bool
 }
 
+// microUSDT reads an amount with up to eight decimals. It rounds to whole
+// micro-USDT against the account: a cost up, a result down.
+func microUSDT(text string, cost bool) (int64, error) {
+	n, err := fixed.Parse(text, 8)
+	if err != nil {
+		return 0, err
+	}
+	micro, rest := n/100, n%100
+	if cost && rest > 0 {
+		micro++
+	}
+	if !cost && rest < 0 {
+		micro--
+	}
+	return micro, nil
+}
+
 // FillsAfter returns at most one validated page. A full page is not evidence
 // that the exchange cursor has caught up. The caller owns durable checkpointing.
 func (d *Demo) FillsAfter(ctx context.Context, after int64, limit int) ([]DemoFill, bool, error) {
@@ -59,8 +76,8 @@ func (d *Demo) FillsAfter(ctx context.Context, after int64, limit int) ([]DemoFi
 		side := modelSide(r.Side)
 		q, e1 := fixed.Parse(r.Qty, 3)
 		price, e2 := fixed.Parse(r.Price, 1)
-		fee, e3 := fixed.Parse(r.Fee, 6)
-		pnl, e4 := fixed.Parse(r.Realized, 6)
+		fee, e3 := microUSDT(r.Fee, true)
+		pnl, e4 := microUSDT(r.Realized, false)
 		if side == 0 || q <= 0 || price <= 0 || e1 != nil || e2 != nil || e3 != nil || e4 != nil {
 			return nil, false, errors.New("invalid demo fill units")
 		}

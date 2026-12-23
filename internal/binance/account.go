@@ -39,7 +39,7 @@ func (d *DemoExecution) checkEntryAccount(ctx context.Context, o guard.Order) er
 			continue
 		}
 		var err error
-		funds, err = fixed.Parse(asset.Available, 6)
+		funds, err = microUSDT(asset.Available, false)
 		if err != nil || funds <= 0 {
 			return errors.New("demo entry requires exact positive available USDT")
 		}

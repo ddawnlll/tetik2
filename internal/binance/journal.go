@@ -2,6 +2,7 @@ package binance
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -33,7 +34,65 @@ func OpenDemoExecution(ctx context.Context, dir string, now func() time.Time) (*
 	if err != nil {
 		return nil, err
 	}
+	if err := pinDirectory(dir, d.binding()); err != nil {
+		return nil, err
+	}
 	return d.withJournal(ctx, dir)
+}
+
+func (d *Demo) binding() string { return signature("tetik:demo:BTCUSDT:"+d.key, d.secret) }
+
+// pinDirectory ties a demo account to the first journal directory that this user
+// opened for it. Another directory would hide a halt and a blocked order, and it
+// would allow a second writer.
+func pinDirectory(dir, binding string) error {
+	if dir == "" {
+		return errors.New("demo execution requires a journal directory")
+	}
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return err
+	}
+	path, err := filepath.Abs(dir)
+	if err == nil {
+		path, err = filepath.EvalSymlinks(path)
+	}
+	if err != nil {
+		return err
+	}
+	state := os.Getenv("XDG_STATE_HOME")
+	if !filepath.IsAbs(state) {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return err
+		}
+		state = filepath.Join(home, ".local", "state")
+	}
+	state = filepath.Join(state, "tetik")
+	if err := os.MkdirAll(state, 0700); err != nil {
+		return err
+	}
+	pin := filepath.Join(state, fmt.Sprintf("demo-%.16x", sha256.Sum256([]byte(binding))))
+	// Link is atomic and never replaces a pin, so it is complete or absent.
+	draft, err := os.CreateTemp(state, ".demo-pin-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(draft.Name())
+	_, err = draft.WriteString(path)
+	if err = errors.Join(err, draft.Sync(), draft.Close()); err != nil {
+		return err
+	}
+	if err := os.Link(draft.Name(), pin); err != nil && !errors.Is(err, os.ErrExist) {
+		return err
+	}
+	pinned, err := os.ReadFile(pin)
+	if err != nil {
+		return err
+	}
+	if string(pinned) != path {
+		return fmt.Errorf("this demo account belongs to the directory %s; run the command there or give it as --dir", pinned)
+	}
+	return nil
 }
 
 // WithJournal adds the entry journal of a loopback adapter, for offline tests.
@@ -45,7 +104,7 @@ func (d *Demo) WithJournal(ctx context.Context, dir string) (*DemoExecution, err
 }
 
 func (d *Demo) withJournal(ctx context.Context, dir string) (*DemoExecution, error) {
-	j, err := openEntryJournal(ctx, dir, signature("tetik:demo:BTCUSDT:"+d.key, d.secret))
+	j, err := openEntryJournal(ctx, dir, d.binding())
 	if err != nil {
 		return nil, err
 	}
@@ -222,6 +281,7 @@ func (d *DemoExecution) Halt(ctx context.Context, reason string) error {
 func (d *DemoExecution) PlaceTrigger(ctx context.Context, t protection.Trigger) error {
 	err := d.demoAdapter.PlaceTrigger(ctx, t)
 	if err == nil && t.Stop {
+		d.covered, d.seen = t.Lots, true
 		_ = d.note(ctx, "stop_confirmed", t.ID) // remembered in broken
 	}
 	return err
@@ -392,17 +452,21 @@ func (d *DemoExecution) ProtectRecovered(ctx context.Context) (DemoRecovery, err
 // trade is active. If the exchange evidence stays inconsistent, it halts and
 // protects what the account shows.
 func (d *DemoExecution) Supervise(ctx context.Context, stopEntry bool) (DemoRecovery, error) {
+	if err := ctx.Err(); err != nil {
+		return DemoRecovery{}, err
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.journal == nil {
 		return DemoRecovery{}, errors.New("demo recovery requires a durable journal")
 	}
-	r, err := d.recoverSteady(ctx)
-	if err != nil {
-		return d.protectUnknown(ctx, r, err)
-	}
-	bounded, cancel := context.WithTimeout(context.WithoutCancel(ctx), 12*time.Second)
+	// A cycle that has begun is finished. A stop signal is not bad evidence.
+	bounded, cancel := context.WithTimeout(context.WithoutCancel(ctx), 60*time.Second)
 	defer cancel()
+	r, err := d.recoverSteady(bounded)
+	if err != nil {
+		return d.protectUnknown(bounded, r, err)
+	}
 	var result error
 	if r.Entry.Resting && (stopEntry || r.Entry.FilledLots > 0) {
 		result = d.Cancel(bounded, r.ID)
@@ -420,8 +484,11 @@ func (d *DemoExecution) Supervise(ctx context.Context, stopEntry bool) (DemoReco
 	if p := r.Snapshot.Position; p.Lots != 0 {
 		stop := protection.StopFor(p, r.Original.Stop)
 		if !covered(r.Snapshot, stop, r.Original.Target) {
-			err := protection.Ensure(bounded, d, p, stop, r.Original.Target)
-			if err != nil {
+			protect := protection.Ensure
+			if protection.Protected(r.Snapshot) {
+				protect = protection.Adjust
+			}
+			if err := protect(bounded, d, p, stop, r.Original.Target); err != nil {
 				return r, errors.Join(result, err, d.Halt(bounded, "stop not confirmed"))
 			}
 			again, err := d.recoverSteady(bounded)
@@ -431,8 +498,12 @@ func (d *DemoExecution) Supervise(ctx context.Context, stopEntry bool) (DemoReco
 			r = again
 		}
 	}
+	d.recordStop(bounded, r)
 	if d.broken.Load() {
-		result = errors.Join(result, errors.New("the demo journal could not save a step; new entries are refused"))
+		// A saved halt replaces the lost step, so a restart does not forget it.
+		d.broken.Store(false)
+		err := d.Halt(bounded, "a journal step was lost")
+		result = errors.Join(result, errors.New("the demo journal could not save a step; new entries are refused"), err)
 	}
 	return r, result
 }
@@ -489,35 +560,123 @@ func (d *DemoExecution) cancelLeftovers(ctx context.Context, s protection.Snapsh
 // shows, and halts. If the account is unreadable while a fill has no confirmed
 // stop, it sends a reduce-only close.
 func (d *DemoExecution) protectUnknown(ctx context.Context, r DemoRecovery, cause error) (DemoRecovery, error) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 12*time.Second)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
-	short, stop := context.WithTimeout(ctx, 1500*time.Millisecond)
-	snap, err := protection.ReadSnapshot(short, d)
-	stop()
+	read := func() (protection.Snapshot, error) {
+		short, stop := context.WithTimeout(ctx, 2*time.Second)
+		defer stop()
+		return protection.ReadSnapshot(short, d)
+	}
+	snap, err := read()
 	errs := errors.Join(cause, err)
+	if err == nil {
+		canceled := false
+		for _, id := range snap.RegularIDs {
+			if strings.HasPrefix(id, "ent-") {
+				canceled = true
+				errs = errors.Join(errs, d.Cancel(ctx, id))
+			}
+		}
+		if canceled { // it may have filled just before
+			if snap, err = read(); err != nil {
+				errs = errors.Join(errs, err)
+			}
+		}
+	}
 	if err != nil {
-		if r.Entry.FilledLots > 0 && !d.hadStop(ctx, r.ID) {
-			errs = errors.Join(errs, d.Close(ctx, "cl-"+r.ID[len("ent-"):], -r.Original.Direction, r.Entry.FilledLots))
+		if r.ID != "" {
+			errs = errors.Join(errs, d.closeUncovered(ctx, r))
+			// The entry may still rest. Cancelling it needs no reading.
+			errs = errors.Join(errs, d.Cancel(ctx, r.ID))
 		}
 		return r, errors.Join(errs, d.Halt(ctx, "account unreadable"))
-	}
-	for _, id := range snap.RegularIDs {
-		if strings.HasPrefix(id, "ent-") {
-			errs = errors.Join(errs, d.Cancel(ctx, id))
-		}
 	}
 	if p := snap.Position; !protection.Protected(snap) {
 		errs = errors.Join(errs, protection.Ensure(ctx, d, p, protection.StopFor(p, r.Original.Stop), 0))
 	}
+	if after, err := read(); err == nil {
+		snap = after
+	}
 	r.Snapshot = snap
+	d.remember(r)
+	d.recordStop(ctx, r)
 	return r, errors.Join(errs, d.Halt(ctx, "demo state inconsistent"))
 }
 
-// hadStop reports whether the exchange ever confirmed a stop for this trade.
-func (d *DemoExecution) hadStop(ctx context.Context, id string) bool {
-	var found bool
-	err := d.journal.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM demo_step WHERE intent_id=? AND kind='stop_confirmed')`, id).Scan(&found)
-	return err == nil && found
+// remember keeps what a good reading proved, for the time when no reading works.
+func (d *DemoExecution) remember(r DemoRecovery) {
+	if r.ID == "" {
+		d.filled, d.covered, d.seen = 0, 0, false
+		return
+	}
+	d.filled = max(d.filled, r.Entry.FilledLots)
+	if lots := max(r.Snapshot.Position.Lots, -r.Snapshot.Position.Lots); lots != 0 {
+		d.covered, d.seen = 0, true
+		if protection.Protected(r.Snapshot) {
+			d.covered = lots
+		}
+	}
+}
+
+// closeUncovered sends a reduce-only close for the filled lots that no stop is
+// known to cover, while the account is unreadable.
+func (d *DemoExecution) closeUncovered(ctx context.Context, r DemoRecovery) error {
+	covered := d.covered
+	if !d.seen {
+		var err error
+		if covered, err = d.journal.stopLots(ctx, r.ID); err != nil {
+			return err // an unreadable step does not prove that there is no stop
+		}
+	}
+	filled := max(d.filled, r.Entry.FilledLots)
+	if filled <= covered {
+		return nil
+	}
+	err := d.Close(ctx, "cl-"+r.ID[len("ent-"):], -r.Original.Direction, filled-covered)
+	if err == nil {
+		d.covered, d.seen = filled, true // never close the same lots twice
+	}
+	return err
+}
+
+// stopLots returns the size of the largest stop that was confirmed for a trade.
+func (j *entryJournal) stopLots(ctx context.Context, id string) (int64, error) {
+	rows, err := j.db.QueryContext(ctx, `SELECT detail FROM demo_step WHERE intent_id=? AND kind='stop_confirmed'`, id)
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	var most int64
+	for rows.Next() {
+		var stop string
+		if err := rows.Scan(&stop); err != nil {
+			return 0, err
+		}
+		var lots, price int64
+		if _, err := fmt.Sscanf(stop, "sl-%x-%x", &lots, &price); err == nil {
+			most = max(most, lots)
+		}
+	}
+	return most, rows.Err()
+}
+
+// recordStop saves a stop that a good reading shows. Its own confirmation may
+// have been lost, or the watchdog may have placed it.
+func (d *DemoExecution) recordStop(ctx context.Context, r DemoRecovery) {
+	if r.ID == "" || r.Snapshot.Position.Lots == 0 || !protection.Protected(r.Snapshot) {
+		return
+	}
+	known, err := d.journal.stopLots(ctx, r.ID)
+	if err != nil {
+		d.broken.Store(true)
+		return
+	}
+	for _, t := range r.Snapshot.Triggers {
+		if t.Stop && t.Lots > known && strings.HasPrefix(t.ID, "sl-") {
+			_ = d.note(ctx, "stop_confirmed", t.ID) // remembered in broken
+			return
+		}
+	}
 }
 
 func (d *DemoExecution) recover(ctx context.Context) (r DemoRecovery, err error) {
@@ -535,6 +694,7 @@ func (d *DemoExecution) recover(ctx context.Context) (r DemoRecovery, err error)
 	if r.Snapshot, err = d.snapshot(ctx, true); err != nil {
 		return r, err
 	}
+	d.remember(r)
 	snap := r.Snapshot
 	for _, id := range snap.RegularIDs {
 		if id != r.ID || !r.Entry.Resting {

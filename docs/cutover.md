@@ -57,7 +57,7 @@ Measured on **2026-11-24** on the named host: **6-core Intel(R) Xeon(R) CPU E5-2
 1. `go test -count=1 ./...`, `go test -race -count=1 ./...`, and `go vet ./...` must pass.
 2. Build with `CGO_ENABLED=0 go build -trimpath -o bin/tetik ./cmd/tetik`. Run `doctor --config-only`, `prompts-check`, and `shadow --scenario same-candle`. The last command must show zero signed endpoints, two paper fills, and no open position.
 3. Use copies of the reference ledger, an archive, and a Zstandard recording, never writable shared files. Compare replay hash, counts, net outcome, migrated schema, and coverage against the Rust fixtures.
-4. `core` and `watchdog` without demo flags must reject. `watchdog --demo`, `core --demo-entry`, `core --demo-reconcile`, `core --demo-protect` and `core --demo-clear` must reject `BINANCE_ENV=live`. `radar-exec --execute` must reject before touching state.
+4. `core` and `watchdog` without demo flags must reject. `watchdog --demo`, `core --demo-entry`, `core --demo-reconcile`, `core --demo-protect` and `core --demo-clear` must reject `BINANCE_ENV=live`. `core --demo-halt` uses no credentials and sends nothing. `radar-exec --execute` must reject before touching state.
 5. Exercise local HTTP fixture failure cases: ambiguous maker POST without resend, wrong-side/stale/missing data, mismatched fills and position with unchanged cursor, lock contention, halt followed by resume in the same process, and independent stop installation before cancellation.
 
 ## Before signed demo acceptance

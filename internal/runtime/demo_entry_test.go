@@ -3,11 +3,13 @@ package runtime
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"go/ast"
 	"go/parser"
 	"go/token"
 	"io/fs"
+	"net/url"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -31,6 +33,7 @@ type demoRig struct {
 	dir    string
 	answer func(context.Context, string) (bool, error)
 	maker  time.Duration
+	limit  time.Duration // of a stop request
 	clock  func() time.Time
 
 	mu  sync.Mutex
@@ -53,7 +56,7 @@ func newDemoRig(t *testing.T) *demoRig {
 	t.Helper()
 	t.Parallel()
 	f, url := newFakeDemo(t)
-	return &demoRig{t: t, x: f, url: url, dir: t.TempDir(), maker: 10 * time.Second, clock: time.Now,
+	return &demoRig{t: t, x: f, url: url, dir: t.TempDir(), maker: 10 * time.Second, limit: demoStopLimit, clock: time.Now,
 		answer: func(context.Context, string) (bool, error) { return true, nil }}
 }
 
@@ -79,6 +82,7 @@ func (r *demoRig) open() *demoEntry {
 	if err != nil {
 		r.t.Fatal(err)
 	}
+	e.stopLimit = r.limit
 	return e
 }
 
@@ -195,8 +199,9 @@ func TestDemoEntryFullFill(t *testing.T) {
 			}
 		}
 		got, err := e.db.RecentEpisodeOutcomes(t.Context(), 10)
-		// 4 lots times 3000 ticks lost, and two fees of 0.01.
-		if err != nil || len(got) != 1 || got[0].NetMicroUSD != -1_200_000-20_000 {
+		// 4 lots times 3000 ticks lost, and two fees of 0.01. The parts below
+		// one micro-USDT are rounded against the account.
+		if err != nil || len(got) != 1 || got[0].NetMicroUSD != -1_200_001-20_002 {
 			t.Fatalf("%+v %v", got, err)
 		}
 	})
@@ -299,8 +304,175 @@ func TestDemoEntryFillShownLate(t *testing.T) {
 	r.flat()
 }
 
-// TestDemoEntryAccountDown: after the fill no reading works, so the only safe
-// action is a reduce-only close.
+// TestDemoEntryAccountDownAfterFill: after the fill no reading works, so the only
+// safe action is a reduce-only close, while the account is still unreadable.
+func TestDemoEntryAccountDownAfterFill(t *testing.T) {
+	r := newDemoRig(t)
+	r.x.fill, r.x.downOnFill = 4, true
+	wait := r.start(t.Context(), "one", demoOrder())
+	r.until("a filled entry", func() bool { return len(r.x.fills) > 0 })
+	r.until("a close without any reading", func() bool { return r.x.lots == 0 && r.x.accountDown })
+	r.x.with(func() { r.x.accountDown, r.x.downOnFill = false, false })
+	if err := wait(); err == nil {
+		t.Fatal("an emergency close reported success")
+	}
+	r.flat()
+	if r.haltReason() == "" {
+		t.Fatal("not halted")
+	}
+}
+
+// TestDemoEntrySlowExchange: usual delays must not halt or close a good trade.
+func TestDemoEntrySlowExchange(t *testing.T) {
+	r := newDemoRig(t)
+	r.x.fill, r.x.delay = 4, 300*time.Millisecond
+	wait := r.start(t.Context(), "one", demoOrder())
+	r.until("a stop for four lots", r.stopFor(4))
+	time.Sleep(4 * time.Second)
+	r.until("the kept stop", r.stopFor(4))
+	r.x.with(r.x.trigger)
+	if err := wait(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestDemoEntryStoppedWhileDown: a stop request must not leave a naked position.
+func TestDemoEntryStoppedWhileDown(t *testing.T) {
+	r := newDemoRig(t)
+	id := demoClientID("one")
+	ctx, stop := context.WithCancel(t.Context())
+	wait := r.start(ctx, "one", demoOrder())
+	r.until("a resting entry", func() bool { return r.x.orders[id] != nil })
+	r.x.with(func() { r.x.fillEntry(id, 4); r.x.accountDown = true })
+	stop()
+	time.Sleep(8 * time.Second) // more than one full cycle
+	r.x.with(func() { r.x.accountDown = false })
+	err := wait()
+	if err == nil || !strings.Contains(err.Error(), "stopped while the trade") {
+		t.Fatal(err)
+	}
+	r.x.with(func() {
+		if !r.stopFor(4)() {
+			t.Errorf("the process ended with %d lots and triggers %v", r.x.lots, r.x.algos)
+		}
+	})
+}
+
+// TestDemoEntryKnowsForeignStop: a stop from the watchdog counts, also after a
+// restart. Without a reading it must not lead to a close.
+func TestDemoEntryKnowsForeignStop(t *testing.T) {
+	r := newDemoRig(t)
+	id := demoClientID("one")
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	wait := r.start(ctx, "one", demoOrder())
+	r.until("a resting entry", func() bool { return r.x.orders[id] != nil })
+	r.x.with(func() {
+		r.x.fillEntry(id, 4)
+		for name, kind := range map[string]string{"sl-4-aa2a8": "STOP_MARKET", "tp-4-ad570": "TAKE_PROFIT_MARKET"} {
+			price := "69700.0"
+			if kind != "STOP_MARKET" {
+				price = "71000.0"
+			}
+			r.x.algos[name] = url.Values{"clientAlgoId": {name}, "side": {"SELL"}, "type": {kind}, "triggerPrice": {price}, "quantity": {"0.004"}, "reduceOnly": {"true"}, "workingType": {"MARK_PRICE"}}
+		}
+	})
+	time.Sleep(500 * time.Millisecond)
+	stop()
+	if err := wait(); err == nil || !strings.Contains(err.Error(), "stopped while the trade") {
+		t.Fatal(err)
+	}
+	r.x.with(func() {
+		for _, w := range r.x.writes {
+			if strings.HasPrefix(w, "POST sl-") {
+				t.Errorf("the stop was not taken over: %v", r.x.writes)
+			}
+		}
+		r.x.accountDown = true
+	})
+	again := r.start(t.Context(), "two", nil)
+	time.Sleep(4 * time.Second)
+	r.until("the kept position", r.stopFor(4))
+	r.x.with(func() { r.x.accountDown = false; r.x.trigger() })
+	if err := again(); err == nil {
+		t.Fatal("no error for an earlier trade")
+	}
+	r.flat()
+}
+
+// TestDemoEntryLostJournalStep: a step that cannot be saved halts for good.
+func TestDemoEntryLostJournalStep(t *testing.T) {
+	r := newDemoRig(t)
+	id := demoClientID("one")
+	wait := r.start(t.Context(), "one", demoOrder())
+	r.until("a resting entry", func() bool { return r.x.orders[id] != nil })
+	db, err := sql.Open("sqlite", filepath.Join(r.dir, "demo-execution.sqlite")+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.ExecContext(t.Context(), `CREATE TRIGGER lost BEFORE INSERT ON demo_step WHEN NEW.kind='stop_confirmed' BEGIN SELECT RAISE(ABORT,'disk'); END`); err != nil {
+		t.Fatal(err)
+	}
+	r.x.with(func() { r.x.fillEntry(id, 4) })
+	r.until("a stop", r.stopFor(4))
+	time.Sleep(300 * time.Millisecond)
+	r.x.with(r.x.trigger)
+	if err := wait(); err == nil {
+		t.Fatal("a lost journal step reported success")
+	}
+	if r.haltReason() == "" {
+		t.Fatal("the restart forgot the lost step")
+	}
+}
+
+// TestDemoEntryLateFillWithoutStop: the trade ends flat, but not as ordered.
+func TestDemoEntryLateFillWithoutStop(t *testing.T) {
+	r := newDemoRig(t)
+	id := demoClientID("one")
+	r.x.rejectStop = true
+	wait := r.start(t.Context(), "one", demoOrder())
+	r.until("a resting entry", func() bool { return r.x.orders[id] != nil })
+	r.x.with(func() { r.x.fillEntry(id, 4) })
+	if err := wait(); err == nil || !strings.Contains(err.Error(), "halted") {
+		t.Fatal(err)
+	}
+	r.flat()
+}
+
+func TestDemoEntryStopBeforeStart(t *testing.T) {
+	r := newDemoRig(t)
+	ctx, stop := context.WithCancel(t.Context())
+	stop()
+	if err := r.start(ctx, "one", demoOrder())(); err == nil || r.entries() != 0 {
+		t.Fatalf("%v, %d entries", err, r.entries())
+	}
+	if reason := r.haltReason(); reason != "" {
+		t.Fatalf("a stop signal halted: %s", reason)
+	}
+}
+
+// TestDemoEntryHaltBeforeSend: the last reading before the order sees the halt.
+func TestDemoEntryHaltBeforeSend(t *testing.T) {
+	r := newDemoRig(t)
+	r.inspect(func(e *demoEntry) {
+		if _, err := e.State(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if err := demoCommand(t.Context(), r.dir, "halt", nil); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.State(t.Context()); err == nil || !strings.Contains(err.Error(), "halted by the owner") {
+			t.Fatal(err)
+		}
+		e.feed.http.Transport = checkedTransport{func() error { return errors.New("refusing a host") }}
+		if _, err := e.feed.quote(t.Context()); err == nil || !strings.Contains(err.Error(), "refusing a host") {
+			t.Fatal(err)
+		}
+	})
+}
+
+// TestDemoEntryAccountDown: the account is unreadable for a short time.
 func TestDemoEntryAccountDown(t *testing.T) {
 	r := newDemoRig(t)
 	id := demoClientID("one")
@@ -315,7 +487,7 @@ func TestDemoEntryAccountDown(t *testing.T) {
 			r.x.trigger()
 		}
 	})
-	if err := wait(); err != nil {
+	if err := wait(); err != nil && !strings.Contains(err.Error(), "halted") {
 		t.Fatal(err)
 	}
 	r.flat()
@@ -442,12 +614,7 @@ func TestDemoEntryHaltWithPendingEntry(t *testing.T) {
 			r.x.fill = tc.fill
 			wait := r.start(t.Context(), "one", demoOrder())
 			r.until("an entry", func() bool { return r.x.orders[demoClientID("one")] != nil && (tc.fill == 0 || r.stopFor(4)()) })
-			owner, err := ledger.Open(t.Context(), filepath.Join(r.dir, "ledger.sqlite"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer owner.Close()
-			if _, err := owner.AppendEvent(t.Context(), time.Now().UnixMilli(), "human", []byte(`{"human":{"halt":{}}}`)); err != nil {
+			if err := Run(t.Context(), "core", []string{"--demo-halt", "--dir", r.dir}, &bytes.Buffer{}); err != nil {
 				t.Fatal(err)
 			}
 			if tc.fill > 0 {
@@ -456,7 +623,7 @@ func TestDemoEntryHaltWithPendingEntry(t *testing.T) {
 				r.until("the kept stop", r.stopFor(4))
 				r.x.with(r.x.trigger)
 			}
-			if err := wait(); err != nil {
+			if err := wait(); err == nil || !strings.Contains(err.Error(), "halted") {
 				t.Fatal(err)
 			}
 			r.flat()
@@ -466,6 +633,23 @@ func TestDemoEntryHaltWithPendingEntry(t *testing.T) {
 			if err := r.start(t.Context(), "two", demoOrder())(); err == nil || r.entries() != 1 {
 				t.Fatalf("entry after a halt: %v", err)
 			}
+			// core --demo-clear removes the halt and then writes a resume.
+			r.inspect(func(e *demoEntry) {
+				if _, err := e.x.ClearByOwner(t.Context(), ""); err != nil {
+					t.Fatal(err)
+				}
+				if e.brake(t.Context()) == nil {
+					t.Fatal("the owner halt ended without a resume")
+				}
+			})
+			if err := demoCommand(t.Context(), r.dir, "resume", nil); err != nil {
+				t.Fatal(err)
+			}
+			r.inspect(func(e *demoEntry) {
+				if err := e.brake(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+			})
 		})
 	}
 }
@@ -515,7 +699,7 @@ func TestDemoEntryRefusesBadEvidence(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newDemoRig(t)
-			r.maker = 100 * time.Millisecond
+			r.maker, r.limit = 100*time.Millisecond, time.Second
 			o := demoOrder()
 			change(r.x, o)
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)

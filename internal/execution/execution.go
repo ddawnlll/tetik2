@@ -215,7 +215,7 @@ func (e *Executor) ProtectFill(ctx context.Context, id string, o guard.Order, en
 func (e *Executor) protectFill(ctx context.Context, id string, o guard.Order, entry EntryState) (err error) {
 	// Critical protection must finish under its own short deadline if the
 	// controller was canceled just after the exchange reported the fill.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
 	defer cancel()
 	defer func() {
 		if err != nil {
@@ -249,7 +249,7 @@ func (e *Executor) protectFill(ctx context.Context, id string, o guard.Order, en
 }
 
 // readTimeout bounds each step before the stop is sent.
-const readTimeout = 1500 * time.Millisecond
+const readTimeout = 2 * time.Second
 
 // readFill reads the account until it shows the fill, for a short fixed time.
 // It then returns the last good reading, or an error if there was none.
