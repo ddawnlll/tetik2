@@ -65,6 +65,10 @@ type Reply struct {
 	Latency time.Duration `json:"-"`
 }
 
+// ErrUnusableReply marks an HTTP 200 whose content cannot be used. The provider
+// has billed it, so Complete also returns whatever usage it could read.
+var ErrUnusableReply = errors.New("unusable model reply")
+
 // Client bounds concurrent requests and shares HTTP connections across wakes.
 type Client struct {
 	endpoint, keyEnv string
@@ -145,22 +149,34 @@ func (c *Client) Complete(ctx context.Context, req Request) (Reply, error) {
 		const maxReply = 8 << 20
 		data, err := io.ReadAll(io.LimitReader(resp.Body, maxReply+1))
 		_ = resp.Body.Close()
-		if err != nil || len(data) > maxReply || json.Unmarshal(data, &result) != nil || len(result.Choices) != 1 {
-			return Reply{}, errors.New("invalid model response")
+		result.Latency = time.Since(start)
+		if err != nil {
+			if ctx.Err() != nil {
+				return Reply{}, ctx.Err()
+			}
+			return Reply{}, errors.New("model provider transport failed")
+		}
+		if len(data) > maxReply {
+			return Reply{}, fmt.Errorf("%w: response too large", ErrUnusableReply)
+		}
+		if json.Unmarshal(data, &result) != nil {
+			return Reply{}, fmt.Errorf("%w: invalid response", ErrUnusableReply)
+		}
+		if len(result.Choices) != 1 {
+			return result, fmt.Errorf("%w: expected one choice", ErrUnusableReply)
 		}
 		msg := result.Choices[0].Message
 		if msg.Role != "assistant" || msg.Content == "" && len(msg.ToolCalls) == 0 {
-			return Reply{}, errors.New("invalid assistant message")
+			return result, fmt.Errorf("%w: invalid assistant message", ErrUnusableReply)
 		}
 		ids := make(map[string]bool, len(msg.ToolCalls))
 		for _, call := range msg.ToolCalls {
 			args := strings.TrimSpace(call.Function.Arguments)
 			if call.ID == "" || ids[call.ID] || call.Type != "function" || call.Function.Name == "" || !strings.HasPrefix(args, "{") || !json.Valid([]byte(args)) {
-				return Reply{}, errors.New("invalid model tool call")
+				return result, fmt.Errorf("%w: invalid tool call", ErrUnusableReply)
 			}
 			ids[call.ID] = true
 		}
-		result.Latency = time.Since(start)
 		return result, nil
 	}
 	return result, errors.New("model provider retries exhausted")

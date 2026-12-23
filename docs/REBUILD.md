@@ -51,6 +51,10 @@ The offline lab harness lives in `internal/lab` with the `lab stage-b` command. 
 
 `[condition] require_sleep = false` and `losing_streak_cooldown = "24h"` let the paper Trader enter without `sleep` session rows and end the losing-streak lock 24 hours after the newest loss. Without the two keys the gate keeps the Rust behavior that the golden fixtures record. The decision is in [ADR 0013](adr/0013-condition-gate-without-sleep.md).
 
+## Paper loop resilience
+
+A public feed failure (transport error, HTTP 429 or 5xx, stale candle) and a model provider error no longer end a paper run. Both retry with the backoff in `[resilience]`, while the owner halt and the status file keep the five-second rhythm. A billed but unusable model reply is still charged to the budget; without usage data the model stays disabled. Missed 1m candles are applied in order, so stops and targets are still checked, and they never fill a pending entry. A gap above `max_backfill_candles`, malformed data, and checkpoint or ledger errors still stop the run. `deploy/systemd/tetik-paper.service` is a unit for this mode; it is not installed by any command.
+
 ## Edge detectors (`internal/edge`)
 
 `edge.Detect` finds the two setups of `docs/lab/004-plan.md` on 1h or 4h bars built from e8 5m bars and labels each signal with nine conditions. It is pure research code: standard library only, no outcome, network, database or trading path. Missing input is nil, and any gap in 5m data restarts all state of that symbol. `TestDetectTruncation` guards against lookahead.

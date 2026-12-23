@@ -212,7 +212,12 @@ func runShadow(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 	gate.EnableConditionGate(grc.Condition, grc.Tilt)
+	resilience, err := cfg.LoadResilience(*config)
+	if err != nil {
+		return err
+	}
 	return runLoop(ctx, time.Duration(*minutes)*time.Minute, out, &shadow{
+		resilience:   resilience,
 		paperActions: *paperActions,
 		fees:         grc.Fees,
 		db:           db, paper: &p, gate: gate, started: started, now: now, client: client, model: model, trader: string(trader), root: *root, checkpoint: checkpoint, statusPath: statePath,
