@@ -266,3 +266,36 @@ func TestDatasetStoreCoverage(t *testing.T) {
 		t.Fatal("disk bytes must be positive")
 	}
 }
+
+// The archive stores some base volumes as printed floats, for example XRPUSDT
+// 2020-01. Only such an artifact is rounded; a real fifth decimal is refused.
+func TestQuantityRoundsOnlyFloatArtifacts(t *testing.T) {
+	for text, want := range map[string]int64{
+		"108824285.69999999": 1_088_242_857_000,
+		"0.30000001":         3_000,
+		"12.5":               125_000,
+		"1.23450010":         12_345,
+	} {
+		if got, err := parseQuantity(text, 0); err != nil || got != want {
+			t.Errorf("%s = %d, %v; want %d", text, got, err, want)
+		}
+	}
+	for _, text := range []string{"1.23455", "1.23450011", "1.2344998", "1.23455000000001", "1.2345000x000", "-0.00000001", "-1", "x"} {
+		if got, err := parseQuantity(text, 0); err == nil {
+			t.Errorf("%s was accepted as %d", text, got)
+		}
+	}
+	for text, want := range map[string]int64{"10614350.699189998": 1_061_435_069_919_000, "0.000000014": 1, "1.2345678901E7": 1_234_567_890_100_000, "7": 700_000_000} {
+		if got, err := parseScaledField(text, 0); err != nil || got != want {
+			t.Errorf("quote volume %s = %d, %v; want %d", text, got, err, want)
+		}
+	}
+	for _, text := range []string{"-0.000000001", "1.00000000x", "1.0000000000-1", "92233720368.547758079", "1.23E-20"} {
+		if got, err := parseScaledField(text, 0); err == nil {
+			t.Errorf("quote volume %s was accepted as %d", text, got)
+		}
+	}
+	if _, err := parsePrice("1.299999999", 0); err == nil {
+		t.Error("a price was rounded")
+	}
+}
