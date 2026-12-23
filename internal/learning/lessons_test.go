@@ -71,7 +71,7 @@ func TestLessonLifecycleAndExactScope(t *testing.T) {
 	}
 	defer read.Close()
 	got, err := Recall(ctx, read, "range", 1)
-	if err != nil || len(got) != 1 || got[0].ID != 1 || got[0].Status != "supported" || got[0].StoredStatus != "hypothesis" {
+	if err != nil || len(got) != 1 || got[0].ID != 1 || got[0].LegacyStatus != "supported" || got[0].Status != "hypothesis" || got[0].StoredStatus != "hypothesis" {
 		t.Fatalf("%+v %v", got, err)
 	}
 }

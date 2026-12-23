@@ -21,6 +21,9 @@ import (
 	"tetik/internal/llm"
 )
 
+// paperPromptFile is the system prompt of --paper-tools sessions.
+const paperPromptFile = "trader_paper.md"
+
 // Run dispatches exchange-related modes. Unverified signed paths fail closed.
 func Run(ctx context.Context, command string, args []string, out io.Writer) error {
 	switch command {
@@ -132,7 +135,11 @@ func runShadow(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	trader, err := os.ReadFile(filepath.Join(*prompts, "trader.md"))
+	promptFile := "trader.md"
+	if *paperActions {
+		promptFile = paperPromptFile
+	}
+	trader, err := os.ReadFile(filepath.Join(*prompts, promptFile))
 	if err != nil {
 		return err
 	}
@@ -212,7 +219,17 @@ func runShadow(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 	gate.EnableConditionGate(grc.Condition, grc.Tilt)
+	resilience, err := cfg.LoadResilience(*config)
+	if err != nil {
+		return err
+	}
+	wakeOn, err := cfg.LoadWake(*config)
+	if err != nil {
+		return err
+	}
 	return runLoop(ctx, time.Duration(*minutes)*time.Minute, out, &shadow{
+		resilience:   resilience,
+		wakeOn:       wakeOn,
 		paperActions: *paperActions,
 		fees:         grc.Fees,
 		db:           db, paper: &p, gate: gate, started: started, now: now, client: client, model: model, trader: string(trader), root: *root, checkpoint: checkpoint, statusPath: statePath,

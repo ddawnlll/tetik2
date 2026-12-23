@@ -25,7 +25,7 @@ CREATE TABLE universe (
     symbol          TEXT    NOT NULL,
     from_ms         INTEGER NOT NULL,
     to_ms           INTEGER NOT NULL CHECK (to_ms > from_ms),
-    rank            INTEGER NOT NULL CHECK (rank BETWEEN 1 AND 10),
+    rank            INTEGER NOT NULL CHECK (rank BETWEEN 1 AND 20),
     quote_volume_e8 INTEGER NOT NULL,         -- median daily, trailing 180 days
     PRIMARY KEY (symbol, from_ms)
 ) STRICT, WITHOUT ROWID;
