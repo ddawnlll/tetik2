@@ -2,8 +2,10 @@ package runtime
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -58,6 +60,9 @@ func TestHeartbeatStopsWhenCoreIsStuck(t *testing.T) {
 			r.x.with(func() { breakIt(r.x) })
 			time.Sleep(100 * time.Millisecond) // the cycle that was already past its last request
 			stuck := beat(t, path)
+			if name == "failing" {
+				r.until("a cycle that has ended with an error", func() bool { return strings.Contains(r.text(), "demo supervision:") })
+			}
 			time.Sleep(1200 * time.Millisecond)
 			if now := beat(t, path); !now.Equal(stuck) {
 				t.Errorf("the heartbeat moved from %v to %v without a complete cycle", stuck, now)
@@ -70,7 +75,8 @@ func TestHeartbeatStopsWhenCoreIsStuck(t *testing.T) {
 			})
 			r.until("a heartbeat after the recovery", func() bool { return beat(t, path).After(stuck) })
 			r.x.with(r.x.trigger)
-			if err := wait(); err != nil {
+			// A long failure halts later entries; a short hang does not.
+			if err := wait(); name == "hanging" && err != nil || name == "failing" && (err == nil || !strings.Contains(err.Error(), "halted")) {
 				t.Fatal(err)
 			}
 		})
@@ -141,6 +147,33 @@ func TestHeartbeatIsFreshWhenTheEntryIsSent(t *testing.T) {
 	}
 	r.maker = 100 * time.Millisecond
 	if err := r.start(t.Context(), "one", demoOrder())(); err != nil || r.entries() != 1 {
+		t.Fatal(err)
+	}
+}
+
+// TestHeartbeatUnwritableRefusesEntries: a running watchdog would cancel the new
+// entry. An open trade must still be protected.
+func TestHeartbeatUnwritableRefusesEntries(t *testing.T) {
+	r := newDemoRig(t)
+	block := filepath.Join(r.dir, "heartbeat", "x")
+	if err := os.MkdirAll(block, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.start(t.Context(), "one", demoOrder())(); err == nil || !strings.Contains(err.Error(), "no entry without a heartbeat") || r.entries() != 0 {
+		t.Fatalf("%v, %d entries", err, r.entries())
+	}
+	if err := os.RemoveAll(filepath.Dir(block)); err != nil {
+		t.Fatal(err)
+	}
+	wait := r.start(t.Context(), "two", demoOrder())
+	r.until("a resting entry", func() bool { return r.x.orders[demoClientID("two")] != nil })
+	if err := errors.Join(os.Remove(filepath.Dir(block)), os.MkdirAll(block, 0700)); err != nil {
+		t.Fatal(err)
+	}
+	r.x.with(func() { r.x.fillEntry(demoClientID("two"), 4) })
+	r.until("a stop without a heartbeat", r.stopFor(4))
+	r.x.with(r.x.trigger)
+	if err := wait(); err != nil {
 		t.Fatal(err)
 	}
 }

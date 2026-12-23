@@ -11,6 +11,9 @@ const heartbeatFile = "var/heartbeat"
 // writeHeartbeat replaces the file atomically so its modification time moves.
 // Call it only after a complete, successful supervision cycle.
 func writeHeartbeat(path string) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return err
+	}
 	f, err := os.CreateTemp(filepath.Dir(path), ".heartbeat-*")
 	if err != nil {
 		return err

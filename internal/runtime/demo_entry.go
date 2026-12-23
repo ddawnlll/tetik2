@@ -44,6 +44,7 @@ type demoEntry struct {
 	confirm func(context.Context, string) (bool, error)
 	out     io.Writer
 	beat    string // heartbeat file for the watchdog
+	beatErr error  // of the last heartbeat write; it refuses new entries only
 
 	stopLimit time.Duration // how long a stop request waits for a protected trade
 
@@ -186,8 +187,8 @@ func (e *demoEntry) preflight(ctx context.Context, o guard.Order) (uint64, error
 func (e *demoEntry) cycle(ctx context.Context, stopEntry bool) (binance.DemoRecovery, error) {
 	r, err := e.x.Supervise(ctx, stopEntry)
 	if err == nil {
-		if beatErr := writeHeartbeat(e.beat); beatErr != nil {
-			e.report("heartbeat", beatErr)
+		if e.beatErr = writeHeartbeat(e.beat); e.beatErr != nil {
+			e.report("heartbeat", e.beatErr)
 		}
 	}
 	return r, err
@@ -219,6 +220,9 @@ func (e *demoEntry) enter(ctx context.Context, id string, o guard.Order) error {
 	}
 	if ctx.Err() != nil {
 		return ctx.Err()
+	}
+	if e.beatErr != nil {
+		return fmt.Errorf("no entry without a heartbeat for the watchdog: %w", e.beatErr)
 	}
 	// From here a stop signal must not cut off the answer of the exchange.
 	bounded, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
@@ -483,9 +487,6 @@ func runDemoEntry(ctx context.Context, args []string, in io.Reader, out io.Write
 		return err
 	}
 	defer db.Close()
-	if err := os.MkdirAll(filepath.Dir(*beat), 0700); err != nil {
-		return err
-	}
 	e, err := newDemoEntry(x, db, guards, settings, *beat, time.Now, askOwner(in, out), out)
 	if err != nil {
 		return err
