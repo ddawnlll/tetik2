@@ -64,7 +64,7 @@ func TestDemoRestartsWithUncertainEntry(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return &DemoExecution{journal: j, demoAdapter: &Demo{endpoint: server.URL, client: server.Client(), now: time.Now, key: "fixture", secret: "fixture"}}
+		return &DemoExecution{journal: j, demoAdapter: &Demo{endpoint: server.URL, loopback: true, client: server.Client(), now: time.Now, key: "fixture", secret: "fixture"}}
 	}
 	d := open()
 	defer d.CloseJournal()

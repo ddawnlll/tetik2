@@ -78,7 +78,36 @@ func Protected(s Snapshot) bool {
 	return false
 }
 
-// Ensure installs the new stop before canceling any superseded Tetik stops.
+// StopFor returns the wanted stop when it is on the losing side of the position
+// and not beyond the crash stop, and the crash stop otherwise.
+func StopFor(p Position, wanted int64) int64 {
+	direction := -closeSide(p.Lots)
+	crash := guard.CrashStop(direction, p.Entry, p.Leverage)
+	if !losing(p, wanted) || direction*(wanted-crash) < 0 {
+		return crash
+	}
+	return wanted
+}
+
+const retryEvery = 100 * time.Millisecond
+
+// ReadSnapshot repeats a failed account reading until the context ends.
+func ReadSnapshot(ctx context.Context, x Exchange) (Snapshot, error) {
+	for {
+		snap, err := x.Snapshot(ctx)
+		if err == nil {
+			return snap, nil
+		}
+		select {
+		case <-ctx.Done():
+			return Snapshot{}, err
+		case <-time.After(retryEvery):
+		}
+	}
+}
+
+// Ensure installs the new stop before canceling any superseded Tetik stops. If
+// the position has changed since the caller read it, the real one is protected.
 // A failed target or superseded-order cancellation never removes protection.
 func Ensure(ctx context.Context, x Exchange, p Position, stop, target int64) error {
 	if !wellFormed(p) || !losing(p, stop) {
@@ -88,12 +117,24 @@ func Ensure(ctx context.Context, x Exchange, p Position, stop, target int64) err
 	defer cancel()
 	attemptCtx, stopAttempts := context.WithTimeout(ctx, 2*time.Second)
 	defer stopAttempts()
-	snap, err := x.Snapshot(attemptCtx)
+	snap, err := ReadSnapshot(attemptCtx, x)
 	if err != nil {
-		return err
+		return fmt.Errorf("position unreadable, no stop sent: %w", err)
+	}
+	if snap.Position.Lots == 0 {
+		return errors.New("position closed during protection")
 	}
 	if snap.Position != p {
-		return errors.New("position changed during protection")
+		// Protect what is really open. The wanted stop and target stay only when
+		// they fit the new position.
+		if !wellFormed(snap.Position) {
+			return errors.New("position changed to an invalid one during protection")
+		}
+		if (snap.Position.Lots > 0) != (p.Lots > 0) {
+			target = 0
+		}
+		p = snap.Position
+		stop = StopFor(p, stop)
 	}
 	lots, side := size(p.Lots), closeSide(p.Lots)
 	prefix := func(kind string, price int64) string { return fmt.Sprintf("%s-%x-%x", kind, lots, price) }

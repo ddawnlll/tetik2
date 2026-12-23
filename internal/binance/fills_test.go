@@ -10,8 +10,6 @@ import (
 )
 
 func TestDemoFillsAfterRejectsNonadvancingPage(t *testing.T) {
-	t.Setenv("BINANCE_API_KEY", "fixture-key")
-	t.Setenv("BINANCE_API_SECRET", "fixture-secret")
 	now := time.UnixMilli(1_800_000_000_000)
 	fill := func(id int) string {
 		return fmt.Sprintf(`{"id":%d,"orderId":25,"time":%d,"symbol":"BTCUSDT","side":"SELL","positionSide":"BOTH","qty":"0.002","price":"70000.10","commission":"0.005","commissionAsset":"USDT","realizedPnl":"-0.000001","maker":false}`, id, now.UnixMilli())
@@ -34,7 +32,7 @@ func TestDemoFillsAfterRejectsNonadvancingPage(t *testing.T) {
 				fmt.Fprint(w, tc.body)
 			}))
 			defer server.Close()
-			d := &Demo{endpoint: server.URL, client: server.Client(), now: func() time.Time { return now }}
+			d := &Demo{endpoint: server.URL, loopback: true, client: server.Client(), now: func() time.Time { return now }, key: "fixture-key", secret: "fixture-secret"}
 			got, more, err := d.FillsAfter(t.Context(), 11, 2)
 			if tc.wantErr {
 				if err == nil || len(got) != 0 || more {

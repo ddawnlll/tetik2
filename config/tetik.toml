@@ -72,6 +72,10 @@ maker_timeout_s = 20               # a resting maker entry is cancelled after th
 maker_fallback = "cancel"          # cancel | taker; taker is explicit and counted as a cost event
 reconcile_on_start = true          # adopt the exchange's position and orders before the feed starts
 
+[demo]                             # core --demo-entry (docs/adr/0015)
+confirm_first_trades = 10          # the owner confirms each of these; a lower value is refused
+poll_ms = 1000                     # time between supervision cycles
+
 [chart]
 width = 1600                       # four panels, level ids at the right edge
 height = 900

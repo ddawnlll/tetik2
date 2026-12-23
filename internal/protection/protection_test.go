@@ -79,3 +79,66 @@ func TestWatchdogOnlyCancelsEntriesUntilNakedGrace(t *testing.T) {
 		t.Fatalf("calls %v, want %v", f.calls, want)
 	}
 }
+
+// moving returns a scripted reading for each call, then repeats the last one.
+type moving struct {
+	fake
+	reads  []Snapshot
+	errs   int // failed readings first
+	placed []Trigger
+}
+
+func (m *moving) Snapshot(context.Context) (Snapshot, error) {
+	if m.errs > 0 {
+		m.errs--
+		return Snapshot{}, errors.New("timeout")
+	}
+	s := m.reads[0]
+	if len(m.reads) > 1 {
+		m.reads = m.reads[1:]
+	}
+	return s, nil
+}
+func (m *moving) PlaceTrigger(ctx context.Context, t Trigger) error {
+	m.placed = append(m.placed, t)
+	return m.fake.PlaceTrigger(ctx, t)
+}
+
+func TestEnsureRetriesItsFirstReading(t *testing.T) {
+	p := Position{Lots: 2, Entry: 700000, Leverage: 20}
+	m := &moving{errs: 2, reads: []Snapshot{{Position: p}}}
+	if err := Ensure(t.Context(), m, p, 690000, 0); err != nil || len(m.placed) != 1 {
+		t.Fatalf("%v %v", m.placed, err)
+	}
+}
+
+func TestEnsureProtectsAChangedPosition(t *testing.T) {
+	seen := Position{Lots: 1, Entry: 700000, Leverage: 20}
+	for _, tc := range []struct {
+		name string
+		now  Position
+		side int64
+		lots int64
+		stop int64
+	}{
+		{"grown", Position{Lots: 3, Entry: 700100, Leverage: 20}, -1, 3, 690000},
+		{"stop no longer on the losing side", Position{Lots: 3, Entry: 689000, Leverage: 20}, -1, 3, 0},
+		{"other direction", Position{Lots: -2, Entry: 700000, Leverage: 20}, 1, 2, 0},
+	} {
+		m := &moving{reads: []Snapshot{{Position: tc.now}}}
+		if err := Ensure(t.Context(), m, seen, 690000, 725000); err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		got := m.placed[0]
+		if !goodStop(tc.now, got) || got.Side != tc.side || got.Lots != tc.lots || tc.stop != 0 && got.Price != tc.stop {
+			t.Fatalf("%s: %+v", tc.name, got)
+		}
+		if tc.side == 1 && len(m.placed) != 1 {
+			t.Fatalf("%s: kept a target of the other direction: %+v", tc.name, m.placed)
+		}
+	}
+	flat := &moving{reads: []Snapshot{{}}}
+	if err := Ensure(t.Context(), flat, seen, 690000, 0); err == nil || len(flat.placed) != 0 {
+		t.Fatalf("a flat account got a stop, or a success: %v %v", flat.placed, err)
+	}
+}

@@ -50,9 +50,9 @@ func TestProtectRecoveredCancelsFlatRestingMaker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := DemoExecution{journal: j, demoAdapter: &Demo{endpoint: server.URL, client: server.Client(), now: time.Now, key: "fixture", secret: "fixture"}}
+	d := DemoExecution{journal: j, demoAdapter: &Demo{endpoint: server.URL, loopback: true, client: server.Client(), now: time.Now, key: "fixture", secret: "fixture"}}
 	defer d.CloseJournal()
-	if err := j.stage(ctx, id, guard.Order{Direction: 1, Lots: 1, Entry: 700000, Stop: 695000, Leverage: 2, Kind: "post_only"}); err != nil {
+	if err := j.stage(ctx, id, guard.Order{Direction: 1, Lots: 1, Entry: 700000, Stop: 695000, Leverage: 2, Kind: "post_only"}, 1); err != nil {
 		t.Fatal(err)
 	}
 	got, err := d.ProtectRecovered(ctx)
@@ -97,10 +97,10 @@ func TestDemoCursorDoesNotAdvanceOnPositionMismatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := DemoExecution{journal: j, demoAdapter: &Demo{endpoint: server.URL, client: server.Client(), now: func() time.Time { return now }, key: "fixture", secret: "fixture"}}
+	d := DemoExecution{journal: j, demoAdapter: &Demo{endpoint: server.URL, loopback: true, client: server.Client(), now: func() time.Time { return now }, key: "fixture", secret: "fixture"}}
 	defer d.CloseJournal()
 	order := guard.Order{Direction: 1, Lots: 3, Entry: 700000, Stop: 695000, Leverage: 2, Kind: "post_only"}
-	if err := j.stage(ctx, "ent-twelve", order); err != nil {
+	if err := j.stage(ctx, "ent-twelve", order, 1); err != nil {
 		t.Fatal(err)
 	}
 	r := DemoRecovery{ID: "ent-twelve", Original: order, Entry: execution.EntryState{ExchangeID: 7, FilledLots: 3}, Snapshot: protection.Snapshot{Position: protection.Position{Lots: 2}}}

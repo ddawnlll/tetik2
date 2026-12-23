@@ -57,7 +57,7 @@ func TestDemoReconstructReadsCompleteRiskEvidence(t *testing.T) {
 				}
 			}))
 			defer srv.Close()
-			d := &Demo{endpoint: srv.URL, client: srv.Client(), key: "fixture", secret: "fixture", now: func() time.Time { return now }}
+			d := &Demo{endpoint: srv.URL, loopback: true, client: srv.Client(), key: "fixture", secret: "fixture", now: func() time.Time { return now }}
 			result, err := d.Reconstruct(t.Context())
 			if tc.ok && (err != nil || result != 20_000_000) || !tc.ok && (err == nil || result != 0) {
 				t.Fatalf("result %d error %v", result, err)

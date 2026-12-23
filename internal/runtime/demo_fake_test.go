@@ -1,0 +1,290 @@
+package runtime
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strconv"
+	"sync"
+	"testing"
+	"time"
+
+	"tetik/internal/fixed"
+)
+
+// fakeDemo is a local exchange with one BTCUSDT account. It is test code only.
+type fakeDemo struct {
+	t  *testing.T
+	mu sync.Mutex
+
+	lots, entry int64
+	leverage    int
+	wallet      string
+	orders      map[string]*fakeOrder
+	algos       map[string]url.Values
+	fills       []map[string]any
+	nextID      int64
+	writes      []string // every POST and DELETE, in order
+
+	fill        int64 // lots of a new entry that fill at once
+	lostReply   bool  // the entry is stored, but the answer is an error
+	rejectEntry bool  // the entry is refused and never stored
+	rejectStop  bool
+	hideStop    bool // the stop is acknowledged, but it is in no list
+	hideFill    int  // position readings that still show a flat account
+	accountDown bool
+	otherOrders bool // an open order in another symbol
+	bid, ask    int64
+	quoteAge    time.Duration
+}
+
+type fakeOrder struct {
+	id                  int64
+	client, side, state string
+	lots, filled, price int64
+}
+
+func newFakeDemo(t *testing.T) (*fakeDemo, string) {
+	t.Helper()
+	f := &fakeDemo{t: t, leverage: 5, wallet: "2000", orders: map[string]*fakeOrder{}, algos: map[string]url.Values{}, nextID: 100, bid: 700_000, ask: 700_010}
+	server := httptest.NewServer(http.HandlerFunc(f.serve))
+	t.Cleanup(server.Close)
+	return f, server.URL
+}
+
+func (f *fakeDemo) with(change func()) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	change()
+}
+
+// trade moves the position and writes the exchange fill for it.
+func (f *fakeDemo) trade(order int64, side string, lots, price int64, maker bool) {
+	sign := int64(1)
+	if side == "SELL" {
+		sign = -1
+	}
+	realized := int64(0)
+	if f.lots*sign < 0 {
+		realized = -sign * (price - f.entry) * lots * 100
+	}
+	if f.lots += sign * lots; f.lots == 0 {
+		f.entry = 0
+	} else if f.entry == 0 {
+		f.entry = price
+	}
+	f.nextID++
+	f.fills = append(f.fills, map[string]any{"id": f.nextID, "orderId": order, "time": time.Now().UnixMilli(), "symbol": "BTCUSDT", "side": side, "positionSide": "BOTH",
+		"qty": fixed.Format(lots, 3), "price": fixed.Format(price, 1), "commission": "0.01", "commissionAsset": "USDT", "realizedPnl": fixed.Format(realized, 6), "maker": maker})
+}
+
+// fillEntry fills lots of a resting entry later on.
+func (f *fakeDemo) fillEntry(client string, lots int64) {
+	o := f.orders[client]
+	o.filled += lots
+	if o.state = "PARTIALLY_FILLED"; o.filled == o.lots {
+		o.state = "FILLED"
+	}
+	f.trade(o.id, o.side, lots, o.price, true)
+}
+
+// trigger executes the live stop. The target stays open, as a leftover.
+func (f *fakeDemo) trigger() {
+	for id, a := range f.algos {
+		if a.Get("type") != "STOP_MARKET" {
+			continue
+		}
+		delete(f.algos, id)
+		price, _ := fixed.Parse(a.Get("triggerPrice"), 1)
+		f.market(id, a.Get("side"), price)
+		return
+	}
+	f.t.Error("no stop to trigger")
+}
+
+func (f *fakeDemo) market(client, side string, price int64) int64 {
+	f.nextID++
+	id, lots := f.nextID, max(f.lots, -f.lots)
+	f.orders[client] = &fakeOrder{id: id, client: client, side: side, state: "REDUCE", lots: lots, filled: lots, price: price}
+	f.trade(id, side, lots, price, false)
+	return id
+}
+
+func (f *fakeDemo) stops() (n int, lots int64) {
+	for _, a := range f.algos {
+		if a.Get("type") == "STOP_MARKET" {
+			q, _ := fixed.Parse(a.Get("quantity"), 3)
+			n, lots = n+1, lots+q
+		}
+	}
+	return n, lots
+}
+
+func (o *fakeOrder) wire() map[string]any {
+	return map[string]any{"orderId": o.id, "symbol": "BTCUSDT", "clientOrderId": o.client, "status": o.state, "timeInForce": "GTX", "type": "LIMIT", "side": o.side, "positionSide": "BOTH",
+		"executedQty": fixed.Format(o.filled, 3), "origQty": fixed.Format(o.lots, 3), "price": fixed.Format(o.price, 1), "reduceOnly": o.state == "REDUCE"}
+}
+
+func (f *fakeDemo) serve(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	q := r.URL.Query()
+	now := time.Now()
+	reply := func(v any) {
+		if err := json.NewEncoder(w).Encode(v); err != nil {
+			f.t.Error(err)
+		}
+	}
+	refuse := func(code int) {
+		w.WriteHeader(http.StatusBadRequest)
+		fmt.Fprintf(w, `{"code":%d}`, code)
+	}
+	switch r.URL.Path {
+	case "/fapi/v1/time":
+		reply(map[string]any{"serverTime": now.UnixMilli()})
+		return
+	case "/fapi/v1/exchangeInfo":
+		fmt.Fprint(w, `{"symbols":[{"symbol":"BTCUSDT","status":"TRADING","contractType":"PERPETUAL","quoteAsset":"USDT","filters":[{"filterType":"PRICE_FILTER","tickSize":"0.1"},{"filterType":"LOT_SIZE","stepSize":"0.001"}]}]}`)
+		return
+	case "/fapi/v1/ticker/bookTicker":
+		reply(map[string]any{"symbol": "BTCUSDT", "bidPrice": fixed.Format(f.bid, 1), "askPrice": fixed.Format(f.ask, 1), "time": now.Add(-f.quoteAge).UnixMilli()})
+		return
+	case "/fapi/v1/klines":
+		const step = int64(15 * time.Minute / time.Millisecond)
+		open := now.UnixMilli() / step * step
+		var rows [][]any
+		for i := int64(60); i >= 0; i-- {
+			at := open - i*step
+			base := 700_000 + 40*(i%2) - i*30 // a steady trend, not a range
+			rows = append(rows, []any{at, fixed.Format(base, 1), fixed.Format(base+300, 1), fixed.Format(base-300, 1), fixed.Format(base+30, 1), "1", at + step - 1})
+		}
+		reply(rows)
+		return
+	}
+	if r.Header.Get("X-MBX-APIKEY") != "fixture" || q.Get("signature") == "" {
+		f.t.Errorf("unsigned or unknown request %s", r.URL.Path)
+		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
+	if r.Method != http.MethodGet {
+		f.writes = append(f.writes, r.Method+" "+q.Get("newClientOrderId")+q.Get("origClientOrderId")+q.Get("clientAlgoId"))
+	} else if f.accountDown {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return
+	}
+	switch r.Method + " " + r.URL.Path {
+	case "GET /fapi/v2/positionRisk":
+		lots, entry := f.lots, f.entry
+		if lots != 0 && f.hideFill > 0 {
+			f.hideFill--
+			lots, entry = 0, 0
+		}
+		reply([]any{map[string]any{"symbol": "BTCUSDT", "positionSide": "BOTH", "marginType": "isolated", "positionAmt": fixed.Format(lots, 3), "entryPrice": fixed.Format(entry, 1), "leverage": strconv.Itoa(f.leverage)}})
+	case "GET /fapi/v2/account":
+		at := now.Add(-time.Minute).UnixMilli()
+		reply(map[string]any{"canTrade": true, "multiAssetsMargin": false,
+			"assets":    []any{map[string]any{"asset": "USDT", "walletBalance": f.wallet, "unrealizedProfit": "0", "availableBalance": f.wallet, "updateTime": at}},
+			"positions": []any{map[string]any{"symbol": "BTCUSDT", "positionSide": "BOTH", "positionAmt": fixed.Format(f.lots, 3), "updateTime": at}}})
+	case "GET /fapi/v1/openOrders":
+		rows := []any{}
+		for _, o := range f.orders {
+			if o.state == "NEW" || o.state == "PARTIALLY_FILLED" {
+				rows = append(rows, o.wire())
+			}
+		}
+		if f.otherOrders && q.Get("symbol") == "" {
+			rows = append(rows, map[string]any{"symbol": "ETHUSDT", "clientOrderId": "x"})
+		}
+		reply(rows)
+	case "GET /fapi/v1/openAlgoOrders":
+		rows := []any{}
+		for id, a := range f.algos {
+			if f.hideStop && a.Get("type") == "STOP_MARKET" {
+				continue
+			}
+			rows = append(rows, map[string]any{"clientAlgoId": id, "symbol": "BTCUSDT", "side": a.Get("side"), "orderType": a.Get("type"), "triggerPrice": a.Get("triggerPrice"), "quantity": a.Get("quantity"), "reduceOnly": true, "workingType": a.Get("workingType")})
+		}
+		reply(rows)
+	case "GET /fapi/v1/userTrades":
+		rows := []any{}
+		from, _ := strconv.ParseInt(q.Get("fromId"), 10, 64)
+		for _, fill := range f.fills {
+			if fill["id"].(int64) >= from {
+				rows = append(rows, fill)
+			}
+		}
+		reply(rows)
+	case "GET /fapi/v1/income":
+		reply([]any{})
+	case "GET /fapi/v1/order":
+		for _, o := range f.orders {
+			if o.client == q.Get("origClientOrderId") || strconv.FormatInt(o.id, 10) == q.Get("orderId") {
+				reply(o.wire())
+				return
+			}
+		}
+		refuse(-2013)
+	case "POST /fapi/v1/order":
+		lots, _ := fixed.Parse(q.Get("quantity"), 3)
+		client := q.Get("newClientOrderId")
+		if q.Get("type") == "MARKET" {
+			if q.Get("reduceOnly") != "true" {
+				f.t.Error("a market order that is not reduce-only")
+			}
+			if f.lots == 0 || (f.lots > 0) != (q.Get("side") == "SELL") {
+				refuse(-2022)
+				return
+			}
+			reply(map[string]any{"orderId": f.market(client, q.Get("side"), f.bid), "clientOrderId": client})
+			return
+		}
+		if q.Get("timeInForce") != "GTX" {
+			f.t.Error("an entry that is not post-only")
+		}
+		if f.rejectEntry {
+			refuse(-5022)
+			return
+		}
+		price, _ := fixed.Parse(q.Get("price"), 1)
+		f.nextID++
+		f.orders[client] = &fakeOrder{id: f.nextID, client: client, side: q.Get("side"), state: "NEW", lots: lots, price: price}
+		if f.fill > 0 {
+			f.fillEntry(client, min(f.fill, lots))
+		}
+		if f.lostReply {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		reply(f.orders[client].wire())
+	case "DELETE /fapi/v1/order":
+		o := f.orders[q.Get("origClientOrderId")]
+		if o == nil || o.state != "NEW" && o.state != "PARTIALLY_FILLED" {
+			refuse(-2011)
+			return
+		}
+		o.state = "CANCELED"
+		reply(o.wire())
+	case "POST /fapi/v1/algoOrder":
+		if q.Get("reduceOnly") != "true" {
+			f.t.Error("a trigger that is not reduce-only")
+		}
+		if f.rejectStop && q.Get("type") == "STOP_MARKET" {
+			refuse(-2021)
+			return
+		}
+		f.algos[q.Get("clientAlgoId")] = q
+		reply(map[string]any{"algoId": 1, "clientAlgoId": q.Get("clientAlgoId")})
+	case "DELETE /fapi/v1/algoOrder":
+		if _, ok := f.algos[q.Get("clientAlgoId")]; !ok {
+			refuse(-2011)
+			return
+		}
+		delete(f.algos, q.Get("clientAlgoId"))
+		reply(map[string]any{"clientAlgoId": q.Get("clientAlgoId"), "code": 200})
+	default:
+		f.t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+		w.WriteHeader(http.StatusNotFound)
+	}
+}

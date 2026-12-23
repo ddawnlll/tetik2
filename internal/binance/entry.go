@@ -3,10 +3,12 @@ package binance
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"tetik/internal/execution"
 	"tetik/internal/fixed"
@@ -21,6 +23,7 @@ type DemoExecution struct {
 	*demoAdapter
 	journal *entryJournal
 	mu      sync.Mutex
+	broken  atomic.Bool // a halt or journal step could not be saved
 }
 
 var _ execution.Exchange = (*DemoExecution)(nil)
@@ -81,47 +84,13 @@ func validEntryID(id string) bool {
 
 // SubmitPostOnly performs exactly one signed demo write. Leverage and margin
 // mode are not changed implicitly; account policy is a separate prerequisite.
+// An error with execution.ErrNotSent means that no order left this process.
 func (d *DemoExecution) SubmitPostOnly(ctx context.Context, id string, o guard.Order) (execution.EntryState, error) {
 	var empty execution.EntryState
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.journal == nil {
-		return empty, errors.New("demo entry requires a durable journal")
-	}
-	if !validEntryID(id) || o.Entry <= 0 || o.Lots <= 0 || wireSide(o.Direction) == "" || o.Kind != "post_only" && o.Kind != "limit" || o.Leverage == 0 || o.Leverage > guard.MaxLeverage {
-		return empty, errors.New("invalid demo post-only order")
-	}
-	recovered, err := d.recover(ctx)
-	if err != nil {
-		return empty, err
-	}
-	if recovered.ID != "" {
-		return empty, errors.New("demo journal requires a clean reconciliation before entry")
-	}
-	var positions []struct {
-		Symbol   string `json:"symbol"`
-		Side     string `json:"positionSide"`
-		Mode     string `json:"marginType"`
-		Amount   string `json:"positionAmt"`
-		Leverage string `json:"leverage"`
-	}
-	if err := d.signed(ctx, http.MethodGet, "/fapi/v2/positionRisk", symbolValues(), &positions); err != nil {
-		return empty, err
-	}
-	if len(positions) != 1 || positions[0].Symbol != guard.Symbol || positions[0].Side != "BOTH" || positions[0].Mode != "isolated" || !equalsUnits(positions[0].Amount, 3, 0) || positions[0].Leverage != strconv.FormatUint(uint64(o.Leverage), 10) {
-		return empty, errors.New("demo entry requires flat isolated one-way account at requested leverage")
-	}
-	if recovered.Snapshot.Position.Lots != 0 || len(recovered.Snapshot.RegularIDs) != 0 || len(recovered.Snapshot.Triggers) != 0 {
-		return empty, errors.New("demo entry requires a clean BTCUSDT account")
-	}
-	if err := d.checkEntryAccount(ctx, o); err != nil {
-		return empty, err
-	}
-	if err := d.checkMakerQuote(ctx, o); err != nil {
-		return empty, err
-	}
-	if err := d.journal.stage(ctx, id, o); err != nil {
-		return empty, err
+	if err := d.prepareEntry(ctx, id, o); err != nil {
+		return empty, fmt.Errorf("%w: %w", execution.ErrNotSent, err)
 	}
 	v := symbolValues()
 	v.Set("side", wireSide(o.Direction))
@@ -139,6 +108,51 @@ func (d *DemoExecution) SubmitPostOnly(ctx context.Context, id string, o guard.O
 		return empty, errors.New("demo entry does not match submission")
 	}
 	return decodeEntry(wire, id)
+}
+
+// prepareEntry checks everything that can refuse an entry, then saves the intent.
+func (d *DemoExecution) prepareEntry(ctx context.Context, id string, o guard.Order) error {
+	if d.journal == nil {
+		return errors.New("demo entry requires a durable journal")
+	}
+	if !validEntryID(id) || o.Entry <= 0 || o.Lots <= 0 || wireSide(o.Direction) == "" || o.Kind != "post_only" && o.Kind != "limit" || o.Leverage == 0 || o.Leverage > guard.MaxLeverage {
+		return errors.New("invalid demo post-only order")
+	}
+	if reason, err := d.journal.halted(ctx); err != nil {
+		return err
+	} else if reason != "" || d.broken.Load() {
+		return fmt.Errorf("demo entries are halted until the owner clears it: %s", reason)
+	}
+	recovered, err := d.recover(ctx)
+	if err != nil {
+		return err
+	}
+	if recovered.ID != "" {
+		return errors.New("demo journal requires a clean reconciliation before entry")
+	}
+	var positions []struct {
+		Symbol   string `json:"symbol"`
+		Side     string `json:"positionSide"`
+		Mode     string `json:"marginType"`
+		Amount   string `json:"positionAmt"`
+		Leverage string `json:"leverage"`
+	}
+	if err := d.signed(ctx, http.MethodGet, "/fapi/v2/positionRisk", symbolValues(), &positions); err != nil {
+		return err
+	}
+	if len(positions) != 1 || positions[0].Symbol != guard.Symbol || positions[0].Side != "BOTH" || positions[0].Mode != "isolated" || !equalsUnits(positions[0].Amount, 3, 0) || positions[0].Leverage != strconv.FormatUint(uint64(o.Leverage), 10) {
+		return errors.New("demo entry requires flat isolated one-way account at requested leverage")
+	}
+	if recovered.Snapshot.Position.Lots != 0 || len(recovered.Snapshot.RegularIDs) != 0 || len(recovered.Snapshot.Triggers) != 0 {
+		return errors.New("demo entry requires a clean BTCUSDT account")
+	}
+	if err := d.checkEntryAccount(ctx, o); err != nil {
+		return err
+	}
+	if err := d.checkMakerQuote(ctx, o); err != nil {
+		return err
+	}
+	return d.journal.stage(ctx, id, o, d.now().UnixMilli())
 }
 
 func equalsUnits(value string, decimals int, expected int64) bool {

@@ -27,6 +27,9 @@ type Readiness struct {
 }
 
 func (d *Demo) public(ctx context.Context, path string, dst any) error {
+	if err := d.checkHost(); err != nil {
+		return err
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, d.endpoint+path, nil)
 	if err != nil {
 		return errors.New("invalid demo public request")

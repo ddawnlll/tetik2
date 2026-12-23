@@ -2,6 +2,7 @@ package binance
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"math/big"
 	"net/http"
@@ -51,6 +52,14 @@ func (d *DemoExecution) checkEntryAccount(ctx context.Context, o guard.Order) er
 		if pos.Side != "BOTH" || !equalsUnits(pos.Amount, 8, 0) {
 			return errors.New("demo entry requires an otherwise flat dedicated account")
 		}
+	}
+	// Without a symbol the list covers the whole account.
+	var orders []json.RawMessage
+	if err := d.signed(ctx, http.MethodGet, "/fapi/v1/openOrders", url.Values{}, &orders); err != nil {
+		return err
+	}
+	if orders == nil || len(orders) != 0 {
+		return errors.New("demo entry requires an account without open orders in any symbol")
 	}
 	// Require initial margin rounded up plus a one-percent fee/slippage reserve.
 	notional := new(big.Int).Mul(big.NewInt(o.Entry), big.NewInt(o.Lots)) // ticks * lots
