@@ -54,6 +54,7 @@ The offline lab harness lives in `internal/lab` with the `lab stage-b` command. 
 ## Paper loop resilience
 
 A public feed failure (transport error, HTTP 429 or 5xx, stale candle) and a model provider error no longer end a paper run. Both retry with the backoff in `[resilience]`, while the owner halt and the status file keep the five-second rhythm. A billed but unusable model reply is still charged to the budget; without usage data the model stays disabled. Missed 1m candles are applied in order, so stops and targets are still checked, and they never fill a pending entry. A gap above `max_backfill_candles`, malformed data, and checkpoint or ledger errors still stop the run. `deploy/systemd/tetik-paper.service` is a unit for this mode; it is not installed by any command.
+The model client identifies itself with `User-Agent: tetik-llm/0.1` and sends one stable random `x-opencode-session` per client. OpenCode Go rejects generic HTTP-library agents and requests without a session header.
 
 ## Edge detectors (`internal/edge`)
 
