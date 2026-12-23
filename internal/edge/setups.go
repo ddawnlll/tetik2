@@ -386,9 +386,13 @@ func (c *contiguous) signal(f found, fees Fees) (Signal, string, error) {
 	if c.atr15.ready() {
 		atr15 = c.atr15.value
 	}
+	reached := false
+	if day := bar.CloseMS - bar.CloseMS%dayMS; c.dayStart == day {
+		reached = previousDayReached(f.side, *c.previous, c.dayHigh, c.dayLow)
+	}
 	p, count := plan(f, geometryInput{
 		close: bar.Close, atr: l.atrs[len(l.atrs)-1], atr15: atr15,
-		dayHigh: c.previous.view(f.side).High, dayReached: previousDayReached(f.side, *c.previous, c.dayHigh, c.dayLow),
+		dayHigh: c.previous.view(f.side).High, dayReached: reached,
 		pools: l.pools[1-f.side],
 	}, fees)
 	if count != "" {
