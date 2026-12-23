@@ -469,6 +469,24 @@ func TestPreviousDayTargetUsesOnlyClosedBars(t *testing.T) {
 	}
 }
 
+func TestPreviousDayTargetAtMidnightIsNotReached(t *testing.T) {
+	start := ms(t, "2023-12-31T12:00:00Z") // bar 35 closes at 2024-01-02T00:00:00Z
+	bars := buildBars(setupRows(t, setupFVG), start, hourMS)
+	decision := bars[35].CloseMS
+	all, _ := mustDetect(t, Input{Symbol: "XUSDT", M5: split(bars)}, "1h")
+	for _, s := range all {
+		if s.Setup != setupFVG || s.DecisionMS != decision {
+			continue
+		}
+		var ev evidence
+		if err := json.Unmarshal([]byte(s.EvidenceJSON), &ev); err != nil || ev.Target != "previous_day" {
+			t.Fatalf("a 00:00 decision skipped the previous-day target: %s (%v)", s.EvidenceJSON, err)
+		}
+		return
+	}
+	t.Fatal("no signal at the 00:00 decision")
+}
+
 // referenceATR is a second, direct Wilder ATR over whole bars.
 func referenceATR(bars []Bar) int64 {
 	var sum, atr int64
