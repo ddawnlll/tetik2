@@ -100,6 +100,13 @@ func TestUniverseUsesOnlyEarlierData(t *testing.T) {
 	if got := quarter(gone, utc(2023, 7, 1)); got["A00USDT"] != 0 {
 		t.Fatalf("a delisted symbol stayed: %v", got)
 	}
+	// Whether it trades again later must not matter.
+	resumed := build(func(daily map[string][]Daily) {
+		daily["A00USDT"] = append(flatDays(start, utc(2023, 6, 28), 1000), flatDays(utc(2023, 7, 20), end, 1000)...)
+	})
+	if got := quarter(resumed, utc(2023, 7, 1)); got["A00USDT"] != 0 || len(got) != 20 {
+		t.Fatalf("later candles let a symbol in: %v", got)
+	}
 }
 
 func TestUniverseKeepsDelistedSymbols(t *testing.T) {
