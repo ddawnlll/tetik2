@@ -16,17 +16,19 @@ type TrendCell struct {
 // Dossier is a closed-candle view. Level IDs always refer to this snapshot,
 // never a previous wake, and can be recorded without a wall clock.
 type Dossier struct {
-	AsOf       int64                   `json:"as_of_ms"`
-	Levels     map[string]DossierLevel `json:"levels"`
-	Timeframes map[string]TrendCell    `json:"timeframes"`
-	ATR15Ticks *int64                  `json:"atr15_ticks"`
-	Regime     *Regime                 `json:"regime"`
-	Structure  *Structure              `json:"structure"`
-	Profile    *Profile                `json:"volume_profile"`
-	Flow       *Flow                   `json:"order_flow"`
-	Funding    *Funding                `json:"settled_funding"`
-	Interest   *Interest               `json:"open_interest"`
-	Missing    []string                `json:"limitations"`
+	AsOf        int64                   `json:"as_of_ms"`
+	Levels      map[string]DossierLevel `json:"levels"`
+	Timeframes  map[string]TrendCell    `json:"timeframes"`
+	ATR15Ticks  *int64                  `json:"atr15_ticks"`
+	Regime      *Regime                 `json:"regime"`
+	Structure   *Structure              `json:"structure"`
+	Profile     *Profile                `json:"volume_profile"`
+	Flow        *Flow                   `json:"order_flow"`
+	Funding     *Funding                `json:"settled_funding"`
+	Interest    *Interest               `json:"open_interest"`
+	Missing     []string                `json:"limitations"`
+	Structure1H *Structure              `json:"market_structure_1h,omitempty"` // ids end in 1H
+	Structure4H *Structure              `json:"market_structure_4h,omitempty"` // ids end in 4H
 }
 
 type Funding struct {
@@ -95,7 +97,7 @@ func BuildDossier(asOf int64, series map[string][]Candle) Dossier {
 		var emaValue, atrValue float64
 		for _, c := range bars {
 			emaValue, _ = ema.Update(c)
-			if frame.name == "15m" {
+			if frame.name == "15m" || frame.name == "1h" || frame.name == "4h" {
 				atrValue, _ = atr.Update(c)
 			}
 		}
@@ -113,7 +115,16 @@ func BuildDossier(asOf int64, series map[string][]Candle) Dossier {
 		}
 		d.Timeframes[frame.name] = cell
 		if frame.name == "5m" {
-			d.Structure = addStructure(bars, d.Levels)
+			d.Structure = addStructure(bars, d.Levels, frame.suffix, "", equalTolerance)
+		}
+		// Higher frames need a warm ATR, because their tolerance is 0.1 x ATR.
+		if ticks := tickEstimate(atrValue); ticks > 0 && (frame.name == "1h" || frame.name == "4h") {
+			structure := addStructure(bars, d.Levels, frame.suffix, "_"+frame.suffix, ticks/10)
+			if frame.name == "1h" {
+				d.Structure1H = structure
+			} else {
+				d.Structure4H = structure
+			}
 		}
 		if frame.name == "15m" {
 			d.Profile = addVolumeProfile(bars, d.Levels)
@@ -141,6 +152,12 @@ func BuildDossier(asOf int64, series map[string][]Candle) Dossier {
 		d.Missing = append(d.Missing, "market_structure")
 	} else if len(d.Structure.Liquidity) == 0 {
 		d.Missing = append(d.Missing, "liquidity_pools")
+	}
+	if d.Structure1H == nil {
+		d.Missing = append(d.Missing, "market_structure_1h")
+	}
+	if d.Structure4H == nil {
+		d.Missing = append(d.Missing, "market_structure_4h")
 	}
 	if d.Profile == nil {
 		d.Missing = append(d.Missing, "volume_profile")
