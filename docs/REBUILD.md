@@ -76,9 +76,12 @@ The paper loop still reads 1m candles every five seconds and applies stops, targ
 One path opens a demo position: `runtime.demoEntry` calls `execution.Executor`, which calls `binance.DemoExecution` (ADR 0015, path A). The order comes from the owner's flags, never from a model. The command reads balance, day result, candles and quote from the demo exchange, asks the owner to type `yes` for each of the first ten trades, and then checks everything again. It cancels the entry at the maker timeout, protects every fill, removes the leftover stop or target, and copies the closed trade to `var/demo/ledger.sqlite` for the condition and tilt rules.
 
 - An error before the order leaves the process refuses the entry. An unknown result, a stop that is not confirmed, or evidence that stays inconsistent for 1.5 seconds also halts all later entries, also after a restart.
-- After a fill, the code protects the position that the account really shows. If the account stays unreadable, or the stop is refused, it sends a reduce-only close.
-- An order that the exchange does not know stays blocked. `core --demo-clear` is for the owner: it clears the halt, and drops such an order by name after one minute on a flat and empty account.
-- All demo commands use `var/demo` and only `TETIK_DEMO_API_KEY` and `TETIK_DEMO_API_SECRET`. Every request checks the host first.
+- After a fill, the code protects the position that the account really shows. If the account stays unreadable while filled lots have no known stop, or the stop is refused, it sends a reduce-only close. A stop signal (Ctrl-C) ends the command only when a reading proves that the position has its stop, or after two minutes with a clear error.
+- A trade that ends with a halt is an error, also when the account is flat.
+- `core --demo-halt` lets the owner halt a running demo command. It needs no credentials: the entry is cancelled, the stop stays, and new entries are refused.
+- An order that the exchange does not know stays blocked. `core --demo-clear` is for the owner: it clears both halts, and drops such an order by name after one minute on a flat and empty account.
+- All demo commands use `var/demo` and only `TETIK_DEMO_API_KEY` and `TETIK_DEMO_API_SECRET`. The first use of an account is pinned to its directory in `~/.local/state/tetik` (or `$XDG_STATE_HOME/tetik`); another directory is refused. Every request checks the host first.
+- Fees and results have up to eight decimals. They are rounded to micro-USDT against the account. The older risk evidence (`guard_source.go`) still refuses amounts below one micro-USDT, so such an amount denies the entry until the owner decides otherwise.
 - `[demo] poll_ms` is 1000, not the 500 proposed in the ADR: one cycle reads five endpoints, and together with the watchdog 500 ms would come close to the request limit.
 - Everything was tested on a local fake exchange only. Nothing was sent to Binance.
 

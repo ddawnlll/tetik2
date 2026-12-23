@@ -142,3 +142,28 @@ func TestEnsureProtectsAChangedPosition(t *testing.T) {
 		t.Fatalf("a flat account got a stop, or a success: %v %v", flat.placed, err)
 	}
 }
+
+// TestEnsureWithoutAnyReading: a position that has no known stop gets one, or a
+// close. A position that was just seen with a stop is left as it is.
+func TestEnsureWithoutAnyReading(t *testing.T) {
+	p := Position{Lots: 2, Entry: 700000, Leverage: 20}
+	for _, tc := range []struct {
+		name   string
+		reject bool
+		run    func(context.Context, Exchange, Position, int64, int64) error
+		calls  []string
+		ok     bool
+	}{
+		{"naked", false, Ensure, []string{"place:sl"}, true},
+		{"naked, stop refused", true, Ensure, []string{"place:sl", "place:sl", "close"}, false},
+		{"already protected", false, Adjust, nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			m := &moving{errs: 1 << 30, fake: fake{fail: tc.reject}}
+			if err := tc.run(t.Context(), m, p, 690000, 0); (err == nil) != tc.ok || !reflect.DeepEqual(m.calls, tc.calls) {
+				t.Fatalf("%v %v", m.calls, err)
+			}
+		})
+	}
+}

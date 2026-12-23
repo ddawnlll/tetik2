@@ -39,11 +39,14 @@ func Run(ctx context.Context, command string, args []string, out io.Writer) erro
 		if len(args) > 0 && args[0] == "--demo-entry" {
 			return runDemoEntry(ctx, args[1:], os.Stdin, out)
 		}
+		if len(args) > 0 && args[0] == "--demo-halt" {
+			return runDemoHalt(ctx, args[1:], out)
+		}
 		if len(args) > 0 && args[0] == "--demo-clear" {
 			return runDemoClear(ctx, args[1:], os.Stdin, out)
 		}
 		if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
-			_, err := fmt.Fprintln(out, "Production signed mode is disabled. Demo: tetik core --demo-entry|--demo-reconcile|--demo-protect|--demo-clear [--dir DIR]")
+			_, err := fmt.Fprintln(out, "Production signed mode is disabled. Demo: tetik core --demo-entry|--demo-reconcile|--demo-protect|--demo-halt|--demo-clear [--dir DIR]")
 			return err
 		}
 		return fmt.Errorf("%s: signed exchange mode is not enabled in the Go build", command)
@@ -76,7 +79,7 @@ func runDemoRecovery(ctx context.Context, args []string, out io.Writer, protect 
 	}
 	defer x.CloseJournal()
 	if protect {
-		result, checkErr := x.ProtectRecovered(ctx)
+		result, checkErr := protectDemo(ctx, x, demoStopLimit, time.Second)
 		return errors.Join(checkErr, json.NewEncoder(out).Encode(map[string]any{"mode": "demo", "operation": "recover_and_protect", "ok": checkErr == nil, "snapshot": result}))
 	}
 	result, checkErr := x.Recover(ctx)

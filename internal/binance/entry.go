@@ -24,6 +24,12 @@ type DemoExecution struct {
 	journal *entryJournal
 	mu      sync.Mutex
 	broken  atomic.Bool // a halt or journal step could not be saved
+
+	// What is known about the active trade when no reading works. One goroutine
+	// owns the trade, so these need no lock.
+	filled  int64 // entry lots that have filled
+	covered int64 // lots under a stop that was confirmed or seen
+	seen    bool  // covered is known; otherwise the journal is asked
 }
 
 var _ execution.Exchange = (*DemoExecution)(nil)
@@ -107,7 +113,9 @@ func (d *DemoExecution) SubmitPostOnly(ctx context.Context, id string, o guard.O
 	if wire.Side != wireSide(o.Direction) || !equalsUnits(wire.Quantity, 3, o.Lots) || !equalsUnits(wire.Price, 1, o.Entry) {
 		return empty, errors.New("demo entry does not match submission")
 	}
-	return decodeEntry(wire, id)
+	s, err := decodeEntry(wire, id)
+	d.filled = max(d.filled, s.FilledLots)
+	return s, err
 }
 
 // prepareEntry checks everything that can refuse an entry, then saves the intent.
@@ -190,5 +198,7 @@ func (d *DemoExecution) lookup(ctx context.Context, id string, o guard.Order) (e
 	if wire.Side != wireSide(o.Direction) || !equalsUnits(wire.Quantity, 3, o.Lots) || !equalsUnits(wire.Price, 1, o.Entry) {
 		return empty, errors.New("demo lookup does not match original intent")
 	}
-	return decodeEntry(wire, id)
+	s, err := decodeEntry(wire, id)
+	d.filled = max(d.filled, s.FilledLots)
+	return s, err
 }

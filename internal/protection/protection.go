@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -106,20 +107,45 @@ func ReadSnapshot(ctx context.Context, x Exchange) (Snapshot, error) {
 	}
 }
 
-// Ensure installs the new stop before canceling any superseded Tetik stops. If
-// the position has changed since the caller read it, the real one is protected.
+// Time limits of Ensure. One request may take about half a second, and a reading
+// needs three of them.
+const (
+	stopTimeout  = 5 * time.Second // reading, stop and its confirmation
+	checkTimeout = 2 * time.Second
+	closeTimeout = 4 * time.Second
+)
+
+// Ensure gives a position that has no known stop its stop, or closes it. It
+// installs the new stop before canceling any superseded Tetik stops. If the
+// position has changed since the caller read it, the real one is protected. If
+// the account is unreadable, the stop is sent for the position of the caller.
 // A failed target or superseded-order cancellation never removes protection.
 func Ensure(ctx context.Context, x Exchange, p Position, stop, target int64) error {
+	return ensure(ctx, x, p, stop, target, false)
+}
+
+// Adjust is Ensure for a position that was just seen with a stop. It never closes
+// the position only because the account is unreadable.
+func Adjust(ctx context.Context, x Exchange, p Position, stop, target int64) error {
+	return ensure(ctx, x, p, stop, target, true)
+}
+
+func ensure(ctx context.Context, x Exchange, p Position, stop, target int64, protected bool) error {
 	if !wellFormed(p) || !losing(p, stop) {
 		return errors.New("invalid protective stop")
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), stopTimeout+checkTimeout+closeTimeout)
 	defer cancel()
-	attemptCtx, stopAttempts := context.WithTimeout(ctx, 2*time.Second)
+	attemptCtx, stopAttempts := context.WithTimeout(ctx, stopTimeout)
 	defer stopAttempts()
-	snap, err := ReadSnapshot(attemptCtx, x)
+	readCtx, stopReading := context.WithTimeout(attemptCtx, checkTimeout)
+	snap, err := ReadSnapshot(readCtx, x)
+	stopReading()
 	if err != nil {
-		return fmt.Errorf("position unreadable, no stop sent: %w", err)
+		if protected {
+			return fmt.Errorf("position unreadable, the known stop was kept: %w", err)
+		}
+		snap = Snapshot{Position: p}
 	}
 	if snap.Position.Lots == 0 {
 		return errors.New("position closed during protection")
@@ -128,7 +154,8 @@ func Ensure(ctx context.Context, x Exchange, p Position, stop, target int64) err
 		// Protect what is really open. The wanted stop and target stay only when
 		// they fit the new position.
 		if !wellFormed(snap.Position) {
-			return errors.New("position changed to an invalid one during protection")
+			side, lots := closeSide(snap.Position.Lots), size(snap.Position.Lots)
+			return errors.Join(errors.New("position changed to an invalid one; reduce-only close sent"), x.Close(ctx, fmt.Sprintf("cl-%x", lots), side, lots))
 		}
 		if (snap.Position.Lots > 0) != (p.Lots > 0) {
 			target = 0
@@ -160,11 +187,17 @@ func Ensure(ctx context.Context, x Exchange, p Position, stop, target int64) err
 		return nil
 	}
 	if err := install(stopRequest, "sl"); err != nil {
-		check, stopCheck := context.WithTimeout(ctx, time.Second)
-		latest, readErr := x.Snapshot(check)
+		check, stopCheck := context.WithTimeout(ctx, checkTimeout)
+		latest, readErr := ReadSnapshot(check, x)
 		stopCheck()
+		if readErr == nil && latest.Position == p && slices.Contains(latest.Triggers, stopRequest) {
+			return nil // confirmed late
+		}
 		if readErr == nil && (latest.Position.Lots == 0 || Protected(latest)) {
 			return errors.Join(errors.New("requested stop was not confirmed; position is already flat or protected"), err)
+		}
+		if readErr != nil && protected {
+			return errors.Join(errors.New("requested stop was not confirmed; the known stop was kept"), err, readErr)
 		}
 		closeErr := x.Close(ctx, prefix("cl", p.Entry), side, lots)
 		return errors.Join(errors.New("protective stop placement failed"), err, readErr, closeErr)

@@ -35,7 +35,9 @@ type fakeDemo struct {
 	hideStop    bool // the stop is acknowledged, but it is in no list
 	hideFill    int  // position readings that still show a flat account
 	accountDown bool
-	otherOrders bool // an open order in another symbol
+	downOnFill  bool          // no reading works after the entry has filled
+	delay       time.Duration // before every answer
+	otherOrders bool          // an open order in another symbol
 	bid, ask    int64
 	quoteAge    time.Duration
 }
@@ -77,7 +79,7 @@ func (f *fakeDemo) trade(order int64, side string, lots, price int64, maker bool
 	}
 	f.nextID++
 	f.fills = append(f.fills, map[string]any{"id": f.nextID, "orderId": order, "time": time.Now().UnixMilli(), "symbol": "BTCUSDT", "side": side, "positionSide": "BOTH",
-		"qty": fixed.Format(lots, 3), "price": fixed.Format(price, 1), "commission": "0.01", "commissionAsset": "USDT", "realizedPnl": fixed.Format(realized, 6), "maker": maker})
+		"qty": fixed.Format(lots, 3), "price": fixed.Format(price, 1), "commission": "0.01000008", "commissionAsset": "USDT", "realizedPnl": fixed.Format(realized*100+realized/max(realized, -realized, 1)*3, 8), "maker": maker})
 }
 
 // fillEntry fills lots of a resting entry later on.
@@ -128,6 +130,10 @@ func (o *fakeOrder) wire() map[string]any {
 }
 
 func (f *fakeDemo) serve(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	delay := f.delay
+	f.mu.Unlock()
+	time.Sleep(delay)
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	q := r.URL.Query()
@@ -252,6 +258,7 @@ func (f *fakeDemo) serve(w http.ResponseWriter, r *http.Request) {
 		f.orders[client] = &fakeOrder{id: f.nextID, client: client, side: q.Get("side"), state: "NEW", lots: lots, price: price}
 		if f.fill > 0 {
 			f.fillEntry(client, min(f.fill, lots))
+			f.accountDown = f.accountDown || f.downOnFill
 		}
 		if f.lostReply {
 			w.WriteHeader(http.StatusServiceUnavailable)

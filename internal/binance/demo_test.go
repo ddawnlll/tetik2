@@ -116,6 +116,10 @@ func TestDemoRefusesProductionHost(t *testing.T) {
 				if name == "supervise" && host != "https://fapi.binance.com" {
 					continue // it retries for a while; one host is enough
 				}
+				// A failed supervision halts, and a halt would hide the host error.
+				if _, err := j.db.ExecContext(ctx, `DELETE FROM demo_halt`); err != nil {
+					t.Fatal(err)
+				}
 				if err := call(); err == nil || !strings.Contains(err.Error(), "refusing a host") {
 					t.Errorf("%s to %q: %v", name, host, err)
 				}

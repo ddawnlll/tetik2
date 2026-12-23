@@ -22,6 +22,7 @@ import (
 	"tetik/internal/fixed"
 	"tetik/internal/guard"
 	"tetik/internal/ledger"
+	"tetik/internal/protection"
 	"tetik/internal/signals"
 )
 
@@ -43,6 +44,8 @@ type demoEntry struct {
 	confirm func(context.Context, string) (bool, error)
 	out     io.Writer
 
+	stopLimit time.Duration // how long a stop request waits for a protected trade
+
 	brakeBaseline int64
 	brakeReady    bool
 }
@@ -52,11 +55,21 @@ func newDemoEntry(x *binance.DemoExecution, db *ledger.DB, g cfg.GuardRuntimeCon
 	if err != nil {
 		return nil, err
 	}
-	e := &demoEntry{x: x, db: db, guard: g, demo: d, now: now, confirm: confirm, out: out, flight: &guard.Preflight{}}
-	e.feed = publicFeed{base: base, http: &http.Client{Timeout: 2 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+	e := &demoEntry{x: x, db: db, guard: g, demo: d, now: now, confirm: confirm, out: out, flight: &guard.Preflight{}, stopLimit: demoStopLimit}
+	e.feed = publicFeed{base: base, http: &http.Client{Transport: checkedTransport{func() error { _, err := x.Endpoint(); return err }}, Timeout: 2 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 	e.gate = guard.New(db.SQL(), x, now).EnableConditionGate(g.Condition, g.Tilt)
 	e.exec, err = execution.New(x, e, e.gate, e.flight, now)
 	return e, err
+}
+
+// checkedTransport checks the demo host before every public request.
+type checkedTransport struct{ check func() error }
+
+func (c checkedTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if err := c.check(); err != nil {
+		return nil, err
+	}
+	return http.DefaultTransport.RoundTrip(r)
 }
 
 // State reads the balance, the result of the UTC day and the quote from the demo
@@ -64,6 +77,9 @@ func newDemoEntry(x *binance.DemoExecution, db *ledger.DB, g cfg.GuardRuntimeCon
 // version is the close time of the newest 15m candle that the preflight used.
 func (e *demoEntry) State(ctx context.Context) (execution.State, error) {
 	state, _, err := e.observe(ctx)
+	if err == nil {
+		err = e.brake(ctx) // last, so that a halt during the reading counts
+	}
 	return state, err
 }
 
@@ -204,11 +220,16 @@ func describe(o guard.Order) string {
 
 // supervise polls until the trade is settled. It cancels the entry at the maker
 // timeout, on an owner halt and when the process is asked to stop. A stop request
-// ends it after one more full cycle; the exchange stop and the watchdog remain.
+// ends it when a reading proves that the position has its stop, or after
+// stopLimit; the watchdog remains.
 func (e *demoEntry) supervise(ctx context.Context, deadline time.Time) error {
 	halted := false
+	var stopBy time.Time
 	for {
 		stopping := ctx.Err() != nil
+		if stopping && stopBy.IsZero() {
+			stopBy = time.Now().Add(e.stopLimit)
+		}
 		step, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 		if err := e.brake(step); err != nil && !halted {
 			halted = true
@@ -218,7 +239,7 @@ func (e *demoEntry) supervise(ctx context.Context, deadline time.Time) error {
 		r, err := e.x.Supervise(step, stopping || halted || late)
 		// An order that the exchange never confirms ends the wait only when a new
 		// reading proves an empty account.
-		unknown := err != nil && late && r.ID != "" && r.Entry.ExchangeID == 0
+		unknown := err != nil && (r.ID == "" || late && r.Entry.ExchangeID == 0)
 		if unknown {
 			s, readErr := e.x.Snapshot(step)
 			unknown = readErr == nil && s.Position.Lots == 0 && len(s.RegularIDs) == 0 && len(s.Triggers) == 0
@@ -227,19 +248,63 @@ func (e *demoEntry) supervise(ctx context.Context, deadline time.Time) error {
 		switch {
 		case err == nil && r.ID == "":
 			return nil
+		case unknown && r.ID == "":
+			return fmt.Errorf("no trade is active and the account is empty, but: %w", err)
 		case unknown:
 			return fmt.Errorf("the exchange does not confirm the order %s; it stays blocked until the owner runs core --demo-clear: %w", r.ID, err)
 		case err != nil:
 			e.report("supervision", err)
 		}
+		if p := r.Snapshot; stopping && err != nil && p.Position.Lots != 0 && safe(r) && len(p.RegularIDs) == 0 {
+			return fmt.Errorf("stopped; the position has a stop, but its evidence is inconsistent: %w", err)
+		}
+		if stopping && err != nil && time.Now().After(stopBy) {
+			return fmt.Errorf("stopped WITHOUT proof that the trade %s has a stop; check the account now: %w", r.ID, err)
+		}
+		if stopping && err == nil && safe(r) {
+			return fmt.Errorf("stopped while the trade %s is active; run core --demo-entry again to supervise it", r.ID)
+		}
 		if stopping {
-			return errors.Join(err, fmt.Errorf("stopped while the trade %s is active; run core --demo-entry again to supervise it", r.ID))
+			time.Sleep(e.demo.Poll)
+			continue
 		}
 		select {
 		case <-ctx.Done():
 		case <-time.After(e.demo.Poll):
 		}
 	}
+}
+
+// demoStopLimit is the default of stopLimit.
+const demoStopLimit = 2 * time.Minute
+
+// safe reports whether no entry rests and the whole position has a stop.
+func safe(r binance.DemoRecovery) bool {
+	return r.ID == "" || !r.Entry.Resting && protection.Protected(r.Snapshot)
+}
+
+// protectDemo repeats the protection until a reading proves it, for a fixed time.
+func protectDemo(ctx context.Context, x *binance.DemoExecution, limit, every time.Duration) (binance.DemoRecovery, error) {
+	ctx = context.WithoutCancel(ctx) // a stop signal must not leave a naked position
+	for end := time.Now().Add(limit); ; time.Sleep(every) {
+		r, err := x.ProtectRecovered(ctx)
+		if err == nil && !safe(r) {
+			err = errors.New("the demo position is not protected")
+		}
+		if err == nil || time.Now().After(end) {
+			return r, err
+		}
+	}
+}
+
+// notHalted turns a halt during the trade into an error, so that an emergency
+// close or an owner halt never looks like a normal end.
+func (e *demoEntry) notHalted(ctx context.Context) error {
+	reason, err := e.x.Halted(ctx)
+	if err == nil && reason != "" {
+		err = fmt.Errorf("the trade has ended, but demo entries are halted (%s); see core --demo-clear", reason)
+	}
+	return err
 }
 
 func (e *demoEntry) report(what string, err error) {
@@ -286,18 +351,16 @@ func (e *demoEntry) record(ctx context.Context) error {
 // run finishes an earlier trade if there is one. Otherwise it enters the given
 // order and supervises it until the account is flat again.
 func (e *demoEntry) run(ctx context.Context, id string, order *guard.Order) error {
-	earlier, err := e.x.Supervise(ctx, true)
+	finish := context.WithoutCancel(ctx)
+	earlier, err := e.x.Supervise(finish, true)
 	if err != nil || earlier.ID != "" {
 		if err != nil {
 			e.report("recovery", err)
 		}
 		if err := e.supervise(ctx, e.now().Add(e.demo.MakerTimeout)); err != nil {
-			return err
+			return errors.Join(err, e.record(finish))
 		}
-		if err := e.record(ctx); err != nil {
-			return err
-		}
-		return errors.New("an earlier trade was finished; no new entry was sent")
+		return errors.Join(errors.New("an earlier trade was finished; no new entry was sent"), e.record(finish), e.notHalted(finish))
 	}
 	if err := e.record(ctx); err != nil {
 		return err
@@ -318,7 +381,7 @@ func (e *demoEntry) run(ctx context.Context, id string, order *guard.Order) erro
 			return err
 		}
 	}
-	return errors.Join(err, e.supervise(ctx, e.now().Add(e.demo.MakerTimeout)), e.record(context.WithoutCancel(ctx)))
+	return errors.Join(err, e.supervise(ctx, e.now().Add(e.demo.MakerTimeout)), e.record(finish), e.notHalted(finish))
 }
 
 // demoClientID derives the order ID from the owner's trade name, so a repeated
@@ -439,5 +502,51 @@ func runDemoClear(ctx context.Context, args []string, in io.Reader, out io.Write
 	if reason, err = x.ClearByOwner(ctx, *order); err != nil {
 		return err
 	}
+	// An owner halt in the ledger ends only with a later resume.
+	if err := demoCommand(ctx, *dir, "resume", nil); err != nil {
+		return err
+	}
 	return json.NewEncoder(out).Encode(map[string]any{"mode": "demo", "exchange_writes": 0, "cleared_halt": reason, "dropped_order": *order})
+}
+
+// demoCommand saves an owner command where the running demo process reads it.
+func demoCommand(ctx context.Context, dir, command string, body map[string]any) error {
+	if body == nil {
+		body = map[string]any{}
+	}
+	at := time.Now().UnixMilli()
+	body["at"] = at
+	payload, err := json.Marshal(map[string]any{"human": map[string]any{command: body}})
+	if err != nil {
+		return err
+	}
+	db, err := ledger.OpenDurable(ctx, filepath.Join(dir, "ledger.sqlite"))
+	if err != nil {
+		return err
+	}
+	_, err = db.AppendEvent(ctx, at, "human", payload)
+	return errors.Join(err, db.Close())
+}
+
+// runDemoHalt works without credentials and while the demo process runs. That
+// process then cancels a resting entry, keeps the stop, and refuses new entries.
+func runDemoHalt(ctx context.Context, args []string, out io.Writer) error {
+	flags := flag.NewFlagSet("core --demo-halt", flag.ContinueOnError)
+	flags.SetOutput(out)
+	dir := flags.String("dir", demoDir, "demo state directory, the same for every demo command")
+	if err := flags.Parse(args); errors.Is(err, flag.ErrHelp) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	if flags.NArg() != 0 || *dir == "" {
+		return errors.New("invalid demo halt arguments")
+	}
+	if _, err := os.Stat(filepath.Join(*dir, "ledger.sqlite")); err != nil {
+		return errors.New("no demo ledger in this directory; nothing was halted")
+	}
+	if err := demoCommand(ctx, *dir, "halt", map[string]any{"reason": "core --demo-halt"}); err != nil {
+		return err
+	}
+	return json.NewEncoder(out).Encode(map[string]any{"mode": "demo", "exchange_writes": 0, "halted": true})
 }
