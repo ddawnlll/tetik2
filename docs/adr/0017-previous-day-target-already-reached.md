@@ -1,6 +1,13 @@
 # ADR 0017: a previous-day target that price has already reached
 
-**Status:** question for the owner. Nothing has changed yet. Date: 2026-12-23.
+**Status:** decided by the owner on 2026-12-23: **option B**. Implemented in #31.
+
+## Decision
+
+The owner chose **option B** on 2026-12-23: skip a previous-day extreme that
+price already reached between 00:00 UTC and the decision. Use only 5m bars that
+closed by the decision. If it was reached, use the next unswept pool, or give no
+signal when there is none. See the amendment in `docs/lab/004-plan.md`.
 
 ## The question
 
@@ -31,7 +38,7 @@ decision. Counted from 5m candles before the decision, without reading any outco
 ## Options
 
 - **A. Keep the rule of #15.** Add one sentence to the plan as a dated amendment. No rebuild.
-- **B. Skip a previous-day extreme that was already reached.** Use the next unswept pool,
+- **B. Skip a previous-day extreme that was already reached (chosen).** Use the next unswept pool,
   or give no signal when there is none. This follows the plan's wording. It needs a plan
   amendment, a new episode build, new digests and 40 new charts. The number of signals
   changes, and planned rewards get larger.
