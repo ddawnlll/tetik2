@@ -19,6 +19,10 @@ The list covers every contract of these kinds that has its first daily candle by
 2026-04-04, 180 days before the last quarter of the experiment. A contract that was
 listed later cannot enter any quarter.
 
+"Still trades at the end of the window" means that the candle of the last day before
+the quarter exists. Later candles are not used. No symbol near the top 20 has a hole on
+such a day, so this choice changes no quarter.
+
 | Contract | Kind | What it follows |
 | --- | --- | --- |
 | `BZUSDT` | commodity | Brent crude oil |
@@ -104,8 +108,9 @@ been looked at.
 
 XAUUSDT enters the universe on 2026-07-01. XAUUSDT, XAGUSDT and CLUSDT are in it
 on 2026-10-01. They look like gold, silver and oil. If only these three were
-removed, BZUSDT would enter, which looks like Brent oil, and stock contracts such
-as SNDKUSDT are close behind. The plan speaks of altcoins, but its written rule
+removed, BZUSDT would enter, which looks like Brent oil. Many stock contracts were
+listed in 2026; the largest, such as SNDKUSDT (first daily candle 2026-04-07), are too
+young for 2026-10-01 by a few days. The plan speaks of altcoins, but its written rule
 allows all of these. They affect only the holdout, so this must be decided before
 Stage D. Recommendation: exclude the whole class of commodity, stock and index
 contracts with an explicit list that is approved before the holdout is opened.

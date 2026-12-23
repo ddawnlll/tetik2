@@ -105,8 +105,9 @@ func Universe(daily map[string][]Daily) ([]Member, []Excluded) {
 		var ranked []entry
 		for _, symbol := range symbols {
 			days := trailing(daily[symbol], from)
-			// Listed for the whole window and still trading at its end.
-			listed := len(days) > 0 && daily[symbol][0].OpenMS <= from-universeDays*dayMS && daily[symbol][len(daily[symbol])-1].OpenMS >= from-dayMS
+			// Listed for the whole window and still trading on its last day. A
+			// later candle must not count: it is not known at the quarter start.
+			listed := len(days) > 0 && daily[symbol][0].OpenMS <= from-universeDays*dayMS && days[len(days)-1].OpenMS == from-dayMS
 			if listed {
 				ranked = append(ranked, entry{Member{Symbol: symbol, FromMS: from, ToMS: next, QuoteVolume: medianVolume(days)}, len(days)})
 			}
