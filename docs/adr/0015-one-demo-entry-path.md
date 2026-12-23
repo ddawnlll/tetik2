@@ -1,11 +1,25 @@
 # 0015: One demo entry path
 
-- Status: **proposed. The decision is OPEN and belongs to the owner.**
+- Status: **decided by the owner on 2026-12-23: path A.** See "Decision".
 - Card: #22 (V3-11), part 1
 - Date: 2026-12-22
 - Compared code: `main` at `6f86618`, PR #9 (`feat/demo-entry-loop`) at `ba1cb5e`
 
-No code changes with this record. Parts 2 and 3 wait for the owner's choice on #22.
+No code changes with this record.
+
+## Decision
+
+The owner decided on 2026-12-23:
+
+1. **Path A.** Keep `internal/execution`, port the parts listed below, and close PR #9
+   without merging it.
+2. **Credential names:** `TETIK_DEMO_API_KEY` and `TETIK_DEMO_API_SECRET` for all demo
+   commands.
+3. **Demo account:** a new account with no BTCUSDT trades.
+4. **Rejected order:** it stays blocked until the owner clears it with a command.
+
+Part 2 starts after #12, #13, #14 and #20 are merged. Agents send nothing to Binance.
+The rest of this record is the comparison on which the decision was based.
 
 ## The question
 
@@ -224,7 +238,7 @@ process must never receive either pair.
 
 ## Choices for the owner
 
-Please answer on #22. Nothing is chosen until then.
+Answered on 2026-12-23, see "Decision". The questions were:
 
 1. **Which path?**
    - **A (recommended):** keep `internal/execution`, port the list above, close PR #9.
@@ -236,7 +250,7 @@ Please answer on #22. Nothing is chosen until then.
 4. **An order the exchange rejected?** Stay blocked until the owner clears it with a
    command (recommended), or clear it automatically for a reviewed list of error codes.
 
-Part 2 also waits for #12, #13, #14 and #20. All four are open today.
+Part 2 also waits for #12, #13, #14 and #20.
 
 ## Not verified
 
