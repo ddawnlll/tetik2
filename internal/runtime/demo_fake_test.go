@@ -36,6 +36,7 @@ type fakeDemo struct {
 	hideFill    int  // position readings that still show a flat account
 	accountDown bool
 	onQuote     func()        // runs before each quote
+	keepEntry   bool          // every cancel of the entry fails
 	positionOut bool          // only the position reading fails
 	hideReads   int           // trigger lists that miss the stop
 	outOnShow   bool          // the position reading fails once the stop was shown
@@ -104,15 +105,18 @@ func (f *fakeDemo) trigger() {
 		}
 		delete(f.algos, id)
 		price, _ := fixed.Parse(a.Get("triggerPrice"), 1)
-		f.market(id, a.Get("side"), price)
+		lots, _ := fixed.Parse(a.Get("quantity"), 3)
+		f.market(id, a.Get("side"), lots, price)
 		return
 	}
 	f.t.Error("no stop to trigger")
 }
 
-func (f *fakeDemo) market(client, side string, price int64) int64 {
+// market closes at most the open position, as reduce-only orders do.
+func (f *fakeDemo) market(client, side string, lots, price int64) int64 {
 	f.nextID++
-	id, lots := f.nextID, max(f.lots, -f.lots)
+	id := f.nextID
+	lots = min(lots, max(f.lots, -f.lots))
 	f.orders[client] = &fakeOrder{id: id, client: client, side: side, state: "REDUCE", lots: lots, filled: lots, price: price}
 	f.trade(id, side, lots, price, false)
 	return id
@@ -260,7 +264,7 @@ func (f *fakeDemo) serve(w http.ResponseWriter, r *http.Request) {
 				refuse(-2022)
 				return
 			}
-			reply(map[string]any{"orderId": f.market(client, q.Get("side"), f.bid), "clientOrderId": client})
+			reply(map[string]any{"orderId": f.market(client, q.Get("side"), lots, f.bid), "clientOrderId": client})
 			return
 		}
 		if q.Get("timeInForce") != "GTX" {
@@ -284,7 +288,7 @@ func (f *fakeDemo) serve(w http.ResponseWriter, r *http.Request) {
 		reply(f.orders[client].wire())
 	case "DELETE /fapi/v1/order":
 		o := f.orders[q.Get("origClientOrderId")]
-		if o == nil || o.state != "NEW" && o.state != "PARTIALLY_FILLED" {
+		if f.keepEntry || o == nil || o.state != "NEW" && o.state != "PARTIALLY_FILLED" {
 			refuse(-2011)
 			return
 		}
