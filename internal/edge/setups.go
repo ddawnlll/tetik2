@@ -82,6 +82,9 @@ type contiguous struct {
 
 	atr15    wilder
 	previous *Bar // last complete UTC day
+	dayStart int64
+	dayHigh  int64 // current UTC day's high from closed 5m bars
+	dayLow   int64 // current UTC day's low from closed 5m bars
 	bias     structure
 	levels   levels
 	pending  [2][]sweep
@@ -124,6 +127,7 @@ func (f *btcFeed) advance(untilMS int64) {
 // except for pools, which are in the opposite one.
 type geometryInput struct {
 	close, atr, atr15, dayHigh int64
+	dayReached                 bool // price already reached the previous day's extreme today
 	pools                      []pool
 }
 
@@ -142,7 +146,9 @@ func plan(f found, g geometryInput, fees Fees) (planned, string) {
 	}
 	entry := f.fvg.twiceMid / 2
 	risk := max(entry-(f.reference-g.atr/stopBufferDivisor), g.atr15*stopFloorNum/stopFloorDen)
-	target, ok := g.dayHigh, g.dayHigh > entry
+	// ADR 0017, option B: a previous-day extreme already reached today is not a
+	// target. Use the next unswept pool, or no target.
+	target, ok := g.dayHigh, g.dayHigh > entry && !g.dayReached
 	var nearest *pool
 	for _, p := range g.pools {
 		if price := -p.price; price > entry && (!ok || price < target) {
@@ -300,6 +306,7 @@ func Detect(in Input, timeframe string, fees Fees) ([]Signal, map[string]int, er
 			c = newContiguous(step, biasStep)
 		}
 		c.nextMS = m.CloseMS
+		c.observeDay(m)
 		if b, ok := c.m15.add(m); ok {
 			c.atr15.add(b)
 		}
@@ -345,6 +352,26 @@ func Detect(in Input, timeframe string, fees Fees) ([]Signal, map[string]int, er
 	return signals, counts, nil
 }
 
+// observeDay tracks the UTC day range using only 5m bars that have closed.
+func (c *contiguous) observeDay(m Bar) {
+	day := m.OpenMS - m.OpenMS%dayMS
+	if day != c.dayStart {
+		c.dayStart, c.dayHigh, c.dayLow = day, m.High, m.Low
+		return
+	}
+	c.dayHigh = max(c.dayHigh, m.High)
+	c.dayLow = min(c.dayLow, m.Low)
+}
+
+// previousDayReached reports whether a 5m bar on the decision day, closed by
+// the decision, touched the previous UTC day's extreme on side.
+func previousDayReached(side int, previous Bar, dayHigh, dayLow int64) bool {
+	if side == long {
+		return dayHigh >= previous.High
+	}
+	return dayLow <= previous.Low
+}
+
 // signal turns a trigger on the last bar into prices and evidence.
 func (c *contiguous) signal(f found, fees Fees) (Signal, string, error) {
 	// Without the previous day the nearest target is unknown. A farther pool
@@ -361,7 +388,8 @@ func (c *contiguous) signal(f found, fees Fees) (Signal, string, error) {
 	}
 	p, count := plan(f, geometryInput{
 		close: bar.Close, atr: l.atrs[len(l.atrs)-1], atr15: atr15,
-		dayHigh: c.previous.view(f.side).High, pools: l.pools[1-f.side],
+		dayHigh: c.previous.view(f.side).High, dayReached: previousDayReached(f.side, *c.previous, c.dayHigh, c.dayLow),
+		pools: l.pools[1-f.side],
 	}, fees)
 	if count != "" {
 		return Signal{}, count, nil
