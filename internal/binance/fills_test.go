@@ -10,8 +10,6 @@ import (
 )
 
 func TestDemoFillsAfterRejectsNonadvancingPage(t *testing.T) {
-	t.Setenv("BINANCE_API_KEY", "fixture-key")
-	t.Setenv("BINANCE_API_SECRET", "fixture-secret")
 	now := time.UnixMilli(1_800_000_000_000)
 	fill := func(id int) string {
 		return fmt.Sprintf(`{"id":%d,"orderId":25,"time":%d,"symbol":"BTCUSDT","side":"SELL","positionSide":"BOTH","qty":"0.002","price":"70000.10","commission":"0.005","commissionAsset":"USDT","realizedPnl":"-0.000001","maker":false}`, id, now.UnixMilli())
@@ -34,7 +32,7 @@ func TestDemoFillsAfterRejectsNonadvancingPage(t *testing.T) {
 				fmt.Fprint(w, tc.body)
 			}))
 			defer server.Close()
-			d := &Demo{endpoint: server.URL, client: server.Client(), now: func() time.Time { return now }}
+			d := &Demo{endpoint: server.URL, loopback: true, client: server.Client(), now: func() time.Time { return now }, key: "fixture-key", secret: "fixture-secret"}
 			got, more, err := d.FillsAfter(t.Context(), 11, 2)
 			if tc.wantErr {
 				if err == nil || len(got) != 0 || more {
@@ -46,5 +44,20 @@ func TestDemoFillsAfterRejectsNonadvancingPage(t *testing.T) {
 				t.Fatalf("unexpected page: %+v %v %v", got, more, err)
 			}
 		})
+	}
+}
+
+func TestMicroUSDTRoundsAgainstTheAccount(t *testing.T) {
+	for _, tc := range []struct {
+		text string
+		cost bool
+		want int64
+	}{{"0.05600008", true, 56001}, {"-0.05600008", true, -56000}, {"0.05600008", false, 56000}, {"-0.05600008", false, -56001}, {"0.01", true, 10000}, {"-0.00000001", false, -1}, {"0", false, 0}} {
+		if got, err := microUSDT(tc.text, tc.cost); err != nil || got != tc.want {
+			t.Errorf("%s cost %v: %d, %v; want %d", tc.text, tc.cost, got, err, tc.want)
+		}
+	}
+	if _, err := microUSDT("0.000000001", true); err == nil {
+		t.Error("nine decimals accepted")
 	}
 }

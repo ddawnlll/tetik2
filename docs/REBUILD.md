@@ -75,6 +75,20 @@ The 12% policy loss limit in paper mode compares the result since 00:00 UTC, PnL
 
 The paper loop still reads 1m candles every five seconds and applies stops, targets and the breaker on each one. It calls the model only at startup, on the closes in `[wake] on_close` (1h and 4h), and after a fill, an exit or a cancelled order. Missed closes give one wake. A wake waits up to three minutes for a missing timeframe, and two cancelled orders in a row give one wake. Observation-only mode follows the same closes. The dossier now has 1h and 4h structure with their own level ids. `--paper-tools` uses `prompts/trader_paper.md`, which names only the tools that exist.
 
+## Demo entry (`core --demo-entry`)
+
+One path opens a demo position: `runtime.demoEntry` calls `execution.Executor`, which calls `binance.DemoExecution` (ADR 0015, path A). The order comes from the owner's flags, never from a model. The command reads balance, day result, candles and quote from the demo exchange, asks the owner to type `yes` for each of the first ten trades, and then checks everything again. It cancels the entry at the maker timeout, protects every fill, removes the leftover stop or target, and copies the closed trade to `var/demo/ledger.sqlite` for the condition and tilt rules.
+
+- An error before the order leaves the process refuses the entry. An unknown result, a stop that is not confirmed, or evidence that stays inconsistent for 1.5 seconds also halts all later entries, also after a restart.
+- After a fill, the code protects the position that the account really shows. If the account stays unreadable while filled lots have no known stop, or the stop is refused, it sends a reduce-only close. A stop signal (Ctrl-C) ends the command only when a reading proves that the position has its stop, or after two minutes with a clear error.
+- A trade that ends with a halt is an error, also when the account is flat.
+- `core --demo-halt` lets the owner halt a running demo command. It needs no credentials: the entry is cancelled, the stop stays, and new entries are refused.
+- An order that the exchange does not know stays blocked. `core --demo-clear` is for the owner: it clears both halts, and drops such an order by name after one minute on a flat and empty account.
+- All demo commands use `var/demo` and only `TETIK_DEMO_API_KEY` and `TETIK_DEMO_API_SECRET`. The first use of an account is pinned to its directory in `~/.local/state/tetik` (or `$XDG_STATE_HOME/tetik`); another directory is refused. Every request checks the host first.
+- Fees and results have up to eight decimals. They are rounded to micro-USDT against the account, including the wallet balance, unrealized profit and income in the risk evidence (`guard_source.go`). Amounts below one micro-USDT are rounded, not refused.
+- `[demo] poll_ms` is 1000, not the 500 proposed in the ADR: one cycle reads five endpoints, and together with the watchdog 500 ms would come close to the request limit.
+- Everything was tested on a local fake exchange only. Nothing was sent to Binance.
+
 ## Next coding task
 
 Finish G00 source inventory, record goldens from Rust, and add Clock/serialization + config parsing as independent tested Go packages. Do not start exchange order submission before the guard and demo safety review.

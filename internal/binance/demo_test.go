@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"tetik/internal/guard"
 	"tetik/internal/protection"
 )
 
@@ -21,8 +22,6 @@ func TestBinanceReferenceSignature(t *testing.T) {
 }
 
 func TestDemoProtectiveWireContract(t *testing.T) {
-	t.Setenv("BINANCE_API_KEY", "fixture-key")
-	t.Setenv("BINANCE_API_SECRET", "fixture-secret")
 	var placed atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fields := r.URL.Query()
@@ -58,7 +57,7 @@ func TestDemoProtectiveWireContract(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	d := &Demo{endpoint: server.URL, client: server.Client(), now: func() time.Time { return time.UnixMilli(1234) }}
+	d := &Demo{endpoint: server.URL, loopback: true, client: server.Client(), now: func() time.Time { return time.UnixMilli(1234) }, key: "fixture-key", secret: "fixture-secret"}
 	snap, err := d.Snapshot(t.Context())
 	if err != nil || !protection.Protected(snap) {
 		t.Fatalf("snapshot %+v: %v", snap, err)
@@ -71,5 +70,61 @@ func TestDemoProtectiveWireContract(t *testing.T) {
 	}
 	if err = d.Cancel(t.Context(), "manual"); err == nil {
 		t.Fatal("unowned cancel allowed")
+	}
+}
+
+// countingTransport fails the test when a request leaves the process.
+type countingTransport struct{ t *testing.T }
+
+func (c countingTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	c.t.Errorf("a request was sent to %s", r.URL.Host)
+	return nil, http.ErrHandlerTimeout
+}
+
+// TestDemoRefusesProductionHost changes the host after construction, so only a
+// check on every request can stop it.
+func TestDemoRefusesProductionHost(t *testing.T) {
+	ctx := t.Context()
+	for _, host := range []string{"https://fapi.binance.com", "https://api.binance.com", "http://demo-fapi.binance.com", "https://demo-fapi.binance.com:444", "https://demo-fapi.binance.com/x", "http://192.0.2.1", ""} {
+		for _, loopback := range []bool{false, true} {
+			d := &Demo{endpoint: host, loopback: loopback, client: &http.Client{Transport: countingTransport{t}}, now: time.Now, key: "fixture", secret: "fixture"}
+			j, err := openEntryJournal(ctx, t.TempDir(), "fixture")
+			if err != nil {
+				t.Fatal(err)
+			}
+			x := &DemoExecution{demoAdapter: d, journal: j}
+			calls := map[string]func() error{
+				"snapshot": func() error { _, err := d.Snapshot(ctx); return err },
+				"trigger": func() error {
+					return d.PlaceTrigger(ctx, protection.Trigger{ID: "sl-x", Side: -1, Lots: 1, Price: 1, Stop: true, ReduceOnly: true})
+				},
+				"cancel":    func() error { return d.Cancel(ctx, "ent-x") },
+				"close":     func() error { return d.Close(ctx, "cl-x", 1, 1) },
+				"fills":     func() error { _, _, err := d.FillsAfter(ctx, 0, 1); return err },
+				"account":   func() error { _, err := d.Account(ctx); return err },
+				"history":   func() error { _, err := d.History(ctx, time.Now().Add(-time.Hour), time.Now()); return err },
+				"readiness": func() error { _, err := d.CheckReadiness(ctx); return err },
+				"public":    func() error { return d.public(ctx, "/fapi/v1/time", &struct{}{}) },
+				"endpoint":  func() error { _, err := d.Endpoint(); return err },
+				"entry": func() error {
+					_, err := x.SubmitPostOnly(ctx, "ent-x", guard.Order{Direction: 1, Lots: 1, Entry: 700000, Stop: 690000, Leverage: 2, Kind: "post_only"})
+					return err
+				},
+				"supervise": func() error { _, err := x.Supervise(ctx, true); return err },
+			}
+			for name, call := range calls {
+				if name == "supervise" && host != "https://fapi.binance.com" {
+					continue // it retries for a while; one host is enough
+				}
+				// A failed supervision halts, and a halt would hide the host error.
+				if _, err := j.db.ExecContext(ctx, `DELETE FROM demo_halt`); err != nil {
+					t.Fatal(err)
+				}
+				if err := call(); err == nil || !strings.Contains(err.Error(), "refusing a host") {
+					t.Errorf("%s to %q: %v", name, host, err)
+				}
+			}
+			x.CloseJournal()
+		}
 	}
 }

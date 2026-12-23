@@ -13,8 +13,8 @@ import (
 
 func TestWatchdogRefusesProductionBeforeCreatingAudit(t *testing.T) {
 	t.Setenv("BINANCE_ENV", "live")
-	t.Setenv("BINANCE_API_KEY", "not-a-real-key")
-	t.Setenv("BINANCE_API_SECRET", "not-a-real-secret")
+	t.Setenv("TETIK_DEMO_API_KEY", "not-a-real-key")
+	t.Setenv("TETIK_DEMO_API_SECRET", "not-a-real-secret")
 	path := filepath.Join(t.TempDir(), "audit.jsonl")
 	for _, tc := range []struct {
 		args []string
@@ -36,8 +36,8 @@ func TestWatchdogRefusesProductionBeforeCreatingAudit(t *testing.T) {
 
 func TestWatchdogRefusesConcurrentOwner(t *testing.T) {
 	t.Setenv("BINANCE_ENV", "demo")
-	t.Setenv("BINANCE_API_KEY", "not-a-real-key")
-	t.Setenv("BINANCE_API_SECRET", "not-a-real-secret")
+	t.Setenv("TETIK_DEMO_API_KEY", "not-a-real-key")
+	t.Setenv("TETIK_DEMO_API_SECRET", "not-a-real-secret")
 	f, err := os.Create(filepath.Join(t.TempDir(), "audit.jsonl"))
 	if err != nil {
 		t.Fatal(err)

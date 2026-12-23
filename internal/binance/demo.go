@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -24,9 +25,20 @@ import (
 	"tetik/internal/protection"
 )
 
+// demoEndpoint is the only remote host that may receive a request.
+const demoEndpoint = "https://demo-fapi.binance.com"
+
+// Environment names of the demo credentials. There is no fallback to other
+// names, so a live key is never picked up.
+const (
+	demoKeyEnv    = "TETIK_DEMO_API_KEY"
+	demoSecretEnv = "TETIK_DEMO_API_SECRET"
+)
+
 // Demo is deliberately pinned to a demo host. It has no opening-order method.
 type Demo struct {
 	endpoint    string
+	loopback    bool // tests only: allows an address of this machine instead
 	client      *http.Client
 	now         func() time.Time
 	key, secret string
@@ -39,11 +51,45 @@ func NewDemo(now func() time.Time) (*Demo, error) {
 	if now == nil || os.Getenv("BINANCE_ENV") != "demo" {
 		return nil, errors.New("demo adapter requires BINANCE_ENV=demo")
 	}
-	if os.Getenv("BINANCE_API_KEY") == "" || os.Getenv("BINANCE_API_SECRET") == "" {
-		return nil, errors.New("demo exchange credentials missing")
+	key, secret := os.Getenv(demoKeyEnv), os.Getenv(demoSecretEnv)
+	if key == "" || secret == "" {
+		return nil, errors.New("demo exchange credentials missing: set " + demoKeyEnv + " and " + demoSecretEnv)
 	}
-	return &Demo{endpoint: "https://demo-fapi.binance.com", client: &http.Client{Timeout: 2 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, now: now}, nil
+	return &Demo{endpoint: demoEndpoint, client: demoClient(), now: now, key: key, secret: secret}, nil
 }
+
+func demoClient() *http.Client {
+	return &http.Client{Timeout: 2 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+}
+
+// NewLoopback connects to a fake exchange on this machine, for offline tests. It
+// signs with fixture credentials and refuses every other host.
+func NewLoopback(endpoint string, now func() time.Time) (*Demo, error) {
+	d := &Demo{endpoint: endpoint, loopback: true, client: demoClient(), now: now, key: "fixture", secret: "fixture"}
+	if endpoint == demoEndpoint {
+		return nil, errors.New("fixture credentials are for a local fake exchange only")
+	}
+	return d, d.checkHost()
+}
+
+// checkHost runs before every signed and public request.
+func (d *Demo) checkHost() error {
+	if d.endpoint == demoEndpoint {
+		return nil
+	}
+	if d.loopback {
+		u, err := url.Parse(d.endpoint)
+		if err == nil && u.Scheme == "http" && u.User == nil && u.Path == "" && u.RawQuery == "" && u.Fragment == "" {
+			if ip := net.ParseIP(u.Hostname()); ip != nil && ip.IsLoopback() {
+				return nil
+			}
+		}
+	}
+	return errors.New("refusing a host other than the Binance demo host")
+}
+
+// Endpoint returns the checked host, for public market data of the same exchange.
+func (d *Demo) Endpoint() (string, error) { return d.endpoint, d.checkHost() }
 
 func signature(payload, key string) string {
 	mac := hmac.New(sha256.New, []byte(key))
@@ -58,10 +104,10 @@ func (e apiError) Error() string {
 }
 
 func (d *Demo) signed(ctx context.Context, method, path string, fields url.Values, dst any) error {
-	key, secret := d.key, d.secret
-	if key == "" && secret == "" {
-		key, secret = os.Getenv("BINANCE_API_KEY"), os.Getenv("BINANCE_API_SECRET")
+	if err := d.checkHost(); err != nil {
+		return err
 	}
+	key, secret := d.key, d.secret
 	if key == "" || secret == "" {
 		return errors.New("demo exchange credentials missing")
 	}

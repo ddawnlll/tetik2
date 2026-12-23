@@ -9,8 +9,8 @@ import (
 
 func TestProductionCommandsFailClosed(t *testing.T) {
 	t.Setenv("BINANCE_ENV", "live")
-	t.Setenv("BINANCE_API_KEY", "fixture-key")
-	t.Setenv("BINANCE_API_SECRET", "fixture-secret")
+	t.Setenv("TETIK_DEMO_API_KEY", "fixture-key")
+	t.Setenv("TETIK_DEMO_API_SECRET", "fixture-secret")
 	for _, tc := range []struct {
 		args []string
 		want string

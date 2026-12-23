@@ -19,8 +19,6 @@ func TestDemoReadinessUsesOnlyGETAndDoesNotAuthorizeProduction(t *testing.T) {
 		{name: "filter drift", tick: "0.200", want: "price tick drift"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv("BINANCE_API_KEY", "fixture-key")
-			t.Setenv("BINANCE_API_SECRET", "fixture-secret")
 			now := time.UnixMilli(1_800_000_000_000)
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Method != http.MethodGet {
@@ -46,7 +44,7 @@ func TestDemoReadinessUsesOnlyGETAndDoesNotAuthorizeProduction(t *testing.T) {
 				}
 			}))
 			defer server.Close()
-			d := &Demo{endpoint: server.URL, client: server.Client(), now: func() time.Time { return now }}
+			d := &Demo{endpoint: server.URL, loopback: true, client: server.Client(), now: func() time.Time { return now }, key: "fixture-key", secret: "fixture-secret"}
 			got, err := d.CheckReadiness(t.Context())
 			if got.ProductionReady {
 				t.Fatal("demo authorized production")

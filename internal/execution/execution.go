@@ -21,12 +21,18 @@ type EntryState struct {
 	ExchangeID int64
 }
 
+// ErrNotSent marks a refusal before the entry left this process. Every other
+// submission error means that the outcome is unknown.
+var ErrNotSent = errors.New("entry not sent")
+
 // Exchange implements atomic exchange-side post-only submission and idempotent
 // client IDs. Lookup must distinguish a proven absence from an unknown outcome.
+// Halt durably refuses new entries until the owner clears it.
 type Exchange interface {
 	protection.Exchange
 	SubmitPostOnly(context.Context, string, guard.Order) (EntryState, error)
 	LookupEntry(context.Context, string) (EntryState, bool, error)
+	Halt(context.Context, string) error
 }
 
 // State is the latest authoritative admission view produced by the runtime.
@@ -60,16 +66,24 @@ func New(x Exchange, state StateSource, gate *guard.Gate, p *guard.Preflight, no
 	return &Executor{x: x, state: state, gate: gate, preflight: p, now: now}, nil
 }
 
+// halt latches the guard and records the reason durably. After a fill it runs
+// last, so that it never delays the protection.
+func (e *Executor) halt(ctx context.Context, reason string) error {
+	e.gate.Halt()
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	return e.x.Halt(ctx, reason)
+}
+
 // Halt latches the guard and cancels resting entries, never protection orders.
-func (e *Executor) Halt(ctx context.Context) error {
+func (e *Executor) Halt(ctx context.Context, reason string) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.gate.Halt()
+	errs := e.halt(ctx, reason)
 	snap, err := e.x.Snapshot(ctx)
 	if err != nil {
-		return err
+		return errors.Join(errs, err)
 	}
-	var errs error
 	for _, id := range snap.RegularIDs {
 		if strings.HasPrefix(id, "ent-") {
 			errs = errors.Join(errs, e.x.Cancel(ctx, id))
@@ -148,27 +162,35 @@ func (e *Executor) Enter(ctx context.Context, id string, o guard.Order, version 
 	if err != nil {
 		return err
 	}
-	if v := e.gate.Admit(ctx, call, state.Account, state.Market, state.Policy); !v.Allowed() {
+	v := e.gate.Admit(ctx, call, state.Account, state.Market, state.Policy)
+	if !v.Allowed() {
 		return fmt.Errorf("entry denied: %s", v.Clause)
+	}
+	if v.Qty != 0 {
+		if v.Qty < 0 || v.Qty > o.Lots {
+			return errors.New("invalid guard quantity")
+		}
+		o.Lots = v.Qty
 	}
 	if o.Direction > 0 && o.Entry >= state.Market.Ask || o.Direction < 0 && o.Entry <= state.Market.Bid {
 		return errors.New("entry_would_cross")
 	}
 	entry, submitErr := e.x.SubmitPostOnly(ctx, id, o)
+	if errors.Is(submitErr, ErrNotSent) {
+		return submitErr
+	}
 	if submitErr != nil {
 		var found bool
 		entry, found, err = e.x.LookupEntry(ctx, id)
 		if err != nil {
-			e.gate.Halt()
-			return errors.Join(errors.New("entry outcome unknown; gate halted"), submitErr, err)
+			return errors.Join(errors.New("entry outcome unknown; gate halted"), submitErr, err, e.halt(ctx, "entry outcome unknown"))
 		}
 		if !found {
 			return submitErr
 		}
 	}
 	if entry.FilledLots < 0 || entry.FilledLots > o.Lots {
-		e.gate.Halt()
-		return errors.New("invalid exchange fill quantity; gate halted")
+		return errors.Join(errors.New("invalid exchange fill quantity; gate halted"), e.halt(ctx, "invalid fill quantity"))
 	}
 	if entry.FilledLots == 0 {
 		return nil
@@ -187,43 +209,69 @@ func (e *Executor) ProtectFill(ctx context.Context, id string, o guard.Order, en
 	return e.protectFill(ctx, id, o, entry)
 }
 
-func (e *Executor) protectFill(ctx context.Context, id string, o guard.Order, entry EntryState) error {
+// protectFill returns nil only when the exchange confirmed a stop for the whole
+// filled position. Any other end halts, after a stop for the position that is
+// really open or a reduce-only close has been tried.
+func (e *Executor) protectFill(ctx context.Context, id string, o guard.Order, entry EntryState) (err error) {
 	// Critical protection must finish under its own short deadline if the
 	// controller was canceled just after the exchange reported the fill.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
 	defer cancel()
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, e.halt(ctx, "fill not protected as ordered"))
+		}
+	}()
 	var cancelErr error
 	if entry.Resting {
-		cancelErr = e.x.Cancel(ctx, id)
-		if cancelErr != nil {
-			e.gate.Halt()
+		short, stop := context.WithTimeout(ctx, readTimeout)
+		cancelErr = e.x.Cancel(short, id)
+		stop()
+	}
+	expected := func(p protection.Position) bool {
+		lots := p.Lots * o.Direction
+		return lots >= entry.FilledLots && lots <= o.Lots && p.Leverage == o.Leverage
+	}
+	p, readErr := e.readFill(ctx, expected)
+	switch {
+	case readErr != nil || p.Lots == 0:
+		return errors.Join(cancelErr, readErr, errors.New("fill not visible in the account; reduce-only close sent"), e.x.Close(ctx, "cl-"+id[len("ent-"):], -o.Direction, entry.FilledLots))
+	case p.Entry <= 0 || p.Leverage == 0 || p.Leverage > guard.MaxLeverage:
+		side, lots := int64(-1), p.Lots
+		if lots < 0 {
+			side, lots = 1, -lots
+		}
+		return errors.Join(cancelErr, errors.New("invalid position after a fill; reduce-only close sent"), e.x.Close(ctx, "cl-"+id[len("ent-"):], side, lots))
+	case !expected(p):
+		return errors.Join(cancelErr, errors.New("unexpected fill direction, size or leverage"), protection.Ensure(ctx, e.x, p, protection.StopFor(p, o.Stop), 0))
+	}
+	return errors.Join(cancelErr, protection.Ensure(ctx, e.x, p, protection.StopFor(p, o.Stop), o.Target))
+}
+
+// readTimeout bounds each step before the stop is sent.
+const readTimeout = 2 * time.Second
+
+// readFill reads the account until it shows the fill, for a short fixed time.
+// It then returns the last good reading, or an error if there was none.
+func (e *Executor) readFill(ctx context.Context, expected func(protection.Position) bool) (protection.Position, error) {
+	ctx, cancel := context.WithTimeout(ctx, readTimeout)
+	defer cancel()
+	var last protection.Position
+	var err error
+	for good := false; ; {
+		snap, readErr := e.x.Snapshot(ctx)
+		if readErr == nil {
+			last, good, err = snap.Position, true, nil
+			if expected(last) {
+				return last, nil
+			}
+		} else if !good {
+			err = readErr
+		}
+		select {
+		case <-ctx.Done():
+			return last, err
+		case <-time.After(100 * time.Millisecond):
 		}
 	}
-	snap, err := e.x.Snapshot(ctx)
-	if err != nil {
-		e.gate.Halt()
-		return errors.Join(cancelErr, err)
-	}
-	p := snap.Position
-	if p.Lots == 0 {
-		e.gate.Halt()
-		return errors.Join(cancelErr, errors.New("fill missing from snapshot; gate halted"))
-	}
-	if p.Lots > 0 && o.Direction != 1 || p.Lots < 0 && o.Direction != -1 {
-		e.gate.Halt()
-		return errors.Join(cancelErr, errors.New("unexpected fill direction"))
-	}
-	if p.Lots < -o.Lots || p.Lots > o.Lots || p.Leverage != o.Leverage {
-		e.gate.Halt()
-		return errors.Join(cancelErr, errors.New("unexpected fill size or leverage; gate halted"))
-	}
-	stop := o.Stop
-	if stop == 0 || o.Direction > 0 && stop >= p.Entry || o.Direction < 0 && stop <= p.Entry {
-		stop = guard.CrashStop(o.Direction, p.Entry, p.Leverage)
-	}
-	protectErr := protection.Ensure(ctx, e.x, p, stop, o.Target)
-	if protectErr != nil {
-		e.gate.Halt()
-	}
-	return errors.Join(cancelErr, protectErr)
 }

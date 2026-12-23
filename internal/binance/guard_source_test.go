@@ -13,14 +13,16 @@ import (
 func TestDemoReconstructReadsCompleteRiskEvidence(t *testing.T) {
 	now := time.Date(2026, 2, 6, 0, 0, 0, 3_000_000, time.UTC)
 	for _, tc := range []struct {
-		name, amount, position string
-		overfill               bool
-		ok                     bool
+		name, amount, position, wallet, unrealized string
+		overfill                                   bool
+		want                                       int64 // 0 = error
 	}{
-		{"complete split pages", "-1.50000000", "0.001", false, true},
-		{"sub-micro income", "-1.50000001", "0.001", false, false},
-		{"not flat at midnight", "-1.50000000", "0.002", false, false},
-		{"unprovable same millisecond", "-1.50000000", "0.001", true, false},
+		{"complete split pages", "-1.50000000", "0.001", "18.50000000", "0", false, 20_000_000},
+		{"sub-micro income", "-1.50000001", "0.001", "18.50000000", "0", false, 20_000_001},
+		{"sub-micro wallet", "-1.50000000", "0.001", "18.50000001", "0", false, 20_000_000},
+		{"sub-micro unrealized", "-1.50000000", "0.001", "18.50000000", "0.00000001", false, 20_000_000},
+		{"not flat at midnight", "-1.50000000", "0.002", "18.50000000", "0", false, 0},
+		{"unprovable same millisecond", "-1.50000000", "0.001", "18.50000000", "0", true, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			start := now.UnixMilli() - 3
@@ -35,7 +37,7 @@ func TestDemoReconstructReadsCompleteRiskEvidence(t *testing.T) {
 				case "/fapi/v1/time":
 					fmt.Fprintf(w, `{"serverTime":%d}`, now.UnixMilli())
 				case "/fapi/v2/account":
-					fmt.Fprintf(w, `{"multiAssetsMargin":false,"assets":[{"asset":"USDT","walletBalance":"18.50000000","unrealizedProfit":"0","updateTime":%d}],"positions":[{"symbol":"BTCUSDT","positionSide":"BOTH","positionAmt":%q,"updateTime":%d}]}`, start, tc.position, start)
+					fmt.Fprintf(w, `{"multiAssetsMargin":false,"assets":[{"asset":"USDT","walletBalance":%q,"unrealizedProfit":%q,"updateTime":%d}],"positions":[{"symbol":"BTCUSDT","positionSide":"BOTH","positionAmt":%q,"updateTime":%d}]}`, tc.wallet, tc.unrealized, start, tc.position, start)
 				case "/fapi/v1/income":
 					if lo == start && hi == now.UnixMilli() || tc.overfill {
 						_ = json.NewEncoder(w).Encode(make([]struct{}, 1000))
@@ -57,9 +59,9 @@ func TestDemoReconstructReadsCompleteRiskEvidence(t *testing.T) {
 				}
 			}))
 			defer srv.Close()
-			d := &Demo{endpoint: srv.URL, client: srv.Client(), key: "fixture", secret: "fixture", now: func() time.Time { return now }}
+			d := &Demo{endpoint: srv.URL, loopback: true, client: srv.Client(), key: "fixture", secret: "fixture", now: func() time.Time { return now }}
 			result, err := d.Reconstruct(t.Context())
-			if tc.ok && (err != nil || result != 20_000_000) || !tc.ok && (err == nil || result != 0) {
+			if tc.want > 0 && (err != nil || result != tc.want) || tc.want == 0 && (err == nil || result != 0) {
 				t.Fatalf("result %d error %v", result, err)
 			}
 		})

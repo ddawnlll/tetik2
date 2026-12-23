@@ -21,7 +21,7 @@ Reference: `ddawnlll/tetik` (`main` `5a54282`, 22 workspace crates). Golden fixt
 | `paper` | `internal/runtime` | partial | None yet (isolated `shadow --paper-tools`; separate checkpoint format) |
 | `radar` | `internal/radar` | partial | None yet (public scan/score/replay/paper present; **radar execution absent**) |
 | `llm` | `internal/llm` | partial | None yet (bounded HTTP transport + budget accounting only) |
-| `exec` | `internal/execution`, `internal/protection`, `internal/binance` | partial | None yet (local HTTP fixtures + read-only demo checks; **signed demo entry loop absent**, live disabled) |
+| `exec` | `internal/execution`, `internal/protection`, `internal/binance`, `internal/runtime` | partial | None yet (`core --demo-entry` against a local fake exchange only; never run on the demo exchange, live disabled) |
 | `console` | `internal/operator` | partial | None yet (read-only panels + paper controls; **full Kasa absent**) |
 | `learn` | `internal/learning` | partial | None yet (read-only recall + manual paper create/reinforce; **reviewer automation absent**) |
 | `memory` | `internal/runtime` | partial | None yet (bounded lesson recall only; full memory/compaction absent) |
@@ -37,7 +37,7 @@ Reference: `ddawnlll/tetik` (`main` `5a54282`, 22 workspace crates). Golden fixt
 - Radar execution
 - Full Kasa
 - Production watchdog ownership
-- Signed demo entry loop
+- Demo entry by the Trader (`core --demo-entry` takes the order from the owner only)
 
 ## Measured build and test numbers
 
@@ -57,12 +57,12 @@ Measured on **2026-11-24** on the named host: **6-core Intel(R) Xeon(R) CPU E5-2
 1. `go test -count=1 ./...`, `go test -race -count=1 ./...`, and `go vet ./...` must pass.
 2. Build with `CGO_ENABLED=0 go build -trimpath -o bin/tetik ./cmd/tetik`. Run `doctor --config-only`, `prompts-check`, and `shadow --scenario same-candle`. The last command must show zero signed endpoints, two paper fills, and no open position.
 3. Use copies of the reference ledger, an archive, and a Zstandard recording, never writable shared files. Compare replay hash, counts, net outcome, migrated schema, and coverage against the Rust fixtures.
-4. `core` and `watchdog` without demo flags must reject. `watchdog --demo`, `core --demo-reconcile`, and `core --demo-protect` must reject `BINANCE_ENV=live`. `radar-exec --execute` must reject before touching state.
+4. `core` and `watchdog` without demo flags must reject. `watchdog --demo`, `core --demo-entry`, `core --demo-reconcile`, `core --demo-protect` and `core --demo-clear` must reject `BINANCE_ENV=live`. `core --demo-halt` uses no credentials and sends nothing. `radar-exec --execute` must reject before touching state.
 5. Exercise local HTTP fixture failure cases: ambiguous maker POST without resend, wrong-side/stale/missing data, mismatched fills and position with unchanged cursor, lock contention, halt followed by resume in the same process, and independent stop installation before cancellation.
 
 ## Before signed demo acceptance
 
-- Implement and review a full guarded demo supervisor. It must use authoritative permissions, isolated one-way mode, leverage and margin/account evidence, verifiable opening balance and strict market freshness at dispatch, and block on ambiguity even across crashes. Never adopt an unknown order or infer a confirmed flat state from a missing response.
+- Review the demo supervisor (`core --demo-entry`, `docs/adr/0015-one-demo-entry-path.md`). It must use authoritative permissions, isolated one-way mode, leverage and margin/account evidence, verifiable opening balance and strict market freshness at dispatch, and block on ambiguity even across crashes. Never adopt an unknown order or infer a confirmed flat state from a missing response.
 - `doctor --demo-risk` independently reconstructs UTC opening equity using read-only signed demo requests. It rejects incomplete history, unsupported precision, changing account evidence and unprovable midnight positions. It neither writes a baseline nor authorizes entry.
 - On a dedicated flat demo account, verify instrument filters, the exact post-only response, partial and asynchronous fills, protection installation, cancellation/close responses, duplicate fills, reconnect, and ambiguous write recovery. Verify that conditional-order child fills can be linked to their reduce-only orders. Do not run these write tests against the production URL.
 - Rehearse an independent watchdog takeover with a killed core and stale heartbeat, including network timeouts, persistence errors, an exchange stop rejection and emergency close. A loopback fixture or `doctor` output is not exchange acceptance.
