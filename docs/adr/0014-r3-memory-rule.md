@@ -1,6 +1,6 @@
 # ADR 0014: a lesson is recalled only after a confirmed experiment
 
-- **Status:** decided by the owner on 2026-12-22 (rule R3), waiting for review of the code
+- **Status:** decided by the owner on 2026-12-22 (rule R3) and 2026-12-23 (paper, option A)
 - **Issue:** #21
 
 ## Context
@@ -25,7 +25,8 @@ promoted 33% of the lessons in pure noise.
 5. `tetik lessons revoke` hides a lesson again. Verdicts are append-only.
 6. The counters `support` and `contradict` stay for information. They are not in
    the Trader's prompt or in the `recall_lessons` answer, not even for ordering.
-7. A recalled lesson is for the paper session only. Demo needs its own approval.
+7. Running `tetik lessons import` is the owner's approval for the paper session, and for
+   nothing else. Demo and live each need a separate approval.
 
 ## What stays compatible
 
@@ -44,9 +45,12 @@ promoted 33% of the lessons in pure noise.
   signed.
 - The owner console still shows the old stored status of a lesson.
 
-## Open question for the owner
+## Question to the owner, answered on 2026-12-23
 
-`docs/lab/004-plan.md` says that a confirmed candidate may enter **shadow mode
+**Answer: option A.** The sentence in `docs/lab/004-plan.md` is amended to match, with the
+date.
+
+`docs/lab/004-plan.md` said that a confirmed candidate may enter **shadow mode
 only** and that paper keeps its own gate. Issue #21 says that a recalled lesson
 is for the paper session. The code follows the issue. Nothing reaches the Trader
 until the owner runs `tetik lessons import`, so nothing changes by itself.
