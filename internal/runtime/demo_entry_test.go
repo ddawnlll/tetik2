@@ -521,6 +521,36 @@ func TestDemoEntryFillsAgainAfterStop(t *testing.T) {
 	}
 }
 
+// TestDemoEntryFlatBetweenReadings: one reading shows both that the stop was used
+// and that the entry filled again. The old stop must not count after a restart.
+func TestDemoEntryFlatBetweenReadings(t *testing.T) {
+	r := newDemoRig(t)
+	r.x.fill, r.x.keepEntry, r.limit = 1, true, 500*time.Millisecond
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	wait := r.start(ctx, "one", demoOrder())
+	r.until("a stop for one lot", r.stopFor(1))
+	time.Sleep(500 * time.Millisecond)
+	r.x.with(func() {
+		r.x.rejectStop, r.x.rejectClose = true, true
+		r.x.trigger()
+		r.x.fillEntry(demoClientID("one"), 3)
+	})
+	time.Sleep(time.Second) // the checkpoint now shows three lots
+	stop()
+	if err := wait(); err == nil || !strings.Contains(err.Error(), "WITHOUT proof") {
+		t.Fatal(err)
+	}
+	r.x.with(func() { r.x.rejectStop, r.x.rejectClose, r.x.positionOut = false, false, true })
+	wait = r.start(t.Context(), "two", nil)
+	r.until("a close of all three lots", func() bool { return r.x.lots == 0 && r.x.positionOut })
+	r.x.with(func() { r.x.positionOut, r.x.keepEntry = false, false })
+	if err := wait(); err == nil {
+		t.Fatal("an emergency close reported success")
+	}
+	r.flat()
+}
+
 // TestDemoEntryStopShownLate: both confirmations of the stop miss it and the last
 // check shows it. An outage right after that must not lead to a close.
 func TestDemoEntryStopShownLate(t *testing.T) {
