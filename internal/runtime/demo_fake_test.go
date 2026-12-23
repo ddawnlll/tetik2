@@ -22,10 +22,13 @@ type fakeDemo struct {
 	lots, entry int64
 	leverage    int
 	wallet      string
+	incomeRows  []map[string]any
 	orders      map[string]*fakeOrder
 	algos       map[string]url.Values
 	fills       []map[string]any
 	nextID      int64
+	nextIncome  int64
+	updatedMS   int64
 	writes      []string // every POST and DELETE, in order
 
 	fill        int64 // lots of a new entry that fill at once
@@ -56,7 +59,7 @@ type fakeOrder struct {
 
 func newFakeDemo(t *testing.T) (*fakeDemo, string) {
 	t.Helper()
-	f := &fakeDemo{t: t, leverage: 5, wallet: "2000", orders: map[string]*fakeOrder{}, algos: map[string]url.Values{}, nextID: 100, bid: 700_000, ask: 700_010}
+	f := &fakeDemo{t: t, leverage: 5, wallet: "2000", orders: map[string]*fakeOrder{}, algos: map[string]url.Values{}, nextID: 100, nextIncome: 1, updatedMS: time.Now().Add(-time.Minute).UnixMilli(), bid: 700_000, ask: 700_010}
 	server := httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(server.Close)
 	return f, server.URL
@@ -83,9 +86,26 @@ func (f *fakeDemo) trade(order int64, side string, lots, price int64, maker bool
 	} else if f.entry == 0 {
 		f.entry = price
 	}
+	const commission = int64(1_000_008) // 0.01000008 USDT in 1e-8 USDT
+	realizedText := fixed.Format(realized*100+realized/max(realized, -realized, 1)*3, 8)
+	wallet, err := fixed.Parse(f.wallet, 8)
+	profit, parseErr := fixed.Parse(realizedText, 8)
+	if err != nil || parseErr != nil {
+		f.t.Errorf("fake wallet %q or realized %q: %v %v", f.wallet, realizedText, err, parseErr)
+	} else {
+		f.wallet = fixed.Format(wallet+profit-commission, 8)
+	}
+	at := time.Now().UnixMilli()
+	f.updatedMS = at
+	f.nextIncome++
+	f.incomeRows = append(f.incomeRows, map[string]any{"incomeType": "COMMISSION", "income": fixed.Format(-commission, 8), "asset": "USDT", "time": at, "tranId": f.nextIncome})
+	if realized != 0 {
+		f.nextIncome++
+		f.incomeRows = append(f.incomeRows, map[string]any{"incomeType": "REALIZED_PNL", "income": realizedText, "asset": "USDT", "time": at, "tranId": f.nextIncome})
+	}
 	f.nextID++
 	f.fills = append(f.fills, map[string]any{"id": f.nextID, "orderId": order, "time": time.Now().UnixMilli(), "symbol": "BTCUSDT", "side": side, "positionSide": "BOTH",
-		"qty": fixed.Format(lots, 3), "price": fixed.Format(price, 1), "commission": "0.01000008", "commissionAsset": "USDT", "realizedPnl": fixed.Format(realized*100+realized/max(realized, -realized, 1)*3, 8), "maker": maker})
+		"qty": fixed.Format(lots, 3), "price": fixed.Format(price, 1), "commission": "0.01000008", "commissionAsset": "USDT", "realizedPnl": realizedText, "maker": maker})
 }
 
 // fillEntry fills lots of a resting entry later on.
@@ -205,7 +225,7 @@ func (f *fakeDemo) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		reply([]any{map[string]any{"symbol": "BTCUSDT", "positionSide": "BOTH", "marginType": "isolated", "positionAmt": fixed.Format(lots, 3), "entryPrice": fixed.Format(entry, 1), "leverage": strconv.Itoa(f.leverage)}})
 	case "GET /fapi/v2/account":
-		at := now.Add(-time.Minute).UnixMilli()
+		at := f.updatedMS
 		reply(map[string]any{"canTrade": true, "multiAssetsMargin": false,
 			"assets":    []any{map[string]any{"asset": "USDT", "walletBalance": f.wallet, "unrealizedProfit": "0", "availableBalance": f.wallet, "updateTime": at}},
 			"positions": []any{map[string]any{"symbol": "BTCUSDT", "positionSide": "BOTH", "positionAmt": fixed.Format(f.lots, 3), "updateTime": at}}})
@@ -245,7 +265,15 @@ func (f *fakeDemo) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		reply(rows)
 	case "GET /fapi/v1/income":
-		reply([]any{})
+		lo, _ := strconv.ParseInt(q.Get("startTime"), 10, 64)
+		hi, _ := strconv.ParseInt(q.Get("endTime"), 10, 64)
+		rows := []any{}
+		for _, row := range f.incomeRows {
+			if at := row["time"].(int64); at >= lo && at <= hi {
+				rows = append(rows, row)
+			}
+		}
+		reply(rows)
 	case "GET /fapi/v1/order":
 		for _, o := range f.orders {
 			if o.client == q.Get("origClientOrderId") || strconv.FormatInt(o.id, 10) == q.Get("orderId") {
