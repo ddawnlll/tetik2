@@ -618,6 +618,16 @@ func (d *DemoExecution) remember(r DemoRecovery) {
 	}
 }
 
+// Snapshot also remembers a stop that it shows. The protection code may see the
+// stop only here, when the confirmation of the order itself was lost.
+func (d *DemoExecution) Snapshot(ctx context.Context) (protection.Snapshot, error) {
+	s, err := d.demoAdapter.Snapshot(ctx)
+	if err == nil && s.Position.Lots != 0 && protection.Protected(s) {
+		d.covered, d.seen = max(s.Position.Lots, -s.Position.Lots), true
+	}
+	return s, err
+}
+
 // closeUncovered sends a reduce-only close for the filled lots that no stop is
 // known to cover, while the account is unreadable.
 func (d *DemoExecution) closeUncovered(ctx context.Context, r DemoRecovery) error {
@@ -628,11 +638,17 @@ func (d *DemoExecution) closeUncovered(ctx context.Context, r DemoRecovery) erro
 			return err // an unreadable step does not prove that there is no stop
 		}
 	}
+	// The checkpoint knows which part of the entry has been closed again.
+	var closed int64
+	if err := d.journal.db.QueryRowContext(ctx, `SELECT entry_lots-abs(lots) FROM demo_cursor WHERE slot=1`).Scan(&closed); err != nil {
+		return err
+	}
 	filled := max(d.filled, r.Entry.FilledLots)
-	if filled <= covered {
+	naked := filled - closed - covered
+	if naked <= 0 {
 		return nil
 	}
-	err := d.Close(ctx, "cl-"+r.ID[len("ent-"):], -r.Original.Direction, filled-covered)
+	err := d.Close(ctx, "cl-"+r.ID[len("ent-"):], -r.Original.Direction, naked)
 	if err == nil {
 		d.covered, d.seen = filled, true // never close the same lots twice
 	}

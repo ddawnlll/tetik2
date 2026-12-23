@@ -35,6 +35,10 @@ type fakeDemo struct {
 	hideStop    bool // the stop is acknowledged, but it is in no list
 	hideFill    int  // position readings that still show a flat account
 	accountDown bool
+	onQuote     func()        // runs before each quote
+	positionOut bool          // only the position reading fails
+	hideReads   int           // trigger lists that miss the stop
+	outOnShow   bool          // the position reading fails once the stop was shown
 	downOnFill  bool          // no reading works after the entry has filled
 	delay       time.Duration // before every answer
 	otherOrders bool          // an open order in another symbol
@@ -155,6 +159,9 @@ func (f *fakeDemo) serve(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, `{"symbols":[{"symbol":"BTCUSDT","status":"TRADING","contractType":"PERPETUAL","quoteAsset":"USDT","filters":[{"filterType":"PRICE_FILTER","tickSize":"0.1"},{"filterType":"LOT_SIZE","stepSize":"0.001"}]}]}`)
 		return
 	case "/fapi/v1/ticker/bookTicker":
+		if f.onQuote != nil {
+			f.onQuote()
+		}
 		reply(map[string]any{"symbol": "BTCUSDT", "bidPrice": fixed.Format(f.bid, 1), "askPrice": fixed.Format(f.ask, 1), "time": now.Add(-f.quoteAge).UnixMilli()})
 		return
 	case "/fapi/v1/klines":
@@ -182,6 +189,10 @@ func (f *fakeDemo) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.Method + " " + r.URL.Path {
 	case "GET /fapi/v2/positionRisk":
+		if f.positionOut {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
 		lots, entry := f.lots, f.entry
 		if lots != 0 && f.hideFill > 0 {
 			f.hideFill--
@@ -206,8 +217,14 @@ func (f *fakeDemo) serve(w http.ResponseWriter, r *http.Request) {
 		reply(rows)
 	case "GET /fapi/v1/openAlgoOrders":
 		rows := []any{}
+		missing := f.hideReads > 0 && len(f.algos) > 0
+		if missing {
+			f.hideReads--
+		} else if f.outOnShow && len(f.algos) > 0 {
+			f.outOnShow, f.positionOut = false, true
+		}
 		for id, a := range f.algos {
-			if f.hideStop && a.Get("type") == "STOP_MARKET" {
+			if (f.hideStop || missing) && a.Get("type") == "STOP_MARKET" {
 				continue
 			}
 			rows = append(rows, map[string]any{"clientAlgoId": id, "symbol": "BTCUSDT", "side": a.Get("side"), "orderType": a.Get("type"), "triggerPrice": a.Get("triggerPrice"), "quantity": a.Get("quantity"), "reduceOnly": true, "workingType": a.Get("workingType")})
