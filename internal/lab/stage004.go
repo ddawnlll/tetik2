@@ -1302,7 +1302,7 @@ const stageDTitle = "\n# Experiment 004 - Stage D, holdout\n"
 func reportStageD(r Holdout, status edge.HoldoutStatus, cfg StageConfig) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, `
-Opened once, approved by %s. A confirmed candidate may enter shadow mode only.
+Opened once, approved by %s. A confirmed candidate may enter paper only, and only after the owner has imported this result. Demo and live each need a separate approval.
 
 Means are in R per evidence item, negated for skip candidates. %d of %d signals have no result, because data is missing or the trade was still open at the end of the data.
 

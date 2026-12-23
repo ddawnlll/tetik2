@@ -737,7 +737,7 @@ func TestRotationHidesGroupsTooSmall(t *testing.T) {
 	}
 }
 
-const testPlan = "4865306d89b1e2384392b97253dcfd77bcbd8acbde67ed02933c186a96a47b01"
+const testPlan = "3cdeb4374bfdf1aab9768112882071444f588e1ff1901be3b921c8d8691ea901"
 
 // world is a small settled database with its market.
 type world struct {
