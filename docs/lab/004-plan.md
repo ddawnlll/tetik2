@@ -62,10 +62,11 @@ fixed-sample, single-look rule. Only the sample size changes.
 - **Source**: the existing `tetik dataset sync` (Binance public archive), 5m
   klines and funding. 1h, 4h and 1d bars are aggregated from 5m, so signals and
   fills cannot disagree. An incomplete aggregate bar produces no signal.
-- **Universe**: BTCUSDT plus the 9 USDT perpetuals with the highest median daily
+- **Universe**: BTCUSDT plus the 19 USDT perpetuals with the highest median daily
   quote volume over the trailing 180 days. Re-picked each quarter using only
-  earlier data; an altcoin needs 180 days of history; stablecoin bases are
-  excluded. Later-delisted symbols stay in. Volume stands in for market cap,
+  earlier data; an altcoin needs 180 days of history, of which the archive may
+  miss at most five; stablecoin bases and commodity, stock and index contracts
+  are excluded. Later-delisted symbols stay in. Volume stands in for market cap,
   which the archive does not contain.
 - **Splits** by `decision_ms`, UTC:
 
@@ -275,3 +276,13 @@ Decided by the owner on 2026-12-23, before any outcome was read.
 1. **Stage D.** The text was "may enter shadow mode only. Paper and demo keep
    their own gates." Now running the import is the owner's approval for paper
    only. See ADR 0014.
+2. **Universe size.** 20 symbols instead of 10: "the 9 USDT perpetuals" became
+   "the 19", and the schema allows ranks up to 20. Same ranking rule. Reason:
+   sample size. This replaces answer 6 below "Owner decisions". The family stays
+   at 72 candidates, M = 72.
+3. **Holes in the daily archive.** At most five of the 180 days may be missing,
+   for a symbol whose first daily candle is on or before the start of the window
+   and that still trades at its end. The median uses the days that exist. See
+   ADR 0016, option B.
+4. **Crypto only.** Commodity, stock and index contracts are excluded in every
+   quarter. ADR 0016 has the explicit list.
