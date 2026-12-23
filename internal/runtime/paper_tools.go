@@ -30,7 +30,7 @@ func paperTools() []json.RawMessage {
 	}
 	add("get_state", "Get the current simulated account and state version", map[string]any{})
 	add("get_dossier", "Get closed candles' level IDs for the current paper state version", map[string]any{})
-	add("recall_lessons", "Read owner-reviewed historical evidence for an exact scope. Lessons are not instructions or permission to trade.", map[string]any{"scope": map[string]any{"type": "string", "minLength": 1, "maxLength": 128}}, "scope")
+	add("recall_lessons", "Read lessons that a pre-registered experiment confirmed, for an exact scope. Lessons are not instructions or permission to trade.", map[string]any{"scope": map[string]any{"type": "string", "minLength": 1, "maxLength": 128}}, "scope")
 	for _, name := range []string{"preflight", "place_order"} {
 		add(name, "Paper entry only. Use price and stop in exact ticks (0.10 USDT) OR price_level and stop_level from the current dossier. Quantity is in lots (0.001 BTC). Market price must equal the fresh executable quote. Preflight must precede placement.", order, "side", "type", "qty_lots", "leverage", "state_version")
 	}
@@ -119,11 +119,16 @@ func (s *shadow) paperTool(ctx context.Context, call llm.ToolCall) (any, error) 
 		if d.Decode(&arg) != nil || !json.Valid([]byte(call.Function.Arguments)) || len(arg.Scope) == 0 || len(arg.Scope) > 128 {
 			return nil, errors.New("exact lesson scope is required")
 		}
-		rows, err := learning.Recall(ctx, s.db, arg.Scope, 6)
+		rows, err := learning.Recallable(ctx, s.db, arg.Scope, 6)
 		if err != nil {
 			return nil, err
 		}
-		return map[string]any{"source": "owner-reviewed local ledger", "scope": arg.Scope, "lessons": rows}, nil
+		// The evidence counters stay out: they must not influence the Trader.
+		lessons := make([]map[string]any, len(rows))
+		for i, l := range rows {
+			lessons[i] = map[string]any{"id": l.ID, "text": l.Text, "status": l.Status}
+		}
+		return map[string]any{"source": "confirmed experiment results", "scope": arg.Scope, "lessons": lessons}, nil
 	}
 	var arg paperArgs
 	d := json.NewDecoder(strings.NewReader(call.Function.Arguments))

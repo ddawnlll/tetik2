@@ -1,8 +1,63 @@
 # ADR 0016: Holes in the daily archive and the universe of experiment 004
 
-Status: **OPEN, owner decision needed before Stage B is run on real data.**
+Status: **decided by the owner on 2026-12-23, before any outcome was read.**
 
-## Problem
+## Decision
+
+1. **Option B:** at most five of the 180 days may be missing.
+2. **Crypto only:** all commodity, stock and index contracts are excluded in every
+   quarter. The list is below.
+3. **20 symbols instead of 10:** BTCUSDT and the next 19 by the same ranking rule.
+   The reason is sample size. All 72 candidates and M = 72 stay.
+
+The settled outcomes of the old universe are deleted unread, and the dataset is
+built again from nothing. Plan 004 has the matching dated amendments.
+
+### Excluded contracts
+
+The list covers every contract of these kinds that has its first daily candle by
+2026-04-04, 180 days before the last quarter of the experiment. A contract that was
+listed later cannot enter any quarter.
+
+| Contract | Kind | What it follows |
+| --- | --- | --- |
+| `BZUSDT` | commodity | Brent crude oil |
+| `CLUSDT` | commodity | WTI crude oil |
+| `COPPERUSDT` | commodity | copper |
+| `NATGASUSDT` | commodity | natural gas |
+| `PAXGUSDT` | commodity | gold, through the PAX Gold token |
+| `XAGUSDT` | commodity | silver |
+| `XAUTUSDT` | commodity | gold, through the Tether Gold token |
+| `XAUUSDT` | commodity | gold |
+| `XPDUSDT` | commodity | palladium |
+| `XPTUSDT` | commodity | platinum |
+| `AMZNUSDT` | stock | Amazon |
+| `COINUSDT` | stock | Coinbase |
+| `CRCLUSDT` | stock | Circle |
+| `EWJUSDT` | stock | fund of Japanese stocks |
+| `EWYUSDT` | stock | fund of South Korean stocks |
+| `GOOGLUSDT` | stock | Alphabet |
+| `HOODUSDT` | stock | Robinhood |
+| `INTCUSDT` | stock | Intel |
+| `METAUSDT` | stock | Meta Platforms |
+| `MSTRUSDT` | stock | Strategy |
+| `NVDAUSDT` | stock | Nvidia |
+| `PAYPUSDT` | stock | PayPay |
+| `PLTRUSDT` | stock | Palantir |
+| `TSLAUSDT` | stock | Tesla |
+| `ALLUSDT` | index | all USDT perpetuals of the exchange |
+| `BLUEBIRDUSDT` | index | BNB, DOGE and MASK |
+| `BTCDOMUSDT` | index | Bitcoin against large altcoins |
+| `DEFIUSDT` | index | DeFi tokens |
+| `FOOTBALLUSDT` | index | football fan tokens |
+
+The kinds were taken from public launch announcements and news, not from prices or
+results. `XAUTUSDT`, `BTCDOMUSDT` and `FOOTBALLUSDT` had the weakest sources.
+
+**Judgement call:** `PAXGUSDT` and `XAUTUSDT` are crypto tokens, but their price is the
+price of gold. They are treated as commodities.
+
+## Problem, as described before the decision
 
 Plan 004 ranks a symbol only when it has a daily candle on all 180 days before a
 quarter. The public Binance archive itself has no data for about 49 symbols on
@@ -54,8 +109,3 @@ as SNDKUSDT are close behind. The plan speaks of altcoins, but its written rule
 allows all of these. They affect only the holdout, so this must be decided before
 Stage D. Recommendation: exclude the whole class of commodity, stock and index
 contracts with an explicit list that is approved before the holdout is opened.
-
-## Until the decision
-
-The code follows the plan literally. Nothing was changed in
-`docs/lab/004-plan.md`.
