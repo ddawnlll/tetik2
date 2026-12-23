@@ -30,6 +30,25 @@ type publicFeed struct {
 	http *http.Client
 }
 
+// feedError marks a retryable public-data failure: transport error, timeout,
+// HTTP 429 or 5xx, or a stale newest candle.
+type feedError struct{ err error }
+
+func (e feedError) Error() string { return e.err.Error() }
+func (e feedError) Unwrap() error { return e.err }
+
+// backoff returns base * 2^(n-1), capped at max, for the n-th consecutive failure.
+func backoff(n int, base, max time.Duration) time.Duration {
+	d := min(base, max)
+	for ; n > 1 && d < max; n-- {
+		if d > max/2 {
+			return max
+		}
+		d *= 2
+	}
+	return d
+}
+
 func (f publicFeed) get(ctx context.Context, path string, dst any) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, f.base+path, nil)
 	if err != nil {
@@ -37,16 +56,20 @@ func (f publicFeed) get(ctx context.Context, path string, dst any) error {
 	}
 	response, err := f.http.Do(req)
 	if err != nil {
-		return err
+		return feedError{err}
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		return fmt.Errorf("public market HTTP %d", response.StatusCode)
+		err := fmt.Errorf("public market HTTP %d", response.StatusCode)
+		if response.StatusCode == http.StatusTooManyRequests || response.StatusCode >= 500 {
+			return feedError{err}
+		}
+		return err
 	}
 	const limit = 1 << 20
 	data, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
 	if err != nil {
-		return err
+		return feedError{err}
 	}
 	if len(data) > limit {
 		return errors.New("market response too large")
@@ -54,9 +77,16 @@ func (f publicFeed) get(ctx context.Context, path string, dst any) error {
 	return json.Unmarshal(data, dst)
 }
 
+// klineWindow is the usual request size: 60 closed candles and the open one.
+const klineWindow = 61
+
 func (f publicFeed) klines(ctx context.Context, interval string, now time.Time) ([]candle, error) {
+	return f.lastKlines(ctx, interval, now, klineWindow)
+}
+
+func (f publicFeed) lastKlines(ctx context.Context, interval string, now time.Time, limit int) ([]candle, error) {
 	var rows [][]json.RawMessage
-	if err := f.get(ctx, "/fapi/v1/klines?symbol=BTCUSDT&interval="+interval+"&limit=61", &rows); err != nil {
+	if err := f.get(ctx, "/fapi/v1/klines?symbol=BTCUSDT&interval="+interval+"&limit="+strconv.Itoa(limit), &rows); err != nil {
 		return nil, err
 	}
 	result := make([]candle, 0, len(rows))

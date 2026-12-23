@@ -221,8 +221,9 @@ over the survivors passes on the holdout and, for take candidates, the
 in-condition mean is above 0. Fewer than 20 in-items or 40 out-items is
 INCONCLUSIVE, which is not a pass.
 
-A confirmed candidate may enter **shadow mode only**. Paper and demo keep their
-own gates.
+A confirmed candidate may enter **paper only**, when the owner runs the import of
+the Stage D result. Demo and live each need a separate approval. (Amended
+2026-12-23, see "Amendments".)
 
 ## What is not allowed
 
@@ -266,3 +267,11 @@ All seven were approved as proposed on 2026-12-22.
 | 5 | Add the drift control on top of R3? | yes |
 | 6 | Universe of 10 by volume, re-picked quarterly? | yes |
 | 7 | Slippage of 2 bps for BTC and 5 bps for others until measured? | yes |
+
+## Amendments
+
+Decided by the owner on 2026-12-23, before any outcome was read.
+
+1. **Stage D.** The text was "may enter shadow mode only. Paper and demo keep
+   their own gates." Now running the import is the owner's approval for paper
+   only. See ADR 0014.
