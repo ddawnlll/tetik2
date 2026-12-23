@@ -24,8 +24,10 @@ has to fill first, and the target must then be reached after the fill.
 
 ## How often
 
-Armed discovery signals whose previous-day target was touched between 00:00 UTC and the
-decision. Counted from 5m candles before the decision, without reading any outcome.
+The table below is the pre-change measurement used for this decision: armed
+discovery signals on main before option B whose previous-day target was touched
+between 00:00 UTC and the decision. Counted from 5m candles before the decision,
+without reading any outcome.
 
 | setup | timeframe | signals | target already reached |
 | --- | --- | --- | --- |
@@ -34,6 +36,11 @@ decision. Counted from 5m candles before the decision, without reading any outco
 | target_first_fvg | 1h | 4,711 | 693 |
 | target_first_fvg | 4h | 624 | 87 |
 | all | | 5,873 | 837 (14%) |
+
+After option B, discovery armed signals are 515 (`sweep_reversal` 1h), 59 (4h),
+4,735 (`target_first_fvg` 1h) and 834 (4h), 6,143 in total; see
+`docs/lab/004-counts.md`. A reached previous-day target now falls back to the next
+unswept pool or no target, so these armed counts differ from the pre-change column.
 
 ## Options
 
