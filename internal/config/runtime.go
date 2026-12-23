@@ -5,6 +5,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/pelletier/go-toml/v2"
@@ -52,11 +53,13 @@ type rawGuardRuntimeFile struct {
 		TakerBPS *int64 `toml:"taker_bps"`
 	} `toml:"fees"`
 	Condition *struct {
-		MediumSleepMinutes   *int64 `toml:"medium_sleep_minutes"`
-		BadSleepMinutes      *int64 `toml:"bad_sleep_minutes"`
-		MediumScorecardBelow *int64 `toml:"medium_scorecard_below"`
-		BadScorecardBelow    *int64 `toml:"bad_scorecard_below"`
-		BadConsecutiveLosses *int64 `toml:"bad_consecutive_losses"`
+		MediumSleepMinutes   *int64  `toml:"medium_sleep_minutes"`
+		BadSleepMinutes      *int64  `toml:"bad_sleep_minutes"`
+		MediumScorecardBelow *int64  `toml:"medium_scorecard_below"`
+		BadScorecardBelow    *int64  `toml:"bad_scorecard_below"`
+		BadConsecutiveLosses *int64  `toml:"bad_consecutive_losses"`
+		RequireSleep         *bool   `toml:"require_sleep"`
+		LosingStreakCooldown *string `toml:"losing_streak_cooldown"`
 	} `toml:"condition"`
 	Tilt *struct {
 		CooldownAfterStops *int64  `toml:"cooldown_after_stops"`
@@ -131,6 +134,16 @@ func ParseGuardRuntime(data []byte) (GuardRuntimeConfig, error) {
 			}
 			out.Condition.BadConsecutiveLosses = uint32(*raw.Condition.BadConsecutiveLosses)
 		}
+		if raw.Condition.RequireSleep != nil {
+			out.Condition.SleepOptional = !*raw.Condition.RequireSleep
+		}
+		if raw.Condition.LosingStreakCooldown != nil {
+			d, err := time.ParseDuration(*raw.Condition.LosingStreakCooldown)
+			if err != nil || d < 0 {
+				return GuardRuntimeConfig{}, errors.New("condition.losing_streak_cooldown must be a duration of zero or more")
+			}
+			out.Condition.LosingStreakCooldown = d
+		}
 	}
 	if out.Condition.BadSleepMinutes >= out.Condition.MediumSleepMinutes {
 		return GuardRuntimeConfig{}, errors.New("condition.bad_sleep_minutes must be below medium_sleep_minutes")
@@ -171,4 +184,101 @@ func ParseGuardRuntime(data []byte) (GuardRuntimeConfig, error) {
 		return GuardRuntimeConfig{}, errors.New("tilt.cooldown and revenge_window must be greater than 0")
 	}
 	return out, nil
+}
+
+// Exchange limit of one kline request, minus the open candle and one spare.
+const maxBackfillCandles = 1498
+
+// Resilience bounds how the paper loop rides out feed and model outages.
+type Resilience struct {
+	RetryBase, RetryMax time.Duration
+	MaxBackfillCandles  int
+}
+
+// LoadResilience reads and validates [resilience] from tetik.toml in dir.
+func LoadResilience(dir string) (Resilience, error) {
+	data, err := os.ReadFile(filepath.Join(dir, "tetik.toml"))
+	if err != nil {
+		return Resilience{}, err
+	}
+	return ParseResilience(data)
+}
+
+// ParseResilience parses [resilience]; absent keys keep the documented defaults.
+func ParseResilience(data []byte) (Resilience, error) {
+	var raw struct {
+		Resilience struct {
+			RetryBase          *string `toml:"retry_base"`
+			RetryMax           *string `toml:"retry_max"`
+			MaxBackfillCandles *int64  `toml:"max_backfill_candles"`
+		} `toml:"resilience"`
+	}
+	if err := toml.Unmarshal(data, &raw); err != nil {
+		return Resilience{}, err
+	}
+	out := Resilience{RetryBase: 5 * time.Second, RetryMax: 5 * time.Minute, MaxBackfillCandles: 1000}
+	for _, key := range []struct {
+		name  string
+		value *string
+		dst   *time.Duration
+	}{{"retry_base", raw.Resilience.RetryBase, &out.RetryBase}, {"retry_max", raw.Resilience.RetryMax, &out.RetryMax}} {
+		if key.value == nil {
+			continue
+		}
+		d, err := time.ParseDuration(*key.value)
+		if err != nil {
+			return Resilience{}, errors.New("resilience." + key.name + " invalid duration")
+		}
+		*key.dst = d
+	}
+	if out.RetryBase < time.Second || out.RetryMax < out.RetryBase {
+		return Resilience{}, errors.New("resilience.retry_base must be at least 1s and not above retry_max")
+	}
+	if n := raw.Resilience.MaxBackfillCandles; n != nil {
+		if *n < 1 || *n > maxBackfillCandles {
+			return Resilience{}, errors.New("resilience.max_backfill_candles out of range")
+		}
+		out.MaxBackfillCandles = int(*n)
+	}
+	return out, nil
+}
+
+// LoadWake reads and validates [wake] from tetik.toml in dir.
+func LoadWake(dir string) ([]string, error) {
+	data, err := os.ReadFile(filepath.Join(dir, "tetik.toml"))
+	if err != nil {
+		return nil, err
+	}
+	return ParseWake(data)
+}
+
+// ParseWake returns the candle closes that wake the Trader. An absent key means
+// 1h and 4h; an empty list is an error, because the Trader would never wake.
+func ParseWake(data []byte) ([]string, error) {
+	var raw struct {
+		Wake struct {
+			OnClose *[]string `toml:"on_close"`
+		} `toml:"wake"`
+	}
+	if err := toml.Unmarshal(data, &raw); err != nil {
+		return nil, err
+	}
+	if raw.Wake.OnClose == nil {
+		return []string{"1h", "4h"}, nil
+	}
+	frames := *raw.Wake.OnClose
+	if len(frames) == 0 {
+		return nil, errors.New("wake.on_close must not be empty")
+	}
+	for i, frame := range frames {
+		switch frame {
+		case "1m", "5m", "15m", "1h", "4h":
+		default:
+			return nil, errors.New("wake.on_close allows only 1m, 5m, 15m, 1h and 4h")
+		}
+		if slices.Contains(frames[:i], frame) {
+			return nil, errors.New("wake.on_close has a duplicate")
+		}
+	}
+	return frames, nil
 }

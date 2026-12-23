@@ -15,20 +15,41 @@ type Lesson struct {
 	Text         string  `json:"text"`
 	Scope        string  `json:"scope"`
 	StoredStatus string  `json:"stored_status"`
-	Status       string  `json:"status"`
+	LegacyStatus string  `json:"legacy_status"` // from the counters, rule R0
+	Status       string  `json:"status"`        // hypothesis, confirmed or revoked
 	Support      uint32  `json:"support"`
 	Contradict   uint32  `json:"contradict"`
 	Confidence   float64 `json:"confidence"`
 }
 
-// Recall returns a bounded list of recent lessons from the compatible ledger.
-// Scope is exact rather than a fuzzy inference about where a lesson applies.
+// Recall returns a bounded list of recent lessons from the compatible ledger,
+// whatever their status. Scope is exact rather than a fuzzy inference about
+// where a lesson applies.
 func Recall(ctx context.Context, db *ledger.DB, scope string, limit int) ([]Lesson, error) {
+	return lessons(ctx, db, scope, limit, false)
+}
+
+// Recallable returns only the lessons that the Trader may see: those whose
+// latest verdict is a confirmation by an approved experiment.
+func Recallable(ctx context.Context, db *ledger.DB, scope string, limit int) ([]Lesson, error) {
+	return lessons(ctx, db, scope, limit, true)
+}
+
+func lessons(ctx context.Context, db *ledger.DB, scope string, limit int, confirmedOnly bool) ([]Lesson, error) {
 	if limit < 1 || limit > 100 || len(scope) > 128 {
 		return nil, errors.New("invalid lesson recall limits")
 	}
-	rows, err := db.SQL().QueryContext(ctx, `SELECT id,substr(text,1,512),substr(scope,1,128),status,support,contradict
-		FROM lessons WHERE (?='' OR scope=?) ORDER BY id DESC LIMIT ?`, scope, scope, limit)
+	// The verdict table exists only after the first import.
+	var table bool
+	if err := db.SQL().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='go_lesson_verdict')`).Scan(&table); err != nil {
+		return nil, err
+	}
+	verdict := `'hypothesis'`
+	if table {
+		verdict = `coalesce((SELECT result FROM go_lesson_verdict v WHERE v.lesson_id=lessons.id ORDER BY v.id DESC LIMIT 1),'hypothesis')`
+	}
+	rows, err := db.SQL().QueryContext(ctx, `SELECT id,substr(text,1,512),substr(scope,1,128),status,support,contradict,`+verdict+` AS verdict
+		FROM lessons WHERE (?='' OR scope=?) AND (NOT ? OR verdict='confirmed') ORDER BY id DESC LIMIT ?`, scope, scope, confirmedOnly, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -36,11 +57,11 @@ func Recall(ctx context.Context, db *ledger.DB, scope string, limit int) ([]Less
 	out := make([]Lesson, 0, limit)
 	for rows.Next() {
 		var l Lesson
-		if err := rows.Scan(&l.ID, &l.Text, &l.Scope, &l.StoredStatus, &l.Support, &l.Contradict); err != nil {
+		if err := rows.Scan(&l.ID, &l.Text, &l.Scope, &l.StoredStatus, &l.Support, &l.Contradict, &l.Status); err != nil {
 			return nil, err
 		}
 		l.Confidence = Confidence(l.Support, l.Contradict)
-		l.Status = classify(l.Support, l.Contradict, l.Confidence)
+		l.LegacyStatus = classify(l.Support, l.Contradict, l.Confidence)
 		out = append(out, l)
 	}
 	return out, rows.Err()

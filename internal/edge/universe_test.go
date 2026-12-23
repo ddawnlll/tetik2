@@ -2,6 +2,9 @@ package edge
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -33,7 +36,7 @@ func TestUniverseUsesOnlyEarlierData(t *testing.T) {
 	start, end := utc(2023, 1, 1), utc(2024, 1, 1)
 	build := func(change func(map[string][]Daily)) []Member {
 		daily := map[string][]Daily{btcSymbol: flatDays(start, end, 1)}
-		for i := range 12 {
+		for i := range 22 {
 			daily[fmt.Sprintf("A%02dUSDT", i)] = flatDays(start, end, int64(1000-i))
 		}
 		daily["USDCUSDT"] = flatDays(start, end, 1_000_000)
@@ -46,7 +49,7 @@ func TestUniverseUsesOnlyEarlierData(t *testing.T) {
 	}
 	base := build(nil)
 	july := quarter(base, utc(2023, 7, 1))
-	if len(july) != 10 || july[btcSymbol] != 1 || july["A00USDT"] != 2 || july["A08USDT"] != 10 || july["USDCUSDT"] != 0 || july["YOUNGUSDT"] != 0 {
+	if len(july) != 20 || july[btcSymbol] != 1 || july["A00USDT"] != 2 || july["A18USDT"] != 20 || july["USDCUSDT"] != 0 || july["YOUNGUSDT"] != 0 {
 		t.Fatalf("july %v", july)
 	}
 	if early := quarter(base, utc(2023, 4, 1)); len(early) != 1 || early[btcSymbol] != 1 {
@@ -71,23 +74,31 @@ func TestUniverseUsesOnlyEarlierData(t *testing.T) {
 	}
 	// The day before the quarter start does count.
 	earlier := build(func(daily map[string][]Daily) {
-		days := daily["A11USDT"]
+		days := daily["A21USDT"]
 		for i := range days {
 			if days[i].OpenMS < utc(2023, 7, 1) {
 				days[i].QuoteVolume = 5000
 			}
 		}
 	})
-	if got := quarter(earlier, utc(2023, 7, 1)); got["A11USDT"] != 2 {
+	if got := quarter(earlier, utc(2023, 7, 1)); got["A21USDT"] != 2 {
 		t.Fatalf("earlier volume was ignored: %v", got)
 	}
-	// One missing day inside the window makes an altcoin ineligible.
-	holed := build(func(daily map[string][]Daily) {
-		days := daily["A00USDT"]
-		daily["A00USDT"] = append(append([]Daily{}, days[:100]...), days[101:]...)
-	})
-	if got := quarter(holed, utc(2023, 7, 1)); got["A00USDT"] != 0 || got["A01USDT"] != 2 {
-		t.Fatalf("a hole was ignored: %v", got)
+	// Five missing days inside the window are allowed, six are not.
+	for missing, rank := range map[int]int{1: 2, 5: 2, 6: 0} {
+		holed := build(func(daily map[string][]Daily) {
+			days := daily["A00USDT"]
+			daily["A00USDT"] = append(append([]Daily{}, days[:100]...), days[100+missing:]...)
+		})
+		if got := quarter(holed, utc(2023, 7, 1)); got["A00USDT"] != rank || len(got) != 20 {
+			t.Fatalf("%d missing days: %v", missing, got)
+		}
+	}
+	// The allowance is for holes, not for a symbol that is younger than the
+	// window (YOUNGUSDT above) or that no longer trades at its end.
+	gone := build(func(daily map[string][]Daily) { daily["A00USDT"] = flatDays(start, utc(2023, 6, 30), 1000) })
+	if got := quarter(gone, utc(2023, 7, 1)); got["A00USDT"] != 0 {
+		t.Fatalf("a delisted symbol stayed: %v", got)
 	}
 }
 
@@ -146,19 +157,45 @@ func TestUniverseListsSymbolsLostToHoles(t *testing.T) {
 	start, end := utc(2023, 1, 1), utc(2023, 8, 1)
 	hole := func(volume int64) []Daily {
 		days := flatDays(start, end, volume)
-		return append(append([]Daily{}, days[:100]...), days[103:]...)
+		return append(append([]Daily{}, days[:100]...), days[106:]...)
 	}
 	daily := map[string][]Daily{btcSymbol: flatDays(start, end, 1), "BIGUSDT": hole(900), "TINYUSDT": hole(1),
 		"GONEUSDT": flatDays(start, utc(2023, 5, 1), 900), "NEWUSDT": flatDays(utc(2023, 3, 1), end, 900)}
-	for i := range 10 {
+	for i := range 20 {
 		daily[fmt.Sprintf("A%02dUSDT", i)] = flatDays(start, end, int64(100-i))
 	}
 	members, excluded := Universe(daily)
-	if q := quarter(members, utc(2023, 7, 1)); len(q) != 10 || q["BIGUSDT"] != 0 || q["A08USDT"] != 10 {
+	if q := quarter(members, utc(2023, 7, 1)); len(q) != 20 || q["BIGUSDT"] != 0 || q["A18USDT"] != 20 {
 		t.Fatalf("members %v", q)
 	}
-	want := []Excluded{{"BIGUSDT", utc(2023, 7, 1), 2, 3}}
+	want := []Excluded{{"BIGUSDT", utc(2023, 7, 1), 2, 6}}
 	if fmt.Sprint(excluded) != fmt.Sprint(want) {
 		t.Fatalf("excluded %v, want %v", excluded, want)
+	}
+}
+
+// TestUniverseIsCryptoOnly: the owner excluded commodity, stock and index
+// contracts in every quarter, and the ADR names each of them.
+func TestUniverseIsCryptoOnly(t *testing.T) {
+	start, end := utc(2023, 1, 1), utc(2023, 8, 1)
+	daily := map[string][]Daily{btcSymbol: flatDays(start, end, 1), "ETHUSDT": flatDays(start, end, 1)}
+	for _, symbol := range notCrypto {
+		daily[symbol] = flatDays(start, end, 1_000)
+	}
+	members, excluded := Universe(daily)
+	if q := quarter(members, utc(2023, 7, 1)); len(q) != 2 || q["ETHUSDT"] != 2 || len(excluded) != 0 {
+		t.Fatalf("%v %v", q, excluded)
+	}
+	adr, err := os.ReadFile(filepath.Join("..", "..", "docs", "adr", "0016-holes-in-the-daily-archive.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, symbol := range notCrypto {
+		if !strings.Contains(string(adr), "| `"+symbol+"` |") {
+			t.Errorf("the ADR does not list %s", symbol)
+		}
+	}
+	if n := strings.Count(string(adr), "USDT` |"); n != len(notCrypto) {
+		t.Errorf("the ADR lists %d contracts, the code %d", n, len(notCrypto))
 	}
 }
