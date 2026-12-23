@@ -83,7 +83,7 @@ func (r *demoRig) open() *demoEntry {
 	if err != nil {
 		r.t.Fatal(err)
 	}
-	e, err := newDemoEntry(x, db, guards, config.Demo{MakerTimeout: r.maker, ConfirmFirst: 10, Poll: 20 * time.Millisecond}, r.clock, r.answer, r)
+	e, err := newDemoEntry(x, db, guards, config.Demo{MakerTimeout: r.maker, ConfirmFirst: 10, Poll: 20 * time.Millisecond}, filepath.Join(r.dir, "heartbeat"), r.clock, r.answer, r)
 	if err != nil {
 		r.t.Fatal(err)
 	}
