@@ -2,7 +2,8 @@ package signals
 
 import "strconv"
 
-// Structure contains level IDs from a contiguous closed five-minute window.
+// Structure contains level IDs from one contiguous closed window. IDs carry the
+// timeframe, except the 5m pools, which keep their short names L1, L2, ...
 // Empty fields mean no matching structure was observed in the window.
 type Structure struct {
 	Lookback  int    `json:"swing_lookback_bars"`
@@ -39,7 +40,9 @@ type swing struct {
 	price, at int64
 }
 
-func addStructure(bars []Candle, levels map[string]DossierLevel) *Structure {
+// addStructure publishes the structure of one timeframe. suffix ends each level
+// id, poolSuffix each pool id, and tolerance merges near-equal pools in ticks.
+func addStructure(bars []Candle, levels map[string]DossierLevel, suffix, poolSuffix string, tolerance int64) *Structure {
 	if len(bars) < 2*swingLookback+1 {
 		return nil
 	}
@@ -52,7 +55,7 @@ func addStructure(bars []Candle, levels map[string]DossierLevel) *Structure {
 			side = "short"
 		}
 		for i := len(liquidity) - 1; i >= 0; i-- {
-			if liquidity[i].Side != side || abs64(prices[i]-price) > equalTolerance {
+			if liquidity[i].Side != side || abs64(prices[i]-price) > tolerance {
 				continue
 			}
 			extends := !high && price < prices[i] || high && price > prices[i]
@@ -63,7 +66,7 @@ func addStructure(bars []Candle, levels map[string]DossierLevel) *Structure {
 			}
 			return
 		}
-		id := "L" + strconv.Itoa(len(liquidity)+1)
+		id := "L" + strconv.Itoa(len(liquidity)+1) + poolSuffix
 		levels[id] = DossierLevel{price, at}
 		liquidity = append(liquidity, Pool{Level: id, Side: side})
 		prices = append(prices, price)
@@ -91,12 +94,12 @@ func addStructure(bars []Candle, levels map[string]DossierLevel) *Structure {
 		}
 		at := bars[j].CloseMS
 		if isHigh {
-			s.High = "SH5M"
+			s.High = "SH" + suffix
 			levels[s.High] = DossierLevel{center.High, at}
 			merge(true, center.High, at)
 		}
 		if isLow {
-			s.Low = "SL5M"
+			s.Low = "SL" + suffix
 			levels[s.Low] = DossierLevel{center.Low, at}
 			merge(false, center.Low, at)
 		}
@@ -108,11 +111,11 @@ func addStructure(bars []Candle, levels map[string]DossierLevel) *Structure {
 		first, third := bars[i-2], bars[i]
 		// A later close exactly at the midpoint fills the gap.
 		if third.Low > first.High && s.BullGap == nil && (minClose == 0 || minClose > first.High+(third.Low-first.High)/2) {
-			s.BullGap = &Gap{"GFUT5M", "GFUB5M"}
+			s.BullGap = &Gap{"GFUT" + suffix, "GFUB" + suffix}
 			levels[s.BullGap.Top], levels[s.BullGap.Bottom] = DossierLevel{third.Low, third.CloseMS}, DossierLevel{first.High, third.CloseMS}
 		}
 		if third.High < first.Low && s.BearGap == nil && (maxClose == 0 || maxClose < first.Low-(first.Low-third.High)/2) {
-			s.BearGap = &Gap{"GFDT5M", "GFDB5M"}
+			s.BearGap = &Gap{"GFDT" + suffix, "GFDB" + suffix}
 			levels[s.BearGap.Top], levels[s.BearGap.Bottom] = DossierLevel{first.Low, third.CloseMS}, DossierLevel{third.High, third.CloseMS}
 		}
 		if minClose == 0 || third.Close < minClose {
