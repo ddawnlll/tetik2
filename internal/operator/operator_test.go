@@ -231,7 +231,15 @@ func TestImportAndRevokeCommands(t *testing.T) {
 	if _, err := run("import", "--paper-controls", root, "--result", result); err == nil {
 		t.Fatal("imported a result of an unknown plan")
 	}
-	write("4865306d89b1e2384392b97253dcfd77bcbd8acbde67ed02933c186a96a47b01")
+	approved, err := os.ReadFile(planHashes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash, _, found := strings.Cut(string(approved), "  docs/lab/004-plan.md")
+	if !found {
+		t.Fatal("plan 004 has no approved hash")
+	}
+	write(hash[strings.LastIndex(hash, "\n")+1:])
 	if out, err := run("import", "--paper-controls", root, "--result", result); err != nil || out != "1 lessons imported\n" {
 		t.Fatal(out, err)
 	}

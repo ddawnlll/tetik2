@@ -11,7 +11,6 @@ import (
 )
 
 const (
-	planHash  = "4865306d89b1e2384392b97253dcfd77bcbd8acbde67ed02933c186a96a47b01"
 	confirmed = `{"candidate_id":"target_first_fvg|1h|htf_aligned|take","n_in":45,"n_out":80,"mean_in":0.21,"p":0.004,"verdict":"confirmed"}`
 	failed    = `{"candidate_id":"target_first_fvg|1h|vol_high|skip","n_in":45,"n_out":80,"mean_in":-0.1,"p":0.7,"verdict":"failed"}`
 	unclear   = `{"candidate_id":"sweep_reversal|4h|ny_ldn_hours|take","n_in":12,"n_out":15,"mean_in":0.9,"p":1,"verdict":"inconclusive"}`
@@ -39,6 +38,20 @@ func resultFile(t *testing.T, plan string, results ...string) string {
 
 var hashes = filepath.Join("..", "..", "docs", "lab", "HASHES.md")
 
+// planHash is the approved hash of plan 004, which changes with an amendment.
+var planHash = func() string {
+	text, err := os.ReadFile(hashes)
+	if err != nil {
+		panic(err)
+	}
+	for line := range strings.Lines(string(text)) {
+		if hash, ok := strings.CutSuffix(strings.TrimSpace(line), "  docs/lab/004-plan.md"); ok {
+			return hash
+		}
+	}
+	panic("plan 004 has no approved hash")
+}()
+
 func recallable(t *testing.T, db *ledger.DB) []Lesson {
 	t.Helper()
 	got, err := Recallable(t.Context(), db, "", 100)
@@ -56,7 +69,7 @@ func TestImportCreatesOneLessonPerConfirmedCandidate(t *testing.T) {
 	}
 	got := recallable(t, db)
 	if len(got) != 1 || got[0].Status != "confirmed" || got[0].Scope != "target_first_fvg|1h" || got[0].LegacyStatus != "hypothesis" ||
-		got[0].Text != "Confirmed on the sealed holdout of plan 4865306d: target_first_fvg 1h setups did better when htf_aligned was true, with a positive mean result (45 evidence items, p=0.0040)." {
+		got[0].Text != "Confirmed on the sealed holdout of plan "+planHash[:8]+": target_first_fvg 1h setups did better when htf_aligned was true, with a positive mean result (45 evidence items, p=0.0040)." {
 		t.Fatalf("%+v", got)
 	}
 	if other, err := Recallable(t.Context(), db, "target_first_fvg|4h", 10); err != nil || len(other) != 0 {
