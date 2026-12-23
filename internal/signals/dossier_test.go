@@ -151,3 +151,80 @@ func TestDossierCandleBodyFlow(t *testing.T) {
 		t.Fatalf("zero volume produced flow: %+v", none)
 	}
 }
+
+func TestDossierLevelIDsUniqueAcrossTimeframes(t *testing.T) {
+	series := map[string][]Candle{}
+	const end = int64(480 * 14_400_000)
+	for i, frame := range []struct {
+		name string
+		ms   int64
+	}{{"5m", 300_000}, {"1h", 3_600_000}, {"4h", 14_400_000}} {
+		base := int64(700_000 + i*20_000)
+		var bars []Candle
+		for k := int64(0); k < 60; k++ {
+			mid := base + []int64{0, 300, 600, 300, 0, -300, -600, -300}[k%8]
+			bars = append(bars, Candle{Open: mid, High: mid + 50, Low: mid - 50, Close: mid, Volume: 1, Closed: true, CloseMS: end - (59-k)*frame.ms})
+		}
+		series[frame.name] = bars
+	}
+	d := BuildDossier(end, series)
+	seen := map[string]string{}
+	for name, tc := range map[string]struct {
+		s       *Structure
+		lo, hi  int64
+		id, sfx string
+	}{
+		"5m": {d.Structure, 690_000, 710_000, "L1", "5M"},
+		"1h": {d.Structure1H, 710_000, 730_000, "L1_1H", "1H"},
+		"4h": {d.Structure4H, 730_000, 750_000, "L1_4H", "4H"},
+	} {
+		if tc.s == nil || len(tc.s.Liquidity) != 2 || tc.s.Liquidity[0].Level != tc.id || tc.s.High != "SH"+tc.sfx || tc.s.Low != "SL"+tc.sfx {
+			t.Fatalf("%s structure %+v", name, tc.s)
+		}
+		ids := []string{tc.s.High, tc.s.Low}
+		for _, p := range tc.s.Liquidity {
+			ids = append(ids, p.Level)
+		}
+		for _, id := range ids {
+			if other, dup := seen[id]; dup {
+				t.Errorf("%s is used by %s and %s", id, other, name)
+			}
+			seen[id] = name
+			if p := d.Levels[id].Ticks; p < tc.lo || p > tc.hi {
+				t.Errorf("%s of %s points to %d", id, name, p)
+			}
+			if len(id) > 16 {
+				t.Errorf("%s is longer than the tool schema allows", id)
+			}
+		}
+	}
+
+	// The 1h tolerance is 0.1 x ATR: highs 30 ticks apart merge there, while
+	// the fixed 5-tick rule of 5m keeps them apart.
+	for _, name := range []string{"5m", "1h"} {
+		bars := series[name]
+		for i := range bars {
+			if i%16 == 2 {
+				bars[i].High += 30
+			}
+		}
+	}
+	d = BuildDossier(end, series)
+	shorts := func(s *Structure) (n int) {
+		for _, p := range s.Liquidity {
+			if p.Side == "short" {
+				n++
+			}
+		}
+		return n
+	}
+	if shorts(d.Structure) != 2 || shorts(d.Structure1H) != 1 {
+		t.Fatalf("short pools 5m=%d 1h=%d", shorts(d.Structure), shorts(d.Structure1H))
+	}
+
+	// Without a warm ATR there is no tolerance, so there is no structure.
+	short := map[string][]Candle{"1h": series["1h"][46:]}
+	if d := BuildDossier(end, short); d.Structure1H != nil || !slices.Contains(d.Missing, "market_structure_1h") || !slices.Contains(d.Missing, "market_structure_4h") {
+		t.Fatalf("structure without ATR: %+v %v", d.Structure1H, d.Missing)
+	}
+}

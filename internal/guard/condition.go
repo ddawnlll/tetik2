@@ -20,13 +20,18 @@ type ConditionConfig struct {
 	MediumScorecardBelow uint8
 	BadScorecardBelow    uint8
 	BadConsecutiveLosses uint32
+
+	// Zero values keep the reference behavior (docs/adr/0013).
+	SleepOptional        bool          // true: sleep is not scored at all
+	LosingStreakCooldown time.Duration // 0: the losing-streak lock never expires
 }
 
 // Valid reports whether ConditionConfig satisfies the Rust runtime.rs invariants.
 func (c ConditionConfig) Valid() bool {
 	return c.BadSleepMinutes < c.MediumSleepMinutes &&
 		c.BadScorecardBelow < c.MediumScorecardBelow &&
-		c.BadConsecutiveLosses >= 1
+		c.BadConsecutiveLosses >= 1 &&
+		c.LosingStreakCooldown >= 0
 }
 
 // TiltConfig holds tilt-protection thresholds loaded from config/tetik.toml ([tilt]).
@@ -69,6 +74,8 @@ type ConditionInputs struct {
 	SleptMinutes      *uint32
 	ScorecardPassed   *uint8
 	ConsecutiveLosses uint32
+	NewestLoss        time.Time // close time of the newest loss in the current streak
+	Now               time.Time
 }
 
 // ScoreCondition applies the configured thresholds monotonically.
@@ -79,6 +86,8 @@ func ScoreCondition(in ConditionInputs, cfg ConditionConfig) (Condition, []strin
 	bucket := Good
 	var reasons []string
 	switch {
+	case cfg.SleepOptional:
+		reasons = append(reasons, "sleep_not_required")
 	case in.SleptMinutes == nil:
 		bucket = Bad
 		reasons = append(reasons, "sleep_not_measured")
@@ -100,8 +109,13 @@ func ScoreCondition(in ConditionInputs, cfg ConditionConfig) (Condition, []strin
 		reasons = append(reasons, "scorecard_weak")
 	}
 	if in.ConsecutiveLosses >= cfg.BadConsecutiveLosses {
-		bucket = Bad
-		reasons = append(reasons, "losing_streak")
+		// A missing or impossible close time never expires the lock.
+		if cfg.LosingStreakCooldown > 0 && in.NewestLoss.UnixMilli() > 0 && !in.Now.Before(in.NewestLoss.Add(cfg.LosingStreakCooldown)) {
+			reasons = append(reasons, "losing_streak_expired")
+		} else {
+			bucket = Bad
+			reasons = append(reasons, "losing_streak")
+		}
 	}
 	return bucket, reasons
 }
@@ -243,16 +257,22 @@ func MeasureConditionAndTilt(ctx context.Context, db *sql.DB, now time.Time, cCf
 	}
 
 	var losses uint32
+	var newestLoss time.Time
 	for i := len(outcomes) - 1; i >= 0; i-- {
 		if outcomes[i].NetMicroUSDT >= 0 {
 			break
 		}
 		losses++
+		if newestLoss.IsZero() {
+			newestLoss = outcomes[i].Closed
+		}
 	}
 	bucket, reasons := ScoreCondition(ConditionInputs{
 		SleptMinutes:      slept,
 		ScorecardPassed:   nil,
 		ConsecutiveLosses: losses,
+		NewestLoss:        newestLoss,
+		Now:               now,
 	}, cCfg)
 	tilt := ScoreTilt(outcomes, now, tCfg)
 	return bucket, reasons, tilt, nil
