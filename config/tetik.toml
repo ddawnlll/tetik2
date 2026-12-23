@@ -83,5 +83,10 @@ base_ms = 250
 max_ms = 8000
 jitter = true
 
+[resilience]                       # paper loop during feed and model outages
+retry_base = "5s"                  # first wait after a failure; doubles each time
+retry_max = "5m"                   # longest wait between retries
+max_backfill_candles = 1000        # 1m candles recovered after an outage; a larger gap stops the run
+
 [stats]
 cost_kpi_window_days = 30            # rolling window for the gross-edge versus cost KPI

@@ -1,0 +1,26 @@
+# Paper Trader: public market data and simulated orders only.
+# The environment file holds the model key and KASA_TOKEN (mode 0600, owner
+# tetik). Never put exchange credentials in it.
+[Unit]
+Description=Tetik paper Trader
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=exec
+User=tetik
+Group=tetik
+WorkingDirectory=/opt/tetik
+EnvironmentFile=/etc/tetik/tetik-paper.env
+UnsetEnvironment=BINANCE_API_KEY BINANCE_API_SECRET TETIK_DEMO_API_KEY TETIK_DEMO_API_SECRET
+ExecStart=/opt/tetik/bin/tetik shadow --paper-tools
+Restart=on-failure
+RestartSec=30
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/opt/tetik/var
+
+[Install]
+WantedBy=multi-user.target
