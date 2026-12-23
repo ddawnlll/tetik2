@@ -197,6 +197,10 @@ the invented market data, or the tables that PR #9 adds to the main ledger.
 | `internal/runtime/watchdog_test.go`, `cmd/tetik/main_test.go` | Credential names |
 | `README.md`, `docs/cutover.md`, `docs/REBUILD.md` | Describe the result |
 
+**Added on 2026-12-23, during part 2:** `internal/binance/account.go` (rounds the available
+balance down to whole micro-USDT), `internal/binance/fills.go` (eight decimals) and the
+credential names in `internal/binance/guard_source_test.go`.
+
 **Delete:** nothing on `main`, because path B was never merged. Close PR #9 unmerged.
 Its `internal/demoloop/`, `scripts/demo-rehearsal.sh`, `STATUS.md` and `DECISIONS.md` do
 not enter `main`. Part 3 adds `internal/runtime/heartbeat.go` and its test, as #22 says.

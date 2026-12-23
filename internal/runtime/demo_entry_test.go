@@ -55,6 +55,11 @@ func (r *demoRig) text() string {
 func newDemoRig(t *testing.T) *demoRig {
 	t.Helper()
 	t.Parallel()
+	return newDemoRigSerial(t)
+}
+
+func newDemoRigSerial(t *testing.T) *demoRig {
+	t.Helper()
 	f, url := newFakeDemo(t)
 	return &demoRig{t: t, x: f, url: url, dir: t.TempDir(), maker: 10 * time.Second, limit: demoStopLimit, clock: time.Now,
 		answer: func(context.Context, string) (bool, error) { return true, nil }}
@@ -348,7 +353,7 @@ func TestDemoEntryStoppedWhileDown(t *testing.T) {
 	time.Sleep(8 * time.Second) // more than one full cycle
 	r.x.with(func() { r.x.accountDown = false })
 	err := wait()
-	if err == nil || !strings.Contains(err.Error(), "stopped while the trade") {
+	if err == nil || !strings.Contains(err.Error(), "stopped while the trade") || strings.Contains(err.Error(), "has ended") {
 		t.Fatal(err)
 	}
 	r.x.with(func() {
@@ -452,7 +457,81 @@ func TestDemoEntryStopBeforeStart(t *testing.T) {
 	}
 }
 
-// TestDemoEntryHaltBeforeSend: the last reading before the order sees the halt.
+// TestDemoEntryPartlyClosed: an outage must not close the protected rest of a
+// position after a part of it was closed.
+func TestDemoEntryPartlyClosed(t *testing.T) {
+	r := newDemoRig(t)
+	r.x.fill = 4
+	wait := r.start(t.Context(), "one", demoOrder())
+	r.until("a stop for four lots", r.stopFor(4))
+	r.x.with(func() {
+		r.x.nextID++
+		r.x.orders["owner"] = &fakeOrder{id: r.x.nextID, client: "owner", side: "SELL", state: "REDUCE", lots: 2, filled: 2, price: 700_000}
+		r.x.trade(r.x.nextID, "SELL", 2, 700_000, false)
+	})
+	time.Sleep(time.Second)
+	r.x.with(func() { r.x.positionOut = true })
+	time.Sleep(6 * time.Second)
+	r.x.with(func() {
+		if r.x.lots != 2 {
+			t.Errorf("%d lots left, want 2: %v", r.x.lots, r.x.writes)
+		}
+		r.x.positionOut = false
+		if r.x.lots != 0 {
+			r.x.trigger()
+		}
+	})
+	_ = wait() // the outage may halt
+	r.flat()
+}
+
+// TestDemoEntryStopShownLate: both confirmations of the stop miss it and the last
+// check shows it. An outage right after that must not lead to a close.
+func TestDemoEntryStopShownLate(t *testing.T) {
+	r := newDemoRig(t)
+	r.x.fill, r.x.hideReads, r.x.outOnShow = 4, 2, true
+	o := demoOrder()
+	o.Target = 0
+	wait := r.start(t.Context(), "one", o)
+	r.until("an outage after the stop was shown", func() bool { return r.x.positionOut })
+	time.Sleep(6 * time.Second)
+	r.x.with(func() {
+		if r.x.lots != 4 {
+			t.Errorf("%d lots left, want 4: %v", r.x.lots, r.x.writes)
+		}
+		r.x.positionOut = false
+		if r.x.lots != 0 {
+			r.x.trigger()
+		}
+	})
+	_ = wait()
+	r.flat()
+}
+
+// TestDemoEntryHaltDuringLastQuote: the halt comes after every other check.
+func TestDemoEntryHaltDuringLastQuote(t *testing.T) {
+	quotes := 0
+	run := func(haltAt int) (*demoRig, error) {
+		r := newDemoRigSerial(t)
+		r.maker, quotes = 200*time.Millisecond, 0
+		r.x.onQuote = func() {
+			if quotes++; quotes == haltAt {
+				if err := demoCommand(t.Context(), r.dir, "halt", nil); err != nil {
+					t.Error(err)
+				}
+			}
+		}
+		return r, r.start(t.Context(), "one", demoOrder())()
+	}
+	if r, err := run(0); err != nil || r.entries() != 1 {
+		t.Fatal(err)
+	}
+	if r, err := run(quotes); err == nil || !strings.Contains(err.Error(), "halted by the owner") || r.entries() != 0 {
+		t.Fatalf("%v, %d entries", err, r.entries())
+	}
+}
+
+// TestDemoEntryHaltBeforeSend: the state that the guard uses includes the halt.
 func TestDemoEntryHaltBeforeSend(t *testing.T) {
 	r := newDemoRig(t)
 	r.inspect(func(e *demoEntry) {

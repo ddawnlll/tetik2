@@ -59,6 +59,7 @@ func newDemoEntry(x *binance.DemoExecution, db *ledger.DB, g cfg.GuardRuntimeCon
 	e := &demoEntry{x: x, db: db, guard: g, demo: d, beat: beat, now: now, confirm: confirm, out: out, flight: &guard.Preflight{}, stopLimit: demoStopLimit}
 	e.feed = publicFeed{base: base, http: &http.Client{Transport: checkedTransport{func() error { _, err := x.Endpoint(); return err }}, Timeout: 2 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 	e.gate = guard.New(db.SQL(), x, now).EnableConditionGate(g.Condition, g.Tilt)
+	x.SetBrake(e.brake)
 	e.exec, err = execution.New(x, e, e.gate, e.flight, now)
 	return e, err
 }
@@ -399,7 +400,10 @@ func (e *demoEntry) run(ctx context.Context, id string, order *guard.Order) erro
 			return err
 		}
 	}
-	return errors.Join(err, e.supervise(ctx, e.now().Add(e.demo.MakerTimeout)), e.record(finish), e.notHalted(finish))
+	if ended := e.supervise(ctx, e.now().Add(e.demo.MakerTimeout)); ended != nil {
+		return errors.Join(err, ended, e.record(finish))
+	}
+	return errors.Join(err, e.record(finish), e.notHalted(finish))
 }
 
 // demoClientID derives the order ID from the owner's trade name, so a repeated

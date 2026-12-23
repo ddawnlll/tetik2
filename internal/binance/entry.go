@@ -23,7 +23,8 @@ type DemoExecution struct {
 	*demoAdapter
 	journal *entryJournal
 	mu      sync.Mutex
-	broken  atomic.Bool // a halt or journal step could not be saved
+	brake   func(context.Context) error // the owner's halt, checked last before an entry
+	broken  atomic.Bool                 // a halt or journal step could not be saved
 
 	// What is known about the active trade when no reading works. One goroutine
 	// owns the trade, so these need no lock.
@@ -87,6 +88,10 @@ func decodeEntry(w entryWire, id string) (execution.EntryState, error) {
 func validEntryID(id string) bool {
 	return strings.HasPrefix(id, "ent-") && len(id) > 4 && validateID(id)
 }
+
+// SetBrake sets the check that runs after every other one, directly before an
+// entry is saved and sent.
+func (d *DemoExecution) SetBrake(check func(context.Context) error) { d.brake = check }
 
 // SubmitPostOnly performs exactly one signed demo write. Leverage and margin
 // mode are not changed implicitly; account policy is a separate prerequisite.
@@ -159,6 +164,11 @@ func (d *DemoExecution) prepareEntry(ctx context.Context, id string, o guard.Ord
 	}
 	if err := d.checkMakerQuote(ctx, o); err != nil {
 		return err
+	}
+	if d.brake != nil {
+		if err := d.brake(ctx); err != nil {
+			return err
+		}
 	}
 	return d.journal.stage(ctx, id, o, d.now().UnixMilli())
 }
