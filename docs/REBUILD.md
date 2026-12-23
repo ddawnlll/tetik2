@@ -59,6 +59,10 @@ A public feed failure (transport error, HTTP 429 or 5xx, stale candle) and a mod
 
 `edge.Detect` finds the two setups of `docs/lab/004-plan.md` on 1h or 4h bars built from e8 5m bars and labels each signal with nine conditions. It is pure research code: standard library only, no outcome, network, database or trading path. Missing input is nil, and any gap in 5m data restarts all state of that symbol. `TestDetectTruncation` guards against lookahead.
 
+## Lesson recall follows rule R3
+
+The Trader sees a lesson only after `tetik lessons import` has read a confirmed Stage D result of an approved plan. The evidence counters are information for the owner and no longer reach the prompt. `tetik lessons revoke` hides a lesson again. See `docs/adr/0014-r3-memory-rule.md`.
+
 ## Paper daily loss limit
 
 The 12% policy loss limit in paper mode compares the result since 00:00 UTC, PnL minus fees, with the balance (`RealizedDay` in the paper checkpoint). It used to compare the lifetime PnL without fees. A checkpoint written before this change starts the current day at zero.
