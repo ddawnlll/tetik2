@@ -8,11 +8,25 @@ import (
 	"tetik/internal/radar"
 )
 
-// Universe rules fixed by docs/lab/004-plan.md, "Data".
+// Universe rules fixed by docs/lab/004-plan.md, "Data" and "Amendments".
 const (
-	universeDays = 180
-	universeSize = 10 // BTCUSDT and nine altcoins
+	universeDays   = 180
+	universeSize   = 20 // BTCUSDT and nineteen altcoins
+	maxMissingDays = 5  // of the 180, for a symbol listed during all of them
 )
+
+// notCrypto holds the commodity, stock and index contracts that the owner
+// excluded in every quarter. docs/adr/0016-holes-in-the-daily-archive.md names
+// each one. It covers every contract with 180 days of history before the last
+// quarter of the experiment; a later one cannot enter.
+var notCrypto = []string{
+	// commodities, and tokens that follow the price of gold
+	"BZUSDT", "CLUSDT", "COPPERUSDT", "NATGASUSDT", "PAXGUSDT", "XAGUSDT", "XAUTUSDT", "XAUUSDT", "XPDUSDT", "XPTUSDT",
+	// stocks and stock funds
+	"AMZNUSDT", "COINUSDT", "CRCLUSDT", "EWJUSDT", "EWYUSDT", "GOOGLUSDT", "HOODUSDT", "INTCUSDT", "METAUSDT", "MSTRUSDT", "NVDAUSDT", "PAYPUSDT", "PLTRUSDT", "TSLAUSDT",
+	// indexes
+	"ALLUSDT", "BLUEBIRDUSDT", "BTCDOMUSDT", "DEFIUSDT", "FOOTBALLUSDT",
+}
 
 // Daily is one daily candle as the ranking sees it.
 type Daily struct{ OpenMS, QuoteVolume int64 }
@@ -52,8 +66,8 @@ func medianVolume(days []Daily) int64 {
 	return low + (high-low)/2
 }
 
-// Excluded is a symbol that lost its place only because days are missing
-// inside its history.
+// Excluded is a symbol that lost its place only because too many days are
+// missing inside its history.
 type Excluded struct {
 	Symbol string `json:"symbol"`
 	FromMS int64  `json:"from_ms"`
@@ -64,7 +78,7 @@ type Excluded struct {
 // Universe picks the symbols of every quarter for which BTCUSDT has history,
 // using only days before the quarter start. daily holds each symbol's candles in
 // time order. The result is ordered by quarter, then rank. The second result
-// lists the symbols that would rank in the top ten without holes in their data.
+// lists the symbols that would rank in the universe without holes in their data.
 func Universe(daily map[string][]Daily) ([]Member, []Excluded) {
 	btc := daily[btcSymbol]
 	if len(btc) == 0 {
@@ -72,7 +86,7 @@ func Universe(daily map[string][]Daily) ([]Member, []Excluded) {
 	}
 	symbols := make([]string, 0, len(daily))
 	for symbol := range daily {
-		if symbol != btcSymbol && !radar.IsStableBase(symbol) {
+		if symbol != btcSymbol && !radar.IsStableBase(symbol) && !slices.Contains(notCrypto, symbol) {
 			symbols = append(symbols, symbol)
 		}
 	}
@@ -93,7 +107,7 @@ func Universe(daily map[string][]Daily) ([]Member, []Excluded) {
 			days := trailing(daily[symbol], from)
 			// Listed for the whole window and still trading at its end.
 			listed := len(days) > 0 && daily[symbol][0].OpenMS <= from-universeDays*dayMS && daily[symbol][len(daily[symbol])-1].OpenMS >= from-dayMS
-			if len(days) == universeDays || listed {
+			if listed {
 				ranked = append(ranked, entry{Member{Symbol: symbol, FromMS: from, ToMS: next, QuoteVolume: medianVolume(days)}, len(days)})
 			}
 		}
@@ -104,7 +118,7 @@ func Universe(daily map[string][]Daily) ([]Member, []Excluded) {
 		rank := 1
 		for i, e := range ranked {
 			switch {
-			case e.days < universeDays:
+			case e.days < universeDays-maxMissingDays:
 				if i < universeSize-1 {
 					excluded = append(excluded, Excluded{e.Symbol, from, i + 2, universeDays - e.days})
 				}
