@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"tetik/internal/config"
 	"tetik/internal/guard"
@@ -22,7 +23,15 @@ func paperTools() []json.RawMessage {
 	integer := map[string]any{"type": "integer", "minimum": 1}
 	version := map[string]any{"type": "integer", "minimum": 0}
 	level := map[string]any{"type": "string", "minLength": 1, "maxLength": 16}
-	order := map[string]any{"side": map[string]any{"enum": []string{"buy", "sell"}}, "type": map[string]any{"enum": []string{"market", "post_only"}}, "qty_lots": integer, "price": integer, "stop": integer, "target": integer, "price_level": level, "stop_level": level, "target_level": level, "leverage": integer, "state_version": version}
+	offset := map[string]any{"type": "integer"}
+	order := map[string]any{
+		"side":     map[string]any{"enum": []string{"buy", "sell"}},
+		"type":     map[string]any{"enum": []string{"market", "post_only"}},
+		"qty_lots": integer, "leverage": integer, "state_version": version,
+		"price_level": level, "stop_level": level, "target_level": level,
+		"price_offset_ticks": offset, "stop_offset_ticks": offset, "target_offset_ticks": offset,
+		"thesis": map[string]any{"type": "string", "minLength": 1, "maxLength": 2000},
+	}
 	var tools []json.RawMessage
 	add := func(name, desc string, props map[string]any, required ...string) {
 		b, _ := json.Marshal(map[string]any{"type": "function", "function": map[string]any{"name": name, "description": desc, "parameters": map[string]any{"type": "object", "additionalProperties": false, "properties": props, "required": required}}})
@@ -38,19 +47,71 @@ func paperTools() []json.RawMessage {
 		"leverage": integer,
 	}, "type", "price", "stop", "leverage")
 	for _, name := range []string{"preflight", "place_order"} {
-		add(name, "Paper entry only. Use price and stop in exact ticks (0.10 USDT) OR price_level and stop_level from the current dossier. Quantity is in lots (0.001 BTC). Market price must equal the fresh executable quote. Preflight must precede placement.", order, "side", "type", "qty_lots", "leverage", "state_version")
+		required := []string{"side", "type", "qty_lots", "leverage", "state_version", "price_level", "stop_level"}
+		if name == "place_order" {
+			required = append(required, "thesis")
+		}
+		add(name, "Paper entry only. Reference current dossier levels with optional signed offsets in ticks. A market entry must equal the fresh executable quote. Place once after preflight and address all flags in the thesis.", order, required...)
 	}
 	add("reduce", "Reduce a simulated position at the public executable quote", map[string]any{"qty_lots": integer, "state_version": version}, "qty_lots", "state_version")
-	for _, name := range []string{"close", "cancel_order"} {
-		add(name, "Close simulated exposure or cancel the resting simulated entry", map[string]any{"state_version": version}, "state_version")
-	}
+	add("close", "Close simulated exposure", map[string]any{"state_version": version}, "state_version")
+	add("cancel_order", "Cancel only the pending simulated entry by pending_client_id", map[string]any{"state_version": version, "client_id": map[string]any{"type": "string"}}, "state_version", "client_id")
 	for _, name := range []string{"set_stop", "set_target"} {
 		add(name, "Set the exact trigger in 0.10 USDT ticks for the full simulated position", map[string]any{"price": integer, "state_version": version}, "price", "state_version")
 	}
 	return tools
 }
 
+// A grant belongs to one dossier and can only be consumed once.
+type paperPreflight struct {
+	grant guard.Preflight
+	flags []string
+}
+
+func paperFlags(d *signals.Dossier, order guard.Order) []string {
+	flags := []string{}
+	slow, fast := d.Timeframes["1h"].Direction, d.Timeframes["15m"].Direction
+	if slow == "above" && fast == "below" || slow == "below" && fast == "above" {
+		flags = append(flags, "htf_ltf_mismatch")
+	}
+	if order.Target == 0 {
+		flags = append(flags, "target_absent")
+	}
+	return flags
+}
+
+func (p *paperPreflight) consume(order guard.Order, ver uint64, now time.Time, thesis string) error {
+	if !p.grant.Take(order, ver, now) {
+		return errors.New("preflight_required")
+	}
+	if strings.TrimSpace(thesis) == "" || utf8.RuneCountInString(thesis) > 2000 {
+		return errors.New("thesis_required")
+	}
+	if len(p.flags) >= 2 {
+		lower := strings.ToLower(thesis)
+		for _, flag := range p.flags {
+			if !strings.Contains(lower, flag) {
+				return errors.New("thesis_unanswered")
+			}
+		}
+	}
+	return nil
+}
+
+func (p *paper) pendingID() string {
+	if p.Pending == nil || p.PendingAfter <= 0 {
+		return ""
+	}
+	return fmt.Sprintf("ent-%x-%x", p.PendingAfter, p.PendingWakeID)
+}
+
 type paperArgs struct {
+	ClientID     string `json:"client_id"`
+	Thesis       string `json:"thesis"`
+	PriceOffset  int64  `json:"price_offset_ticks"`
+	StopOffset   int64  `json:"stop_offset_ticks"`
+	TargetOffset int64  `json:"target_offset_ticks"`
+
 	Side        string  `json:"side"`
 	Kind        string  `json:"type"`
 	Lots        int64   `json:"qty_lots"`
@@ -64,23 +125,48 @@ type paperArgs struct {
 	TargetLevel string  `json:"target_level"`
 }
 
+func (s *shadow) dossierFresh() bool {
+	now := s.now().UnixMilli()
+	return s.dossier != nil && s.dossier.AsOf > 0 && s.dossier.AsOf <= now && now-s.dossier.AsOf <= 120_000
+}
+
 func (s *shadow) resolvePaperLevels(arg *paperArgs) error {
+	if s.dossier == nil {
+		return errors.New("dossier_unavailable")
+	}
+	if arg.Version == nil || *arg.Version != s.dossierVersion {
+		return errors.New("stale_state_version")
+	}
+	if !s.dossierFresh() {
+		return errors.New("dossier_stale")
+	}
 	for _, field := range []struct {
-		id    string
-		ticks *int64
-	}{{arg.PriceLevel, &arg.Price}, {arg.StopLevel, &arg.Stop}, {arg.TargetLevel, &arg.Target}} {
+		id     string
+		ticks  *int64
+		offset int64
+	}{
+		{arg.PriceLevel, &arg.Price, arg.PriceOffset},
+		{arg.StopLevel, &arg.Stop, arg.StopOffset},
+		{arg.TargetLevel, &arg.Target, arg.TargetOffset},
+	} {
 		if field.id == "" {
+			if *field.ticks != 0 || field.offset != 0 {
+				return errors.New("level_id_required")
+			}
 			continue
 		}
-		if *field.ticks != 0 || s.dossier == nil || arg.Version == nil || *arg.Version != s.dossierVersion {
-			return errors.New("conflicting price or stale dossier version")
+		if *field.ticks != 0 {
+			return errors.New("level_conflict")
 		}
 		point, ok := s.dossier.Levels[field.id]
-		now := s.now().UnixMilli()
-		if !ok || point.Ticks <= 0 || s.dossier.AsOf > now || now-s.dossier.AsOf > 120_000 {
-			return errors.New("unknown or stale dossier level")
+		if !ok || point.Ticks <= 0 || point.At > s.dossier.AsOf {
+			return errors.New("level_unknown")
 		}
-		*field.ticks = point.Ticks
+		ticks, err := sum(point.Ticks, field.offset)
+		if err != nil || ticks <= 0 {
+			return errors.New("level_offset_invalid")
+		}
+		*field.ticks = ticks
 	}
 	return nil
 }
@@ -140,6 +226,9 @@ func (s *shadow) paperTool(ctx context.Context, call llm.ToolCall) (any, error) 
 		}
 		return map[string]any{"source": "confirmed experiment results", "scope": arg.Scope, "lessons": lessons}, nil
 	}
+	if s.paper == nil {
+		return nil, errors.New("account_unavailable")
+	}
 	if call.Function.Name == "check_feasibility" {
 		var arg struct {
 			Kind     string `json:"type"`
@@ -184,24 +273,43 @@ func (s *shadow) paperTool(ctx context.Context, call llm.ToolCall) (any, error) 
 	}
 	if name == "get_dossier" {
 		if s.dossier == nil || s.dossierVersion != s.paper.Version {
-			return nil, errors.New("no dossier for current paper state")
+			return nil, errors.New("dossier_unavailable")
 		}
 		return map[string]any{"state_version": s.dossierVersion, "dossier": s.dossier}, nil
 	}
 	if err := s.ownerBrake(ctx); err != nil {
 		return nil, err
 	}
-	if arg.Version == nil || *arg.Version != s.paper.Version || *arg.Version == ^uint64(0) {
-		return nil, errors.New("stale paper state version")
+	if arg.Version == nil {
+		return nil, errors.New("state_version_required")
 	}
-	if arg.PriceLevel != "" || arg.StopLevel != "" || arg.TargetLevel != "" {
-		if name != "preflight" && name != "place_order" {
-			return nil, errors.New("level references are only accepted for paper entries")
+	if *arg.Version != s.paper.Version || *arg.Version == ^uint64(0) {
+		return nil, errors.New("stale_state_version")
+	}
+	entry := name == "preflight" || name == "place_order"
+	if entry {
+		if s.dossier == nil {
+			return nil, errors.New("dossier_unavailable")
+		}
+		if s.paper.Wallet <= 0 {
+			return nil, errors.New("account_unavailable")
+		}
+		if s.preflight == nil {
+			return nil, errors.New("preflight_store_unavailable")
+		}
+		if name == "preflight" {
+			s.preflight = &paperPreflight{}
+		}
+		if arg.PriceLevel == "" || arg.StopLevel == "" {
+			return nil, errors.New("level_id_required")
 		}
 		if err := s.resolvePaperLevels(&arg); err != nil {
 			return nil, err
 		}
+	} else if arg.PriceLevel != "" || arg.StopLevel != "" || arg.TargetLevel != "" || arg.PriceOffset != 0 || arg.StopOffset != 0 || arg.TargetOffset != 0 {
+		return nil, errors.New("level references are only accepted for paper entries")
 	}
+	permit := s.preflight
 	next := *s.paper
 	if next.Position != nil {
 		p := *next.Position
@@ -223,8 +331,8 @@ func (s *shadow) paperTool(ctx context.Context, call llm.ToolCall) (any, error) 
 		if err := s.ownerBrake(ctx); err != nil {
 			return nil, err
 		}
-		if *arg.Version != s.paper.Version {
-			return nil, errors.New("stale paper state version")
+		if *arg.Version != s.paper.Version || entry && permit != s.preflight {
+			return nil, errors.New("stale_state_version")
 		}
 		now := s.now()
 		if err != nil || market.At.After(now) || now.Sub(market.At) > guard.MaxAge || market.At.IsZero() {
@@ -254,6 +362,9 @@ func (s *shadow) paperTool(ctx context.Context, call llm.ToolCall) (any, error) 
 		guardName = "place_order"
 	}
 	if guardName == "place_order" {
+		if !s.dossierFresh() {
+			return nil, errors.New("dossier_stale")
+		}
 		limit, err := s.db.PaperMaxLots(ctx, s.now().UnixMilli())
 		if err != nil {
 			return nil, err
@@ -321,10 +432,22 @@ func (s *shadow) paperTool(ctx context.Context, call llm.ToolCall) (any, error) 
 			if s.halted {
 				return nil, errors.New("halted")
 			}
-			if *arg.Version != s.paper.Version {
-				return nil, errors.New("stale paper state version")
+			if *arg.Version != s.paper.Version || entry && permit != s.preflight {
+				return nil, errors.New("stale_state_version")
 			}
 			now = s.now()
+			if len(bars) < 15 {
+				return nil, errors.New("atr_unavailable")
+			}
+			if now.Before(market.At) || now.Sub(market.At) > guard.MaxAge {
+				return nil, errors.New("fresh paper quote unavailable")
+			}
+			if err := s.ownerBrake(ctx); err != nil {
+				return nil, err
+			}
+			if s.halted {
+				return nil, errors.New("halted")
+			}
 			for i := 1; i < len(bars); i++ {
 				if bars[i].At-bars[i-1].At != int64(15*time.Minute/time.Millisecond) {
 					return nil, errors.New("15m candle gap")
@@ -354,13 +477,17 @@ func (s *shadow) paperTool(ctx context.Context, call llm.ToolCall) (any, error) 
 				view.Range = true
 				view.RangePositionPct = int(regime.PositionPct)
 			}
-			if v := s.preflight.Grant(order, view, now); !v.Allowed() {
+			if !s.dossierFresh() {
+				return nil, errors.New("dossier_stale")
+			}
+			if v := permit.grant.Grant(order, view, now); !v.Allowed() {
 				return nil, errors.New(v.Clause)
 			}
-			return map[string]any{"allowed": true, "paper": true, "state_version": next.Version}, nil
+			permit.flags = paperFlags(s.dossier, order)
+			return map[string]any{"flags": permit.flags, "allowed": true, "paper": true, "state_version": next.Version}, nil
 		}
-		if !s.preflight.Take(order, next.Version, now) {
-			return nil, errors.New("matching preflight required")
+		if err := permit.consume(order, next.Version, now, arg.Thesis); err != nil {
+			return nil, err
 		}
 		if err := s.ownerBrake(ctx); err != nil {
 			return nil, err
@@ -405,6 +532,9 @@ func (s *shadow) paperTool(ctx context.Context, call llm.ToolCall) (any, error) 
 			}
 		}
 	} else {
+		if name == "reduce" && account.Position != 0 && arg.Lots > max(account.Position, -account.Position) {
+			return nil, errors.New("qty_exceeds_position")
+		}
 		set("price", arg.Price)
 		set("qty_lots", arg.Lots)
 		switch name {
@@ -417,6 +547,9 @@ func (s *shadow) paperTool(ctx context.Context, call llm.ToolCall) (any, error) 
 		}
 		switch name {
 		case "cancel_order":
+			if arg.ClientID == "" || arg.ClientID != next.pendingID() {
+				return nil, errors.New("client_id_invalid")
+			}
 			next.Pending = nil
 			next.PendingAfter = 0
 			next.PendingExpireMS = 0

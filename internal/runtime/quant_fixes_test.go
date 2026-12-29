@@ -159,6 +159,9 @@ func TestPaperDailyBreakerTripsOnCandleTickAndCancelsPending(t *testing.T) {
 func TestWakeOneMutationPerWakeEffortPromptHashDriftAndRevokeRefresh(t *testing.T) {
 	r, ctx := wakeRig(t)
 	r.s.reasoningEffort = "high"
+	r.s.paper.Pending = &guard.Order{Direction: 1, Lots: 1, Entry: 690000, Stop: 686000, Leverage: 20, Kind: "post_only"}
+	r.s.paper.PendingAfter = r.now.UnixMilli()
+	pendingID := r.s.paper.pendingID()
 
 	// Insert and confirm one BTC-compatible lesson AND one altcoin-only btc_aligned lesson.
 	if _, err := r.s.db.SQL().ExecContext(ctx, `INSERT INTO lessons(id,text,scope,status,support,contradict) VALUES (1,'valid htf lesson','target_first_fvg|1h','hypothesis',0,0),(2,'altcoin btc_aligned lesson','target_first_fvg|1h','hypothesis',0,0)`); err != nil {
@@ -178,7 +181,7 @@ func TestWakeOneMutationPerWakeEffortPromptHashDriftAndRevokeRefresh(t *testing.
 		switch call {
 		case 1:
 			// Turn 1 of wake 1: cancel_order at current version 2 (1st mutation -> succeeds, advances version to 3).
-			return 200, `{"model":"deepseek-v4.1-flash-drifted","choices":[{"message":{"role":"assistant","tool_calls":[{"id":"c1","type":"function","function":{"name":"cancel_order","arguments":"{\"state_version\":2}"}}]}}],"usage":{"prompt_tokens":100,"completion_tokens":20}}`
+			return 200, fmt.Sprintf(`{"model":"deepseek-v4.1-flash-drifted","choices":[{"message":{"role":"assistant","tool_calls":[{"id":"c1","type":"function","function":{"name":"cancel_order","arguments":"{\"state_version\":2,\"client_id\":\"%s\"}"}}]}}],"usage":{"prompt_tokens":100,"completion_tokens":20}}`, pendingID)
 		case 2:
 			// Turn 2 of wake 1: try a 2nd mutating action in the same wake at version 3 -> must be rejected!
 			return 200, `{"model":"deepseek-v4.1-flash-drifted","choices":[{"message":{"role":"assistant","tool_calls":[{"id":"c2","type":"function","function":{"name":"cancel_order","arguments":"{\"state_version\":3}"}}]}}],"usage":{"prompt_tokens":120,"completion_tokens":20}}`
@@ -824,7 +827,7 @@ func TestAsyncPaperToolReleasesMutexDuringSlowQuoteAndRejectsStaleVersion(t *tes
 	close(releaseQuote)
 	select {
 	case err := <-toolDone:
-		if err == nil || !strings.Contains(err.Error(), "stale paper state version") {
+		if err == nil || !strings.Contains(err.Error(), "stale_state_version") {
 			t.Fatalf("concurrent version advance was not rejected: %v", err)
 		}
 	case <-time.After(2 * time.Second):
