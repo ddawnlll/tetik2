@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -25,6 +26,11 @@ func TestRunTurnMultiToolCallingRealBillingAndMemoryPersistence(t *testing.T) {
 		var req llm.Request
 		_ = json.NewDecoder(r.Body).Decode(&req)
 		step := callNum.Add(1)
+		if step == 1 {
+			if len(req.Messages) < 2 || !strings.Contains(req.Messages[1].Content, `"outcome":"loss"`) || strings.Contains(req.Messages[1].Content, "never inject this free text") {
+				t.Error("missing or unsafe historical feedback")
+			}
+		}
 		if step == 2 {
 			for _, m := range req.Messages {
 				if m.Role == "assistant" && m.ReasoningContent == "checking leaderboard and memory first" {
@@ -109,6 +115,13 @@ func TestRunTurnMultiToolCallingRealBillingAndMemoryPersistence(t *testing.T) {
 
 	reg := experts.NewDefaultRegistry()
 	baseMS := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC).UnixMilli()
+	epID, err := mem.RecordEpisode(t.Context(), memory.Episode{TraderID: "ai_deepseek", DecisionMS: baseMS - 2, Regime: "range_chop", EquityBefore: 100, Thesis: "never inject this free text"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := mem.ResolveEpisode(t.Context(), epID, baseMS-1, 98, "test"); err != nil {
+		t.Fatal(err)
+	}
 	view := experts.MarketView{
 		AsOfMS:    baseMS,
 		BTCRegime: "range_chop",
@@ -229,6 +242,23 @@ func TestPreviewAndCommitShareAllocationBounds(t *testing.T) {
 		d, err := decodeAllocation("{"+active+`,"stop_loss_pct":0.10`+extra+"}", in, commit)
 		if err != nil || d.TargetGross != 1 || d.StopLossPct != .10 {
 			t.Fatal(d, err)
+		}
+	}
+}
+
+func TestHistoricalToolsHideLaterResearch(t *testing.T) {
+	in := TurnInput{Registry: experts.NewDefaultRegistry(), View: experts.MarketView{AsOfMS: memory.ResearchAvailableMS - 1}, Signals: map[string]experts.Signal{"x": {Warnings: []string{"future evidence"}, Rationale: "future evidence"}}}
+	for _, tool := range []string{"get_expert_catalog", "get_expert_signal_detail"} {
+		var call llm.ToolCall
+		call.Function.Name = tool
+		call.Function.Arguments = `{"expert_id":"x"}`
+		out, err := executeTraderTool(t.Context(), call, in, new(bool), new(Decision))
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := json.Marshal(out)
+		if err != nil || strings.Contains(string(raw), "future evidence") || strings.Contains(string(raw), "2026") || strings.Contains(string(raw), "Phase 1") {
+			t.Fatalf("leaking research in %s", tool)
 		}
 	}
 }

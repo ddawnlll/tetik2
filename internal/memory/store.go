@@ -240,9 +240,17 @@ func (s *Store) Close() error {
 	return s.conn.Close()
 }
 
+// ResearchAvailableMS is the commit time of the Phase 1-3 seed and
+// handoff in ec84369 and d962622. Do not backdate these observations.
+const ResearchAvailableMS int64 = 1798565613000
+
 // SearchKnowledge returns matching entries from Tetik2's durable Phase 1–3
 // research memory (both proven edges and falsified traps!).
 func (s *Store) SearchKnowledge(ctx context.Context, query string, category string, limit int) ([]KnowledgeEntry, error) {
+	return s.SearchKnowledgeAt(ctx, query, category, limit, 1<<63-1)
+}
+
+func (s *Store) SearchKnowledgeAt(ctx context.Context, query string, category string, limit int, asOfMS int64) ([]KnowledgeEntry, error) {
 	if limit <= 0 || limit > 30 {
 		limit = 10
 	}
@@ -250,10 +258,10 @@ func (s *Store) SearchKnowledge(ctx context.Context, query string, category stri
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT key,phase,category,title,summary,tags,evidence,created_ms
 		FROM knowledge_entries
-		WHERE (? = '' OR category = ?)
+		WHERE created_ms<=? AND (created_ms>0 OR ?>=?) AND (? = '' OR category = ?)
 		  AND (? = '%%' OR lower(title) LIKE ? OR lower(summary) LIKE ? OR lower(tags) LIKE ? OR lower(evidence) LIKE ?)
 		ORDER BY id ASC LIMIT ?`,
-		category, category, q, q, q, q, q, limit,
+		asOfMS, asOfMS, ResearchAvailableMS, category, category, q, q, q, q, q, limit,
 	)
 	if err != nil {
 		return nil, err
@@ -272,8 +280,14 @@ func (s *Store) SearchKnowledge(ctx context.Context, query string, category stri
 
 // RecordEpisode stores a newly opened AI Trader decision episode.
 func (s *Store) RecordEpisode(ctx context.Context, ep Episode) (int64, error) {
-	expJSON, _ := json.Marshal(ep.Experts)
-	dirJSON, _ := json.Marshal(ep.DirectTilts)
+	expJSON, err := json.Marshal(ep.Experts)
+	if err != nil {
+		return 0, err
+	}
+	dirJSON, err := json.Marshal(ep.DirectTilts)
+	if err != nil {
+		return 0, err
+	}
 	res, err := s.db.ExecContext(ctx, `
 		INSERT INTO trade_episodes
 		(trader_id,decision_ms,regime,equity_before,experts_json,cash_pct,direct_json,thesis,risk_plan,outcome_status)
@@ -303,13 +317,19 @@ func (s *Store) ResolveEpisode(ctx context.Context, id int64, resolvedMS int64, 
 	} else if retPct < -0.05 {
 		status = "loss"
 	}
-	_, err := s.db.ExecContext(ctx, `
+	res, err := s.db.ExecContext(ctx, `
 		UPDATE trade_episodes
 		SET resolved_ms=?, equity_after=?, pnl_usd=?, ret_pct=?, outcome_status=?, lesson_learned=?
-		WHERE id=?`,
+		WHERE id=? AND resolved_ms=0 AND outcome_status='open'`,
 		resolvedMS, equityAfter, pnl, retPct, status, lesson, id,
 	)
-	return err
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n != 1 {
+		return errors.New("episode was not resolved exactly once")
+	}
+	return nil
 }
 
 // RecallEpisodes returns strictly causal past episodes (resolved <= asOfMS) for traderID.
@@ -339,8 +359,9 @@ func (s *Store) RecallEpisodes(ctx context.Context, traderID string, asOfMS int6
 			&expJSON, &ep.CashPct, &dirJSON, &ep.Thesis, &ep.RiskPlan, &ep.OutcomeStatus, &ep.LessonLearned); err != nil {
 			return nil, err
 		}
-		_ = json.Unmarshal([]byte(expJSON), &ep.Experts)
-		_ = json.Unmarshal([]byte(dirJSON), &ep.DirectTilts)
+		if json.Unmarshal([]byte(expJSON), &ep.Experts) != nil || json.Unmarshal([]byte(dirJSON), &ep.DirectTilts) != nil {
+			return nil, errors.New("corrupt episode allocation")
+		}
 		out = append(out, ep)
 	}
 	return out, rows.Err()
@@ -589,9 +610,61 @@ func (s *Store) seedDefaultKnowledge(ctx context.Context) error {
 	}
 	defer stmt.Close()
 	for _, e := range entries {
-		if _, err := stmt.ExecContext(ctx, e.Key, e.Phase, e.Category, e.Title, e.Summary, e.Tags, e.Evidence, 0); err != nil {
+		if _, err := stmt.ExecContext(ctx, e.Key, e.Phase, e.Category, e.Title, e.Summary, e.Tags, e.Evidence, ResearchAvailableMS); err != nil {
 			return err
 		}
 	}
 	return tx.Commit()
+}
+
+// Outcome contains only observed fields. Free-form notes remain behind the
+// explicit recall tool and cannot be substituted for performance measurements.
+type Outcome struct {
+	DecisionMS int64   `json:"decision_ms"`
+	ResolvedMS int64   `json:"resolved_ms"`
+	ReturnPct  float64 `json:"return_pct"`
+	CashPct    float64 `json:"cash_pct"`
+	Status     string  `json:"outcome"`
+}
+
+func (s *Store) RecentOutcomes(ctx context.Context, trader string, asOf int64, regime string) ([]Outcome, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT decision_ms,resolved_ms,ret_pct,cash_pct,outcome_status
+ FROM trade_episodes WHERE trader_id=? AND regime=? AND resolved_ms>0 AND resolved_ms<=?
+ ORDER BY resolved_ms DESC,id DESC LIMIT 6`, trader, regime, asOf)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Outcome
+	for rows.Next() {
+		var o Outcome
+		if err := rows.Scan(&o.DecisionMS, &o.ResolvedMS, &o.ReturnPct, &o.CashPct, &o.Status); err != nil {
+			return nil, err
+		}
+		if o.ResolvedMS <= o.DecisionMS || o.CashPct < 0 || o.CashPct > 100 || (o.Status != "win" && o.Status != "flat" && o.Status != "loss") {
+			return nil, errors.New("invalid episode outcome")
+		}
+		out = append(out, o)
+	}
+	return out, rows.Err()
+}
+
+// OpenRegime ties the strategy currently in force to its actual decision
+// hour, even across restarts, missed bars and event cooldowns.
+func (s *Store) OpenRegime(ctx context.Context, trader string, id, decisionMS int64) (string, error) {
+	var count int
+	var savedID, savedMS int64
+	var regime string
+	err := s.db.QueryRowContext(ctx, `SELECT count(*),coalesce(max(id),0),coalesce(max(decision_ms),0),coalesce(max(regime),'')
+ FROM trade_episodes WHERE trader_id=? AND resolved_ms=0 AND outcome_status='open'`, trader).Scan(&count, &savedID, &savedMS, &regime)
+	if err != nil {
+		return "", err
+	}
+	if id == 0 && decisionMS == 0 && count == 0 {
+		return "", nil
+	}
+	if count != 1 || regime == "" || id != savedID || decisionMS != savedMS {
+		return "", errors.New("episode and paper checkpoint disagree")
+	}
+	return regime, nil
 }

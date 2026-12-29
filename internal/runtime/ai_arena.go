@@ -237,6 +237,9 @@ func runAIPaper(ctx context.Context, args []string, out io.Writer) error {
 			return err
 		}
 	}
+	if _, err = ar.ReviewRegimes(ctx, mem); err != nil {
+		return err
+	}
 	if err = checkPaperReview(*dir, ar); err != nil {
 		return err
 	}
@@ -388,6 +391,9 @@ func applyPaper(ctx context.Context, dir string, ar *arena.Arena, client *llm.Cl
 				return nil, nil, errors.New("market changed during decision")
 			}
 			if err := ar.ValidateCheckpoint(ar.Config, ts); err != nil {
+				return nil, nil, err
+			}
+			if _, err := ar.ReviewRegimes(ctx, tx); err != nil {
 				return nil, nil, err
 			}
 			report := paperReport(ar)

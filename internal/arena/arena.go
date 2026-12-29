@@ -339,6 +339,33 @@ func (a *Arena) ValidateCheckpoint(cfg Config, ms int64) error {
 	return nil
 }
 
+// ReviewRegimes verifies the memory links for every active model arm before
+// dispatch. The last observed bar can differ from the last reviewed regime.
+func (a *Arena) ReviewRegimes(ctx context.Context, mem *memory.Store) (map[string]string, error) {
+	out := map[string]string{}
+	if !a.Config.UseLLM {
+		return out, nil
+	}
+	if mem == nil {
+		return nil, fmt.Errorf("missing model memory")
+	}
+	for _, id := range a.ArmOrder() {
+		arm := a.Arms[id]
+		if arm.Kind != "real_llm" {
+			continue
+		}
+		if (arm.WakeEvents == 0) != (arm.LastWakeMS == 0) || arm.LastWakeMS > a.LastAsOfMS {
+			return nil, fmt.Errorf("invalid wake history for %s", id)
+		}
+		regime, err := mem.OpenRegime(ctx, id, arm.OpenEpisodeID, arm.LastWakeMS)
+		if err != nil {
+			return nil, err
+		}
+		out[id] = regime
+	}
+	return out, nil
+}
+
 func (a *Arena) step(ctx context.Context, view experts.MarketView, highs, lows, fundingDelta map[string]float64, onWake func(armID, trigger string, res aitrader.TurnResult), backfill bool, beforeReview func() error) error {
 	if a.ExchangeWrites != 0 {
 		return fmt.Errorf("safety violation: exchange_writes=%d", a.ExchangeWrites)
@@ -352,6 +379,10 @@ func (a *Arena) step(ctx context.Context, view experts.MarketView, highs, lows, 
 	}
 	if a.Config.UseLLM && (a.client == nil || a.mem == nil) {
 		return fmt.Errorf("missing AI dependencies")
+	}
+	reviewed, err := a.ReviewRegimes(ctx, a.mem)
+	if err != nil {
+		return err
 	}
 	windows := make(map[string][]moe.HourlyFlowBar)
 	for _, asset := range view.Assets {
@@ -400,7 +431,6 @@ func (a *Arena) step(ctx context.Context, view experts.MarketView, highs, lows, 
 		a.registry.Restore(a.RegistrySnap, view.Prices)
 	}
 
-	regimeChanged := a.LastRegime != "" && a.LastRegime != view.BTCRegime
 	dateUTC := time.UnixMilli(view.AsOfMS).UTC().Format("2006-01-02")
 
 	before := map[string]ArmState{}
@@ -453,6 +483,7 @@ func (a *Arena) step(ctx context.Context, view experts.MarketView, highs, lows, 
 
 			case ArmDeepSeekAI, ArmMuseAI, ArmHybridCouncil:
 				armMathW := a.registry.DynamicMathMoEWeights(arm.EquityUSD, view.BTCRegime, sigs)
+				regimeChanged := reviewed[armID] != "" && reviewed[armID] != view.BTCRegime
 				trigger := a.evaluateWakeTrigger(arm, view.AsOfMS, regimeChanged)
 				if arm.HardHalted || arm.DailyLossHalted || arm.BlockedMS == view.AsOfMS {
 					break
@@ -468,7 +499,7 @@ func (a *Arena) step(ctx context.Context, view experts.MarketView, highs, lows, 
 				if trigger != "" && a.Config.UseLLM {
 					// Close prior episode causally so the model sees its REALized outcome when waking!
 					if a.mem != nil && arm.OpenEpisodeID > 0 {
-						lesson := fmt.Sprintf("Prior regime %s, net equity at review $%.4f", arm.LastRegime, arm.EquityUSD)
+						lesson := fmt.Sprintf("Prior regime %s, net equity at review $%.4f", reviewed[armID], arm.EquityUSD)
 						if err := a.mem.ResolveEpisode(ctx, arm.OpenEpisodeID, view.AsOfMS, arm.EquityUSD, lesson); err != nil {
 							return err
 						}
@@ -537,7 +568,7 @@ func (a *Arena) step(ctx context.Context, view experts.MarketView, highs, lows, 
 					if a.mem != nil {
 						epID, err := a.mem.RecordEpisode(ctx, memory.Episode{
 							TraderID: armID, DecisionMS: view.AsOfMS, Regime: view.BTCRegime,
-							EquityBefore: arm.EquityUSD, Experts: turnRes.Decision.ExpertWeights,
+							EquityBefore: armView.EquityUSD, Experts: turnRes.Decision.ExpertWeights,
 							CashPct: turnRes.Decision.CashPct, DirectTilts: turnRes.Decision.DirectTilts,
 							Thesis: turnRes.Decision.Thesis, RiskPlan: turnRes.Decision.RiskPlan,
 						})

@@ -199,3 +199,43 @@ func TestPaperReceiptFailureRollsBackWholeStep(t *testing.T) {
 		t.Fatal("leaked memory", err)
 	}
 }
+
+func TestCausalResearchAndOutcomeFeedback(t *testing.T) {
+	ctx := t.Context()
+	st, err := Open(ctx, filepath.Join(t.TempDir(), "history.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	for _, ms := range []int64{ResearchAvailableMS - 1, ResearchAvailableMS} {
+		hits, err := st.SearchKnowledgeAt(ctx, "kyle", "", 10, ms)
+		if err != nil || (len(hits) > 0) != (ms == ResearchAvailableMS) {
+			t.Fatal(ms, len(hits), err)
+		}
+	}
+	id, err := st.RecordEpisode(ctx, Episode{TraderID: "trader", DecisionMS: 1, EquityBefore: 100, Regime: "range_chop"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.OpenRegime(ctx, "trader", id+1, 1); err == nil {
+		t.Fatal("accepted wrong memory link")
+	}
+	if err := st.ResolveEpisode(ctx, id, 20, 99, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ResolveEpisode(ctx, id, 21, 120, "rewrite"); err == nil {
+		t.Fatal("rewrote resolved episode")
+	}
+	for _, tc := range []struct {
+		trader, regime string
+		ms             int64
+		count          int
+	}{
+		{"trader", "range_chop", 19, 0}, {"other", "range_chop", 20, 0}, {"trader", "bull_trend", 20, 0}, {"trader", "range_chop", 20, 1},
+	} {
+		out, err := st.RecentOutcomes(ctx, tc.trader, tc.ms, tc.regime)
+		if err != nil || len(out) != tc.count || len(out) > 0 && out[0].Status != "loss" {
+			t.Fatal(tc, out, err)
+		}
+	}
+}

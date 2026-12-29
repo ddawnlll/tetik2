@@ -2,13 +2,14 @@ package arena
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"path/filepath"
 	"testing"
-	"tetik/internal/llm"
 	"time"
 
 	"tetik/internal/experts"
+	"tetik/internal/llm"
 	"tetik/internal/memory"
 	"tetik/internal/moe"
 )
@@ -136,5 +137,48 @@ func TestArenaDeterministicAndDualLLMAccounting(t *testing.T) {
 		if s.EndNetUSD <= 0 {
 			t.Errorf("invalid end equity for %s: %f", s.ArmID, s.EndNetUSD)
 		}
+	}
+}
+
+func TestRegimeShiftSurvivesCooldownAndRestart(t *testing.T) {
+	ctx := t.Context()
+	db, err := memory.Open(ctx, filepath.Join(t.TempDir(), "episodes.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	cfg := DefaultConfig()
+	cfg.UseLLM = true
+	ar := New(cfg, db, nil)
+	arm := ar.Arms[ArmDeepSeekAI]
+	const h = 3600000
+	arm.LastWakeMS, arm.NextWakeMS, arm.WakeEvents = h, 25*h, 1
+	arm.OpenEpisodeID, err = db.RecordEpisode(ctx, memory.Episode{TraderID: arm.ArmID, Regime: "range_chop", DecisionMS: h, EquityBefore: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ar.LastAsOfMS = 12 * h
+	ar.LastRegime = "bull_trend"
+	arm.LastRegime = "bull_trend"
+	raw, err := json.Marshal(ar)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var recovered Arena
+	if err := json.Unmarshal(raw, &recovered); err != nil {
+		t.Fatal(err)
+	}
+	reviewed, err := recovered.ReviewRegimes(ctx, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	arm = recovered.Arms[ArmDeepSeekAI]
+	changed := reviewed[arm.ArmID] != "bull_trend"
+	if recovered.evaluateWakeTrigger(arm, 12*h, changed) != "" || recovered.evaluateWakeTrigger(arm, 13*h, changed) != "regime_shift" {
+		t.Fatal("lost delayed review", reviewed)
+	}
+	arm.OpenEpisodeID++
+	if _, err := recovered.ReviewRegimes(ctx, db); err == nil {
+		t.Fatal("accepted invalid episode link")
 	}
 }
