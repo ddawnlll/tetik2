@@ -31,26 +31,28 @@ const (
 
 // Config configures shared physics, risk invariants, and LLM wake triggers.
 type Config struct {
-	TopK               int     `json:"top_k"`
-	StartUSD           float64 `json:"start_usd"`
-	HardMaxGross       float64 `json:"hard_max_gross"`
-	TargetAnnVol       float64 `json:"target_ann_vol"`
-	DefaultStopLossPct float64 `json:"default_stop_loss_pct"`
-	StopSlippageBPS    float64 `json:"stop_slippage_bps"`
-	DailyLossHaltPct   float64 `json:"daily_loss_halt_pct"`
-	HardMaxDDHaltPct   float64 `json:"hard_max_dd_halt_pct"`
-	MaintMarginRate    float64 `json:"maint_margin_rate"`
-	LiqFeeRate         float64 `json:"liq_fee_rate"`
-	UseMakerMode       bool    `json:"use_maker_mode"`
-	MakerFeeBPS        float64 `json:"maker_fee_bps"`
-	ScheduledWakeHours int     `json:"scheduled_wake_hours"` // default 168h (7d) in replay, 24h in live paper
-	StepHours          int     `json:"step_hours"`           // default 24h for daily rebalance
-	UseLLM             bool    `json:"use_llm"`              // explicit toggle: true = REAL API calls!
-	EnableDeepSeek     bool    `json:"enable_deepseek"`
-	EnableMuse         bool    `json:"enable_muse"`
-	EnableCouncil      bool    `json:"enable_council"`
-	MaxLLMWakesPerArm  int     `json:"max_llm_wakes_per_arm"` // safety cap on real API billing
-	CouncilSpineMath   bool    `json:"council_spine_math"`    // Council uses DynamicMathMoE between wakes
+	TopK                      int     `json:"top_k"`
+	StartUSD                  float64 `json:"start_usd"`
+	HardMaxGross              float64 `json:"hard_max_gross"`
+	TargetAnnVol              float64 `json:"target_ann_vol"`
+	DefaultStopLossPct        float64 `json:"default_stop_loss_pct"`
+	StopSlippageBPS           float64 `json:"stop_slippage_bps"`
+	DailyLossHaltPct          float64 `json:"daily_loss_halt_pct"`
+	HardMaxDDHaltPct          float64 `json:"hard_max_dd_halt_pct"`
+	MaintMarginRate           float64 `json:"maint_margin_rate"`
+	LiqFeeRate                float64 `json:"liq_fee_rate"`
+	UseMakerMode              bool    `json:"use_maker_mode"`
+	MakerFeeBPS               float64 `json:"maker_fee_bps"`
+	ScheduledWakeHours        int     `json:"scheduled_wake_hours"` // default 168h (7d) in replay, 24h in live paper
+	StepHours                 int     `json:"step_hours"`           // default 24h for daily rebalance
+	UseLLM                    bool    `json:"use_llm"`              // explicit toggle: true = REAL API calls!
+	EnableDeepSeek            bool    `json:"enable_deepseek"`
+	EnableMuse                bool    `json:"enable_muse"`
+	EnableCouncil             bool    `json:"enable_council"`
+	DeepSeekCouncilEscalation bool    `json:"deepseek_council_escalation,omitempty"` // hybrid Muse escalation on event reviews (ai-paper only)
+	MaxLLMWakesPerArm         int     `json:"max_llm_wakes_per_arm"`                 // safety cap on real API wakes
+	MaxLLMBudgetUSDPerArm     float64 `json:"max_llm_budget_usd_per_arm,omitempty"`  // explicit USD ceiling (list or cash cost) per AI arm
+	CouncilSpineMath          bool    `json:"council_spine_math"`                    // Council uses DynamicMathMoE between wakes
 }
 
 // DefaultConfig returns realistic, risk-bounded $100.00 USDT arena settings.
@@ -126,8 +128,32 @@ type ArmState struct {
 	Positions           map[string]moe.Micro100Position `json:"positions"`
 	DailyReturns        []float64                       `json:"daily_returns,omitempty"`
 	EquityCurve         []EquityPoint                   `json:"equity_curve,omitempty"`
+	WeightHistory       []WeightPoint                   `json:"weight_history,omitempty"`
+	TradeHistory        []TradeEvent                    `json:"trade_history,omitempty"`
 	TurnLogs            []aitrader.TurnResult           `json:"turn_logs,omitempty"`
 	RollingSharpe       float64                         `json:"rolling_sharpe"`
+}
+
+// TradeEvent records one realized paper execution for audit and dashboard display.
+type TradeEvent struct {
+	AsOfMS  int64   `json:"as_of_ms"`
+	DateUTC string  `json:"date_utc"`
+	Symbol  string  `json:"symbol"`
+	Side    string  `json:"side"`   // "buy" | "sell"
+	Reason  string  `json:"reason"` // "rebalance" | "exit" | "stop" | "liquidation" | "risk_unwind"
+	Qty     float64 `json:"qty"`
+	Price   float64 `json:"price"`
+	FeeUSD  float64 `json:"fee_usd"`
+	PnLUSD  float64 `json:"pnl_usd"`
+}
+
+// WeightPoint records an arm's expert allocation mix over time.
+type WeightPoint struct {
+	AsOfMS  int64              `json:"as_of_ms"`
+	DateUTC string             `json:"date_utc"`
+	Regime  string             `json:"regime"`
+	CashPct float64            `json:"cash_pct"`
+	Weights map[string]float64 `json:"weights"`
 }
 
 // EquityPoint records one timestamped equity observation for plotting.
@@ -320,7 +346,9 @@ func (a *Arena) ValidateCheckpoint(cfg Config, ms int64) error {
 		if err != nil || !ok || !balance.matches(equity) {
 			return fmt.Errorf("missing or inconsistent cash audit for %s", id)
 		}
-		if arm.BudgetExhausted && (arm.Kind != "real_llm" || arm.WakeEvents != cfg.MaxLLMWakesPerArm || arm.NextWakeMS != 0) {
+		wakeCapHit := arm.WakeEvents == cfg.MaxLLMWakesPerArm
+		usdCapHit := cfg.MaxLLMBudgetUSDPerArm > 0 && (arm.LLMListUSD >= cfg.MaxLLMBudgetUSDPerArm || arm.LLMCostUSD >= cfg.MaxLLMBudgetUSDPerArm)
+		if arm.BudgetExhausted && (arm.Kind != "real_llm" || !(wakeCapHit || usdCapHit) || arm.NextWakeMS != 0) {
 			return fmt.Errorf("invalid wake budget latch for %s", id)
 		}
 		halted := arm.HardHalted || arm.DailyLossHalted || arm.BudgetExhausted
@@ -503,10 +531,15 @@ func (a *Arena) step(ctx context.Context, view experts.MarketView, highs, lows, 
 					arm.CurrentDecision = aitrader.Decision{CashPct: 100, UsedFallback: true, Thesis: "awaiting stop review"}
 					break
 				}
-				if trigger != "" && a.Config.UseLLM && arm.WakeEvents >= a.Config.MaxLLMWakesPerArm {
+				usdBudgetHit := a.Config.MaxLLMBudgetUSDPerArm > 0 && (arm.LLMListUSD >= a.Config.MaxLLMBudgetUSDPerArm || arm.LLMCostUSD >= a.Config.MaxLLMBudgetUSDPerArm)
+				if trigger != "" && a.Config.UseLLM && (arm.WakeEvents >= a.Config.MaxLLMWakesPerArm || usdBudgetHit) {
 					arm.BudgetExhausted = true
 					arm.NextWakeMS = 0
-					arm.CurrentDecision = aitrader.Decision{CashPct: 100, UsedFallback: true, Thesis: "wake budget exhausted"}
+					reason := "wake budget exhausted"
+					if usdBudgetHit {
+						reason = "LLM USD budget exhausted"
+					}
+					arm.CurrentDecision = aitrader.Decision{CashPct: 100, UsedFallback: true, Thesis: reason}
 					break
 				}
 				if trigger != "" && a.Config.UseLLM {
@@ -543,7 +576,7 @@ func (a *Arena) step(ctx context.Context, view experts.MarketView, highs, lows, 
 					var turnRes aitrader.TurnResult
 					switch armID {
 					case ArmDeepSeekAI:
-						if trigger == "drawdown_alert" || trigger == "regime_shift" || trigger == "stop_review" {
+						if a.Config.DeepSeekCouncilEscalation && (trigger == "drawdown_alert" || trigger == "regime_shift" || trigger == "stop_review") {
 							turnRes = aitrader.RunCouncilTurn(ctx, a.client, a.dsSpec, a.museSpec, in)
 						} else {
 							turnRes = aitrader.RunTurn(ctx, a.client, a.dsSpec, in)
@@ -624,6 +657,11 @@ func (a *Arena) step(ctx context.Context, view experts.MarketView, highs, lows, 
 		arm.EquityCurve = append(arm.EquityCurve, EquityPoint{
 			AsOfMS: view.AsOfMS, DateUTC: dateUTC, NetUSD: round4(arm.EquityUSD), GrossLLMUSD: round4(arm.EquityGrossOfLLMUSD), CashPct: round4(cashPct), Regime: view.BTCRegime,
 		})
+		if n := len(arm.WeightHistory); n == 0 || !maps.Equal(arm.WeightHistory[n-1].Weights, arm.CurrentDecision.ExpertWeights) || arm.WeightHistory[n-1].Regime != view.BTCRegime {
+			arm.WeightHistory = append(arm.WeightHistory, WeightPoint{
+				AsOfMS: view.AsOfMS, DateUTC: dateUTC, Regime: view.BTCRegime, CashPct: round4(arm.CurrentDecision.CashPct), Weights: maps.Clone(arm.CurrentDecision.ExpertWeights),
+			})
+		}
 	}
 
 	nextAudit := map[string]BookAudit{}
@@ -658,6 +696,12 @@ func (a *Arena) step(ctx context.Context, view experts.MarketView, highs, lows, 
 			}
 			if len(arm.TurnLogs) > 32 {
 				arm.TurnLogs = arm.TurnLogs[len(arm.TurnLogs)-32:]
+			}
+			if len(arm.TradeHistory) > 500 {
+				arm.TradeHistory = arm.TradeHistory[len(arm.TradeHistory)-500:]
+			}
+			if len(arm.WeightHistory) > 500 {
+				arm.WeightHistory = arm.WeightHistory[len(arm.WeightHistory)-500:]
 			}
 		}
 	}
@@ -747,6 +791,14 @@ func (a *Arena) markAndProtect(arm *ArmState, view experts.MarketView, highs, lo
 			arm.FeesAndSlipUSD += fee
 			arm.StopOutsCount++
 			arm.BlockedMS = view.AsOfMS
+			side := "sell"
+			if pos.Qty < 0 {
+				side = "buy"
+			}
+			arm.TradeHistory = append(arm.TradeHistory, TradeEvent{
+				AsOfMS: view.AsOfMS, DateUTC: dayUTC, Symbol: sym, Side: side, Reason: "stop",
+				Qty: math.Abs(pos.Qty), Price: stopPx, FeeUSD: fee, PnLUSD: pnl - fee,
+			})
 			delete(arm.Stops, sym)
 			delete(arm.Positions, sym)
 			continue
@@ -764,6 +816,17 @@ func (a *Arena) markAndProtect(arm *ArmState, view experts.MarketView, highs, lo
 	maintReq := grossUSD * a.Config.MaintMarginRate
 	if grossUSD > 0 && (opening+math.Min(0, worstIntra) <= maintReq || arm.EquityUSD <= maintReq) {
 		liqFee := grossUSD * a.Config.LiqFeeRate
+		for _, sym := range slices.Sorted(maps.Keys(arm.Positions)) {
+			p := arm.Positions[sym]
+			side := "sell"
+			if p.Qty < 0 {
+				side = "buy"
+			}
+			arm.TradeHistory = append(arm.TradeHistory, TradeEvent{
+				AsOfMS: view.AsOfMS, DateUTC: dayUTC, Symbol: sym, Side: side, Reason: "liquidation",
+				Qty: math.Abs(p.Qty), Price: p.LastMarkPrice, FeeUSD: math.Abs(p.NotionalUSD) * a.Config.LiqFeeRate,
+			})
+		}
 		arm.EquityUSD = math.Max(0, arm.EquityUSD-liqFee)
 		arm.EquityGrossOfLLMUSD = math.Max(0, arm.EquityGrossOfLLMUSD-liqFee)
 		arm.FeesAndSlipUSD += liqFee
@@ -833,9 +896,14 @@ func (a *Arena) rebalanceArm(arm *ArmState, view experts.MarketView, sigs map[st
 	a.checkRisk(arm)
 	original := *arm
 	prior := maps.Clone(arm.Positions)
+	origStops := maps.Clone(arm.Stops)
+	var pendingTrades []TradeEvent
+	tradeDate := time.UnixMilli(view.AsOfMS).UTC().Format("2006-01-02")
+	// On a stop bar (without a halt/fallback), block new exposure and preserve healthy non-stopped positions.
+	stopCooldownOnly := arm.BlockedMS == view.AsOfMS && !arm.Liquidated && !arm.HardHalted && !arm.DailyLossHalted && !arm.BudgetExhausted && !arm.CurrentDecision.UsedFallback
 	// Budget the maximum one-way cost on both the old and new books.
 	sizingEquity := arm.EquityUSD * (1 - 2*a.Config.HardMaxGross*.0025)
-	if !arm.Liquidated && !arm.HardHalted && !arm.DailyLossHalted && !arm.BudgetExhausted && !arm.CurrentDecision.UsedFallback && arm.BlockedMS != view.AsOfMS {
+	if !arm.Liquidated && !arm.HardHalted && !arm.DailyLossHalted && !arm.BudgetExhausted && !arm.CurrentDecision.UsedFallback && !stopCooldownOnly {
 		blended, cashPct := experts.BlendSignals(sigs, arm.CurrentDecision.ExpertWeights, arm.CurrentDecision.DirectTilts)
 		if len(blended) > 0 && cashPct < 99.9 {
 			// Re-normalize orthogonal blended signals back to intended active gross
@@ -921,6 +989,9 @@ func (a *Arena) rebalanceArm(arm *ArmState, view experts.MarketView, sigs map[st
 	sort.Strings(syms)
 
 	for _, sym := range syms {
+		if stopCooldownOnly {
+			break
+		}
 		px := view.Prices[sym]
 		if px <= 0 {
 			continue
@@ -943,6 +1014,14 @@ func (a *Arena) rebalanceArm(arm *ArmState, view experts.MarketView, sigs map[st
 			arm.EquityGrossOfLLMUSD = math.Max(0, arm.EquityGrossOfLLMUSD-fee)
 			arm.FeesAndSlipUSD += fee
 			arm.ExecutedOrders++
+			side := "sell"
+			if cur.Qty < 0 {
+				side = "buy"
+			}
+			pendingTrades = append(pendingTrades, TradeEvent{
+				AsOfMS: view.AsOfMS, DateUTC: tradeDate, Symbol: sym, Side: side, Reason: "exit",
+				Qty: math.Abs(cur.Qty), Price: px, FeeUSD: fee,
+			})
 			delete(arm.Positions, sym)
 			continue
 		}
@@ -973,6 +1052,14 @@ func (a *Arena) rebalanceArm(arm *ArmState, view experts.MarketView, sigs map[st
 		arm.EquityGrossOfLLMUSD = math.Max(0, arm.EquityGrossOfLLMUSD-fee)
 		arm.FeesAndSlipUSD += fee
 		arm.ExecutedOrders++
+		side := "buy"
+		if signedQ < 0 {
+			side = "sell"
+		}
+		pendingTrades = append(pendingTrades, TradeEvent{
+			AsOfMS: view.AsOfMS, DateUTC: tradeDate, Symbol: sym, Side: side, Reason: "rebalance",
+			Qty: math.Abs(signedQ), Price: px, FeeUSD: fee,
+		})
 		newQ := targetQ
 		if math.Abs(newQ*px) < 1e-4 {
 			delete(arm.Positions, sym)
@@ -1018,19 +1105,32 @@ func (a *Arena) rebalanceArm(arm *ArmState, view experts.MarketView, sigs map[st
 		// Never book a rejected candidate or its fees. Only reduce the prior book.
 		*arm = original
 		arm.Positions = prior
-		arm.Stops = maps.Clone(original.Stops)
+		arm.Stops = origStops
 		arm.BlockedMS = view.AsOfMS
+		pendingTrades = nil
 		for _, sym := range slices.Sorted(maps.Keys(arm.Positions)) {
-			fee := math.Abs(arm.Positions[sym].NotionalUSD) * advCostRate(view.ADV30[sym], a.Config)
+			p := arm.Positions[sym]
+			fee := math.Abs(p.NotionalUSD) * advCostRate(view.ADV30[sym], a.Config)
 			arm.FeesAndSlipUSD += fee
 			arm.ExecutedOrders++
 			arm.EquityUSD -= fee
 			arm.EquityGrossOfLLMUSD -= fee
+			side := "sell"
+			if p.Qty < 0 {
+				side = "buy"
+			}
+			pendingTrades = append(pendingTrades, TradeEvent{
+				AsOfMS: view.AsOfMS, DateUTC: tradeDate, Symbol: sym, Side: side, Reason: "risk_unwind",
+				Qty: math.Abs(p.Qty), Price: p.LastMarkPrice, FeeUSD: fee,
+			})
 		}
 		clear(arm.Positions)
 		clear(arm.Stops)
 		a.checkRisk(arm)
 		a.refresh(arm, view)
+	}
+	if len(pendingTrades) > 0 {
+		arm.TradeHistory = append(arm.TradeHistory, pendingTrades...)
 	}
 }
 
@@ -1038,6 +1138,7 @@ func (a *Arena) preview(arm *ArmState, view experts.MarketView, sigs map[string]
 	cp := *arm
 	cp.Positions = maps.Clone(arm.Positions)
 	cp.Stops = maps.Clone(arm.Stops)
+	cp.TradeHistory = nil
 	cp.CurrentDecision = d
 	a.rebalanceArm(&cp, view, sigs)
 	return map[string]any{"positions": cp.Positions, "stops": cp.Stops, "gross_leverage": cp.GrossLeverage, "net_btc_beta": cp.NetBTCBeta, "fees": cp.FeesAndSlipUSD - arm.FeesAndSlipUSD, "min_notional_rejects": cp.MinNotionalRejects - arm.MinNotionalRejects, "lot_rejects": cp.LotStepRejects - arm.LotStepRejects}

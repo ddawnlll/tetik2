@@ -2,19 +2,118 @@
 set -eu
 umask 077
 cd "$(dirname "$0")/.."
-dir=var/ai-paper-v1
-case "${1:-start}" in
- start)
-    : "${OPENCODE_GO_API_KEY:?export OPENCODE_GO_API_KEY first}"
-    mkdir -p bin "$dir"
-    (unset OPENCODE_GO_API_KEY; go build -trimpath -o bin/tetik-paper ./cmd/tetik)
-    exec bin/tetik-paper ai-watch --use-llm --dir "$dir"
+
+dir="${TETIK_PAPER_DIR:-var/ai-paper-v1}"
+addr="${TETIK_DASHBOARD_ADDR:-127.0.0.1:8787}"
+arena_dir="${TETIK_ARENA_DIR:-var}"
+max_llm_usd="${TETIK_MAX_LLM_USD:-0.50}"
+bin="bin/tetik-paper"
+watch_pid="$dir/watch.pid"
+dash_pid="$dir/dashboard.pid"
+
+build_bin() {
+  mkdir -p bin "$dir"
+  (unset OPENCODE_GO_API_KEY TETIK_DEMO_API_KEY BINANCE_API_KEY BINANCE_API_SECRET; go build -trimpath -o "$bin" ./cmd/tetik)
+}
+
+is_alive() {
+  [ -f "$1" ] || return 1
+  pid="$(cat "$1" 2>/dev/null || true)"
+  [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null
+}
+
+stop_pidfile() {
+  pf="$1"
+  label="$2"
+  if is_alive "$pf"; then
+    pid="$(cat "$pf")"
+    kill -TERM "$pid" 2>/dev/null || true
+    i=0
+    while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 30 ]; do
+      sleep 0.5
+      i=$((i + 1))
+    done
+    if kill -0 "$pid" 2>/dev/null; then
+      kill -KILL "$pid" 2>/dev/null || true
+      sleep 0.5
+    fi
+    echo "stopped $label (pid $pid)"
+  fi
+  rm -f "$pf"
+}
+
+cmd="${1:-start}"
+shift || true
+
+case "$cmd" in
+  start)
+    use_llm=true
+    if [ "${1:-}" = "--no-llm" ]; then
+      use_llm=false
+    fi
+    if [ "$use_llm" = true ]; then
+      : "${OPENCODE_GO_API_KEY:?export OPENCODE_GO_API_KEY first (or pass --no-llm for deterministic paper)}"
+    fi
+    build_bin
+    if is_alive "$watch_pid"; then
+      echo "paper supervisor already running (pid $(cat "$watch_pid"))"
+    else
+      if [ "$use_llm" = true ]; then
+        nohup "$bin" ai-watch --use-llm --max-llm-usd "$max_llm_usd" --dir "$dir" >>"$dir/watch.log" 2>&1 &
+      else
+        nohup env -u OPENCODE_GO_API_KEY "$bin" ai-watch --use-llm=false --dir "$dir" >>"$dir/watch.log" 2>&1 &
+      fi
+      echo "$!" >"$watch_pid"
+      echo "started paper supervisor (pid $!, use_llm=$use_llm, max_llm_usd=$max_llm_usd, dir=$dir)"
+    fi
+    if is_alive "$dash_pid"; then
+      echo "dashboard already running (pid $(cat "$dash_pid"))"
+    else
+      nohup env -u OPENCODE_GO_API_KEY -u TETIK_DEMO_API_KEY -u BINANCE_API_KEY -u BINANCE_API_SECRET \
+        "$bin" ai-dashboard --addr "$addr" --dir "$dir" --arena-dir "$arena_dir" >>"$dir/dashboard.log" 2>&1 &
+      echo "$!" >"$dash_pid"
+      echo "started read-only dashboard at http://$addr (pid $!)"
+    fi
     ;;
- status)
+  start-fg)
+    : "${OPENCODE_GO_API_KEY:?export OPENCODE_GO_API_KEY first}"
+    build_bin
+    exec "$bin" ai-watch --use-llm --max-llm-usd "$max_llm_usd" --dir "$dir"
+    ;;
+  dashboard)
+    build_bin
+    if is_alive "$dash_pid"; then
+      echo "dashboard already running at http://$addr (pid $(cat "$dash_pid"))"
+      exit 0
+    fi
+    nohup env -u OPENCODE_GO_API_KEY -u TETIK_DEMO_API_KEY -u BINANCE_API_KEY -u BINANCE_API_SECRET \
+      "$bin" ai-dashboard --addr "$addr" --dir "$dir" --arena-dir "$arena_dir" >>"$dir/dashboard.log" 2>&1 &
+    echo "$!" >"$dash_pid"
+    echo "started read-only dashboard at http://$addr (pid $!)"
+    ;;
+  status)
     unset OPENCODE_GO_API_KEY
-    if test -x bin/tetik-paper; then exec bin/tetik-paper ai-watch --status --dir "$dir"; fi
+    dash_ok=false
+    if is_alive "$dash_pid"; then dash_ok=true; fi
+    echo "dashboard_running=$dash_ok addr=http://$addr"
+    if [ -x "$bin" ]; then
+      exec "$bin" ai-watch --status --dir "$dir"
+    fi
     exec go run ./cmd/tetik ai-watch --status --dir "$dir"
     ;;
- halt) mkdir -p "$dir"; touch "$dir/HALT" ;;
- *) echo "usage: scripts/ai-paper [start|status|halt]" >&2; exit 2 ;;
+  stop)
+    stop_pidfile "$dash_pid" "dashboard"
+    stop_pidfile "$watch_pid" "paper supervisor"
+    ;;
+  halt)
+    mkdir -p "$dir"
+    touch "$dir/HALT"
+    stop_pidfile "$dash_pid" "dashboard"
+    stop_pidfile "$watch_pid" "paper supervisor"
+    echo "HALT placed at $dir/HALT"
+    ;;
+  *)
+    echo "usage: scripts/ai-paper [start [--no-llm]|start-fg|dashboard|status|stop|halt]" >&2
+    exit 2
+    ;;
 esac

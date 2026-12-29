@@ -301,7 +301,7 @@ func runWithSystemPrompt(ctx context.Context, client *llm.Client, spec ModelSpec
 			res.Error = err.Error()
 			break
 		}
-		if (reply.Usage.Cost != nil && *reply.Usage.Cost < 0) || reply.Usage.Input == 0 || reply.Usage.Output == 0 || reply.Model != spec.Model || (reply.Choices[0].FinishReason != "tool_calls" && reply.Choices[0].FinishReason != "stop") {
+		if len(reply.Choices) != 1 || (reply.Usage.Cost != nil && *reply.Usage.Cost < 0) || reply.Usage.Input == 0 || reply.Usage.Output == 0 || reply.Model != spec.Model || (reply.Choices[0].FinishReason != "tool_calls" && reply.Choices[0].FinishReason != "stop") {
 			res.Error = "unverified usage, model or truncated response"
 			break
 		}

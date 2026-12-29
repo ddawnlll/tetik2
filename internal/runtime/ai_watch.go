@@ -23,6 +23,7 @@ func runAIWatch(ctx context.Context, args []string, out io.Writer) error {
 	dir := fs.String("dir", "var/ai-paper-v1", "paper directory")
 	status := fs.Bool("status", false, "inspect locks, halt and hourly report without starting a worker")
 	real := fs.Bool("use-llm", false, "enable DeepSeek and event-driven Muse review")
+	maxLLMUSD := fs.Float64("max-llm-usd", 0, "optional hard USD budget cap for the AI arm (0 = wake cap only)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -47,7 +48,10 @@ func runAIWatch(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	cmd := exec.Command(exe, "ai-paper", "--dir", *dir, fmt.Sprintf("--use-llm=%t", *real))
+	if *maxLLMUSD < 0 {
+		return errors.New("max-llm-usd cannot be negative")
+	}
+	cmd := exec.Command(exe, "ai-paper", "--dir", *dir, fmt.Sprintf("--use-llm=%t", *real), fmt.Sprintf("--max-llm-usd=%.6f", *maxLLMUSD))
 	// EOF on the inherited pipe cancels the paper worker even on supervisor SIGKILL.
 	reader, writer, err := os.Pipe()
 	if err != nil {

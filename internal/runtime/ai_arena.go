@@ -33,6 +33,7 @@ func runAIArena(ctx context.Context, args []string, out io.Writer) error {
 	stepHours := fs.Int("step-hours", 24, "rebalance simulation step in hours")
 	wakeHours := fs.Int("wake-hours", 168, "scheduled LLM wake interval in hours")
 	maxWakes := fs.Int("max-wakes", 12, "hard cap on real LLM wakes per AI arm")
+	maxLLMUSD := fs.Float64("max-llm-usd", 0.50, "explicit hard USD budget cap per AI arm (0 = wake cap only)")
 	useLLM := fs.Bool("use-llm", false, "enable REAL DeepSeek & Muse API calls (requires OPENCODE_GO_API_KEY)")
 	maker := fs.Bool("maker", false, "use VIP0 passive maker fee (+2bp) instead of ADV-tiered taker (7-25bp)")
 	enableDS := fs.Bool("deepseek", true, "include DeepSeek V4.1 Flash arm")
@@ -44,7 +45,7 @@ func runAIArena(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 
-	if *stepHours < 1 || *stepHours > 24 || *maxWakes < 0 || *wakeHours < 1 || *wakeHours > 8760 {
+	if *stepHours < 1 || *stepHours > 24 || *maxWakes < 0 || *maxLLMUSD < 0 || *wakeHours < 1 || *wakeHours > 8760 {
 		return errors.New("invalid arena schedule")
 	}
 	sTime, err := time.Parse("2006-01-02", *startDate)
@@ -93,11 +94,13 @@ func runAIArena(ctx context.Context, args []string, out io.Writer) error {
 	cfg.StepHours = *stepHours
 	cfg.ScheduledWakeHours = *wakeHours
 	cfg.MaxLLMWakesPerArm = *maxWakes
+	cfg.MaxLLMBudgetUSDPerArm = *maxLLMUSD
 	cfg.UseLLM = *useLLM
 	cfg.UseMakerMode = *maker
 	cfg.EnableDeepSeek = *enableDS
 	cfg.EnableMuse = *enableMuse
 	cfg.EnableCouncil = *enableCouncil
+	cfg.DeepSeekCouncilEscalation = false
 
 	ar := arena.New(cfg, mem, client)
 	fmt.Fprintf(out, "Starting Tetik2 AI Arena (%s..%s, %d symbols, start=$100.00, use_llm=%v, maker=%v)\n",
@@ -135,6 +138,7 @@ func runAIArena(ctx context.Context, args []string, out io.Writer) error {
 		"symbols_loaded":  len(ds.Symbols),
 		"steps_completed": ar.StepsCompleted,
 		"config":          cfg,
+		"budget":          arenaBudgetSummary(ar),
 		"summaries":       sums,
 		"arms":            ar.Arms,
 		"experts":         ar.Registry().Snapshot(),
@@ -164,6 +168,7 @@ func runAIPaper(ctx context.Context, args []string, out io.Writer) error {
 	useLLM := fs.Bool("use-llm", false, "enable REAL DeepSeek & Muse API calls (requires OPENCODE_GO_API_KEY)")
 	maker := fs.Bool("maker", false, "reserved, maker fills unavailable for forward paper")
 	wakeHours := fs.Int("wake-hours", 24, "scheduled AI review interval in hours")
+	maxLLMUSD := fs.Float64("max-llm-usd", 0, "optional hard USD budget cap for the AI arm (0 = wake cap only)")
 	once := fs.Bool("once", false, "run one read-only forward step and exit")
 	interval := fs.Duration("interval", time.Minute, "polling interval when --once is false")
 	fapiBase := fs.String("fapi-base", defaultBinanceFAPIBase, "public Binance Futures REST base URL")
@@ -173,7 +178,7 @@ func runAIPaper(ctx context.Context, args []string, out io.Writer) error {
 	} else if err != nil {
 		return err
 	}
-	if *maker || *wakeHours < 1 || *wakeHours > 336 || *interval < time.Second || *interval > time.Hour || *topK < 12 || *topK > 80 || fs.NArg() != 0 {
+	if *maker || *wakeHours < 1 || *wakeHours > 336 || *maxLLMUSD < 0 || *interval < time.Second || *interval > time.Hour || *topK < 12 || *topK > 80 || fs.NArg() != 0 {
 		return errors.New("invalid ai-paper flags (taker only, top-k 12..80, wake 1..336h, interval 1s..1h)")
 	}
 	if err := paperRunning(*dir); err != nil {
@@ -217,10 +222,12 @@ func runAIPaper(ctx context.Context, args []string, out io.Writer) error {
 	cfg.EnableDeepSeek = *useLLM
 	cfg.EnableMuse = false
 	cfg.EnableCouncil = false
+	cfg.DeepSeekCouncilEscalation = *useLLM
 	cfg.UseLLM = *useLLM
 	cfg.ScheduledWakeHours = *wakeHours
 	cfg.StepHours = 1
 	cfg.MaxLLMWakesPerArm = 1000
+	cfg.MaxLLMBudgetUSDPerArm = *maxLLMUSD
 	cfg.TopK = *topK
 	ms, raw, err := mem.PaperState(ctx)
 	if err != nil {
@@ -245,6 +252,9 @@ func runAIPaper(ctx context.Context, args []string, out io.Writer) error {
 	}
 	if ms != 0 {
 		if err = atomicJSON(reportPath, paperReport(ar)); err != nil {
+			return err
+		}
+		if err = atomicJSON(filepath.Join(*dir, "dashboard_state.json"), paperDashboardState(ar)); err != nil {
 			return err
 		}
 	} else if _, err = os.Stat(reportPath); !os.IsNotExist(err) {
@@ -322,8 +332,39 @@ func paperReport(ar *arena.Arena) map[string]any {
 		"real_llm_used":   used,
 		"btc_regime":      ar.LastRegime,
 		"steps_completed": ar.StepsCompleted,
+		"budget":          arenaBudgetSummary(ar),
 		"summaries":       ar.Summaries(),
 	}
+}
+
+func arenaBudgetSummary(ar *arena.Arena) map[string]any {
+	var totalList, totalCash, totalAllow float64
+	var totalCalls, totalWakes int
+	for _, arm := range ar.Arms {
+		totalList += arm.LLMListUSD
+		totalCash += arm.LLMCostUSD
+		totalAllow += arm.LLMAllowanceUSD
+		totalCalls += arm.LLMCalls
+		totalWakes += arm.WakeEvents
+	}
+	return map[string]any{
+		"max_llm_wakes_per_arm":      ar.Config.MaxLLMWakesPerArm,
+		"max_llm_budget_usd_per_arm": ar.Config.MaxLLMBudgetUSDPerArm,
+		"total_wakes":                totalWakes,
+		"total_calls":                totalCalls,
+		"total_list_cost_usd":        totalList,
+		"total_cash_cost_usd":        totalCash,
+		"total_allowance_usd":        totalAllow,
+	}
+}
+
+func paperDashboardState(ar *arena.Arena) map[string]any {
+	rep := paperReport(ar)
+	rep["mode"] = "ai_paper_forward"
+	rep["config"] = ar.Config
+	rep["arms"] = ar.Arms
+	rep["experts"] = ar.RegistrySnap
+	return rep
 }
 
 func applyPaper(ctx context.Context, dir string, ar *arena.Arena, client *llm.Client, mem *memory.Store, snap moe.MultiSymbolSnapshot, out io.Writer) error {
@@ -401,11 +442,16 @@ func applyPaper(ctx context.Context, dir string, ar *arena.Arena, client *llm.Cl
 			return ar, report, nil
 		})
 		if err != nil {
+			ar.RestoreRuntime(nil, client)
 			return err
 		}
+		ar.RestoreRuntime(nil, client)
 	}
 	rep := paperReport(ar)
 	if err := atomicJSON(filepath.Join(dir, "report.json"), rep); err != nil {
+		return err
+	}
+	if err := atomicJSON(filepath.Join(dir, "dashboard_state.json"), paperDashboardState(ar)); err != nil {
 		return err
 	}
 	return json.NewEncoder(out).Encode(rep)

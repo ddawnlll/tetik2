@@ -133,6 +133,8 @@ func Run(ctx context.Context, command string, args []string, out io.Writer) erro
 		return runAIWatch(ctx, args, out)
 	case "ai-paper":
 		return runAIPaper(ctx, args, out)
+	case "ai-dashboard":
+		return runAIDashboard(ctx, args, out)
 	default:
 		return errors.New("unknown runtime mode")
 	}

@@ -177,3 +177,17 @@ Wake decisions compare current conditions with the persisted decision regime. Th
 AI summaries expose the current decision state. An exhausted review budget latches cash on the next due review and clears the schedule. Hard halts and exhausted budgets settle the last elapsed episode after exit costs, then verify terminal memory on recovery. A provider failure and an exhausted budget remain separately observable.
 
 A bounded historical integration exercise at 96618da used 40 symbols from 2026-08-02 through 2026-08-03, hourly, DeepSeek arm only with event council enabled and two wakes. Initial review took eight DeepSeek calls. A stop and a regime change overlapped in cooldown. Stop review took priority after twelve hours, with seven DeepSeek and eight Muse calls. One invalid preview was rejected before successful commitment. The two-wake limit forced later cash. This was a control-flow exercise, not an unbiased return comparison. The terminal-state reporting change was subsequently tested with a local capped fixture.
+
+### Independent audit, fixes and local dashboard
+
+An independent audit of commits `167684b..c87b012` confirmed the `$105.25 -> $137.66` static baseline jump came from experiment parameters (`80->40` symbols, `24h->1h` step, `maker->taker`), not from the accounting fixes. On the identical `80`-symbol, `24h`, maker settings, `d962622` gave `$105.25` and `c87b012` gave `$105.10`. On `40`-symbol, `1h`, taker, `BTWUSDT` alone contributed `+$23.85` of the `+$37.66` net gain (and lost `-$10.48` at `24h`). Multi-period checks show high path/start-date sensitivity (`2026-08-01..11-30` `40`-sym `1h` taker: `$143.94`, `2026-09-01..11-30`: `$80.18` hard-halted).
+
+Fixes landed in this pass (all read-only / paper, zero exchange writes):
+
+- `internal/arena/arena.go`: added `DeepSeekCouncilEscalation` (default `false` so `ai-arena` keeps the DeepSeek arm isolated from Muse; enabled only in `ai-paper`), added explicit fail-closed `MaxLLMBudgetUSDPerArm` (`--max-llm-usd`) enforced on both `LLMListUSD` and `LLMCostUSD` and validated on checkpoint recovery, stopped a single-symbol stop (`BlockedMS`) from force-liquidating unrelated healthy positions on the stop bar (blocking new exposure only), and added bounded `TradeHistory` and `WeightHistory` records.
+- `internal/aitrader/agent.go`: guarded `len(reply.Choices) != 1` before indexing `reply.Choices[0]`.
+- `internal/runtime/ai_arena.go` & `ai_watch.go`: added `--max-llm-usd` (default `0.50`/arm in `ai-arena`), cleared the stale SQLite transaction handle after `CommitPaper`, and wrote `dashboard_state.json` atomically without bloating append-only `paper_steps_v1` rows.
+- `internal/runtime/dashboard.go`, `dashboard.html`, `cmd/tetik/main.go`, `scripts/ai-paper`: added a loopback-only, read-only embedded local monitoring dashboard (`tetik ai-dashboard`) and single-command `scripts/ai-paper [start [--no-llm]|dashboard|status|stop|halt]` lifecycle.
+
+Re-running the real-LLM 5-way arena remains pending `OPENCODE_GO_API_KEY` in the launch environment; no LLM calls were stubbed or fabricated.
+

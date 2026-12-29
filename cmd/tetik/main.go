@@ -31,6 +31,7 @@ const usage = `Usage: tetik COMMAND [ARGS]
   ai-arena                    Event-driven historical $100 USDT AI vs MoE arena (opt-in real LLM)
   ai-watch                    Supervise one isolated read-only AI paper process
   ai-paper                    Read-only real-time $100 USDT AI vs MoE forward paper arena
+  ai-dashboard                Read-only local monitoring dashboard (loopback only)
   core                        Production signed mode (disabled)
   watchdog                    Demo-only protective watchdog (explicit opt-in)
 `
@@ -61,7 +62,7 @@ func run(ctx context.Context, prog string, args []string, out io.Writer) error {
 		return radar.Run(ctx, cmd, rest, out)
 	case "replay", "backtest", "gym":
 		return replay.Run(ctx, cmd, rest, out)
-	case "core", "shadow", "watchdog", "moe-paper", "micro100-paper", "ai-arena", "ai-paper", "ai-watch":
+	case "core", "shadow", "watchdog", "moe-paper", "micro100-paper", "ai-arena", "ai-paper", "ai-watch", "ai-dashboard":
 		return runtime.Run(ctx, cmd, rest, out)
 	case "doctor", "migrate", "guard", "prompts-check", "sources-sync", "x-inbox", "console", "lessons", "telegram":
 		return operator.Run(ctx, cmd, rest, out)
