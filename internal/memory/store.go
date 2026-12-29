@@ -28,6 +28,27 @@ CREATE TABLE IF NOT EXISTS paper_steps_v1 (
     report BLOB NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS paper_receipts_v1 (
+    as_of_ms INTEGER PRIMARY KEY,
+    previous_ms INTEGER NOT NULL CHECK(previous_ms >= 0 AND previous_ms < as_of_ms),
+    report_digest BLOB NOT NULL CHECK(length(report_digest)=32),
+    state_digest BLOB NOT NULL CHECK(length(state_digest)=32)
+);
+CREATE TRIGGER IF NOT EXISTS paper_steps_no_update BEFORE UPDATE ON paper_steps_v1
+BEGIN SELECT RAISE(ABORT,'immutable paper step'); END;
+CREATE TRIGGER IF NOT EXISTS paper_steps_no_delete BEFORE DELETE ON paper_steps_v1
+BEGIN SELECT RAISE(ABORT,'immutable paper step'); END;
+CREATE TRIGGER IF NOT EXISTS paper_steps_no_replace BEFORE INSERT ON paper_steps_v1
+WHEN EXISTS(SELECT 1 FROM paper_steps_v1 WHERE as_of_ms=NEW.as_of_ms)
+BEGIN SELECT RAISE(ABORT,'duplicate paper step'); END;
+CREATE TRIGGER IF NOT EXISTS paper_receipts_no_update BEFORE UPDATE ON paper_receipts_v1
+BEGIN SELECT RAISE(ABORT,'immutable paper receipt'); END;
+CREATE TRIGGER IF NOT EXISTS paper_receipts_no_delete BEFORE DELETE ON paper_receipts_v1
+BEGIN SELECT RAISE(ABORT,'immutable paper receipt'); END;
+CREATE TRIGGER IF NOT EXISTS paper_receipts_no_replace BEFORE INSERT ON paper_receipts_v1
+WHEN EXISTS(SELECT 1 FROM paper_receipts_v1 WHERE as_of_ms=NEW.as_of_ms)
+BEGIN SELECT RAISE(ABORT,'duplicate paper receipt'); END;
+
 CREATE TABLE IF NOT EXISTS knowledge_entries (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     key         TEXT NOT NULL UNIQUE,

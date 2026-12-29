@@ -167,3 +167,5 @@ Preview and commitment share allocation decoding, required exposure fields and s
 ### Independent paper settlement
 
 Every historical and forward arm reconstructs settlement in rational arithmetic with integer nano-USDT reporting and a carried exact balance. The gate checks each component against the research book, rejects missing evidence and rechecks the risk state before forward commit and restart. UTC opening equity now includes the boundary mark and funding. See [settlement scope and revised replay evidence](AI_PAPER.md#cash-and-risk-verification). The research adapter remains separate from approved BTC exchange precision.
+
+The SQLite forward journal now pairs every hourly report with an immutable previous-hour link, report digest and checkpoint digest in paper_receipts_v1. Startup scans history in one snapshot and each commit verifies the current head before invoking any review. Receipt failure rolls back checkpoint, report and memory writes together. Old histories without receipts are refused. This detects corruption under local trusted storage assumptions and does not authenticate against a privileged database rewrite.

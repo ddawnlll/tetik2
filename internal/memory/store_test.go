@@ -129,3 +129,73 @@ func TestPaperCheckpointRollbackAndCorruption(t *testing.T) {
 		t.Fatal("corruption accepted")
 	}
 }
+
+func TestPaperReceiptsProtectHistoryAndBlockCorruptHead(t *testing.T) {
+	ctx := t.Context()
+	st, err := Open(ctx, filepath.Join(t.TempDir(), "verify.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	calls := 0
+	step := func(*Store) (any, any, error) { calls++; return calls, calls, nil }
+	for i := int64(1); i <= 3; i++ {
+		if err := st.CommitPaper(ctx, i-1, i, step); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if ms, _, err := st.PaperState(ctx); err != nil || ms != 3 {
+		t.Fatal(ms, err)
+	}
+	for _, q := range []string{
+		"UPDATE paper_steps_v1 SET report='0' WHERE as_of_ms=1",
+		"DELETE FROM paper_steps_v1 WHERE as_of_ms=2",
+		"INSERT OR REPLACE INTO paper_steps_v1 VALUES(1,'0')",
+		"UPDATE paper_receipts_v1 SET previous_ms=0 WHERE as_of_ms=3",
+		"DELETE FROM paper_receipts_v1 WHERE as_of_ms=2",
+		"INSERT OR REPLACE INTO paper_receipts_v1 VALUES(1,0,zeroblob(32),zeroblob(32))",
+	} {
+		if _, err := st.db.ExecContext(ctx, q); err == nil {
+			t.Fatal("accepted", q)
+		}
+	}
+	// Simulate corruption below the trigger layer. Even a valid JSON payload
+	// in an older hour must fail verification when the head itself is intact.
+	if _, err := st.db.ExecContext(ctx, "DROP TRIGGER paper_steps_no_update; UPDATE paper_steps_v1 SET report='9' WHERE as_of_ms=1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := st.PaperState(ctx); err == nil {
+		t.Fatal("accepted old report corruption")
+	}
+	if _, err := st.db.ExecContext(ctx, "UPDATE paper_steps_v1 SET report='9' WHERE as_of_ms=3"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CommitPaper(ctx, 3, 4, step); err == nil || calls != 3 {
+		t.Fatal("called provider after head corruption", err, calls)
+	}
+}
+
+func TestPaperReceiptFailureRollsBackWholeStep(t *testing.T) {
+	ctx := t.Context()
+	st, err := Open(ctx, filepath.Join(t.TempDir(), "rollback.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if _, err := st.db.ExecContext(ctx, "CREATE TRIGGER fail_receipt BEFORE INSERT ON paper_receipts_v1 BEGIN SELECT RAISE(ABORT,'disk failure'); END"); err != nil {
+		t.Fatal(err)
+	}
+	err = st.CommitPaper(ctx, 0, 1, func(tx *Store) (any, any, error) {
+		_, err := tx.AddReflection(ctx, Reflection{TraderID: "test", CreatedMS: 1, Content: "rollback"})
+		return "state", "report", err
+	})
+	if err == nil {
+		t.Fatal("unexpected commit")
+	}
+	if ms, raw, err := st.PaperState(ctx); err != nil || ms != 0 || raw != nil {
+		t.Fatal(ms, err)
+	}
+	if refs, err := st.RecallReflections(ctx, "test", 2, 10); err != nil || len(refs) != 0 {
+		t.Fatal("leaked memory", err)
+	}
+}
