@@ -668,3 +668,23 @@ func (s *Store) OpenRegime(ctx context.Context, trader string, id, decisionMS in
 	}
 	return regime, nil
 }
+
+// VerifyTerminalEpisode distinguishes a final cash exit from a lost episode.
+func (s *Store) VerifyTerminalEpisode(ctx context.Context, trader string, lastWake, asOf int64) error {
+	if _, err := s.OpenRegime(ctx, trader, 0, 0); err != nil {
+		return err
+	}
+	var total int
+	var last, resolved int64
+	if err := s.db.QueryRowContext(ctx, `SELECT count(*),coalesce(max(decision_ms),0),coalesce(max(resolved_ms),0)
+ FROM trade_episodes WHERE trader_id=?`, trader).Scan(&total, &last, &resolved); err != nil {
+		return err
+	}
+	if total == 0 && lastWake == 0 {
+		return nil
+	}
+	if last != lastWake || resolved <= lastWake || resolved > asOf {
+		return errors.New("terminal episode and checkpoint disagree")
+	}
+	return nil
+}

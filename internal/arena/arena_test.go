@@ -101,6 +101,40 @@ func TestArenaDeterministicAndDualLLMAccounting(t *testing.T) {
 			t.Fatalf("expected failed intent, got %v", err)
 		}
 	})
+	t.Run("wake cap closes the last episode and remains flat", func(t *testing.T) {
+		limited := cfg
+		limited.UseLLM = true
+		limited.EnableDeepSeek = true
+		limited.EnableMuse = false
+		limited.EnableCouncil = false
+		limited.MaxLLMWakesPerArm = 1
+		model := New(limited, mem, &llm.Client{})
+		arm := model.Arms[ArmDeepSeekAI]
+		model.LastAsOfMS = baseMS - 24*3600000
+		arm.LastWakeMS = model.LastAsOfMS
+		arm.NextWakeMS = baseMS
+		arm.WakeEvents = 1
+		arm.OpenEpisodeID, err = mem.RecordEpisode(ctx, memory.Episode{TraderID: arm.ArmID, DecisionMS: arm.LastWakeMS, Regime: v1.BTCRegime, EquityBefore: 100})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := model.Step(ctx, v1, h1, l1, f1, nil); err != nil {
+			t.Fatal(err)
+		}
+		if !arm.BudgetExhausted || arm.NextWakeMS != 0 || arm.OpenEpisodeID != 0 || len(arm.Positions) != 0 || arm.LLMFallbacks != 0 || arm.decisionState() != "wake_budget_exhausted" {
+			t.Fatal("incorrect budget status")
+		}
+		if _, err := model.ReviewRegimes(ctx, mem); err != nil {
+			t.Fatal(err)
+		}
+		if err := model.ValidateCheckpoint(limited, baseMS); err != nil {
+			t.Fatal(err)
+		}
+		outcomes, err := mem.RecentOutcomes(ctx, arm.ArmID, baseMS, v1.BTCRegime)
+		if err != nil || len(outcomes) != 1 {
+			t.Fatal("missing terminal outcome", err)
+		}
+	})
 	if err := ar.Step(ctx, v1, h1, l1, f1, nil); err != nil {
 		t.Fatalf("step 1: %v", err)
 	}

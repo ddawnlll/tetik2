@@ -81,6 +81,7 @@ func DefaultConfig() Config {
 // ArmState tracks research USD accounting, dual gross/net-of-LLM equity, active
 // AI decision state, positions, and wakeup history for one independent $100 arm.
 type ArmState struct {
+	BudgetExhausted     bool                            `json:"wake_budget_exhausted,omitempty"`
 	ArmID               string                          `json:"arm_id"`
 	Kind                string                          `json:"kind"` // "deterministic" | "real_llm"
 	Description         string                          `json:"description"`
@@ -141,6 +142,7 @@ type EquityPoint struct {
 
 // ArmSummary provides a clean side-by-side comparison line.
 type ArmSummary struct {
+	DecisionState   string  `json:"decision_state,omitempty"`
 	DailyLossHalted bool    `json:"daily_loss_halted"`
 	HardHalted      bool    `json:"hard_halted"`
 	LLMListUSD      float64 `json:"llm_list_usd"`
@@ -318,7 +320,10 @@ func (a *Arena) ValidateCheckpoint(cfg Config, ms int64) error {
 		if err != nil || !ok || !balance.matches(equity) {
 			return fmt.Errorf("missing or inconsistent cash audit for %s", id)
 		}
-		halted := arm.HardHalted || arm.DailyLossHalted
+		if arm.BudgetExhausted && (arm.Kind != "real_llm" || arm.WakeEvents != cfg.MaxLLMWakesPerArm || arm.NextWakeMS != 0) {
+			return fmt.Errorf("invalid wake budget latch for %s", id)
+		}
+		halted := arm.HardHalted || arm.DailyLossHalted || arm.BudgetExhausted
 		if arm.CurrentDayUTC != time.UnixMilli(ms).UTC().Format("2006-01-02") ||
 			arm.PeakEquityUSD < max(arm.StartUSD, arm.EquityUSD) ||
 			(arm.MaxDDPct >= 22 || arm.Liquidated) && !arm.HardHalted ||
@@ -356,6 +361,12 @@ func (a *Arena) ReviewRegimes(ctx context.Context, mem *memory.Store) (map[strin
 		}
 		if (arm.WakeEvents == 0) != (arm.LastWakeMS == 0) || arm.LastWakeMS > a.LastAsOfMS {
 			return nil, fmt.Errorf("invalid wake history for %s", id)
+		}
+		if (arm.BudgetExhausted || arm.HardHalted) && arm.OpenEpisodeID == 0 {
+			if err := mem.VerifyTerminalEpisode(ctx, id, arm.LastWakeMS, a.LastAsOfMS); err != nil {
+				return nil, err
+			}
+			continue
 		}
 		regime, err := mem.OpenRegime(ctx, id, arm.OpenEpisodeID, arm.LastWakeMS)
 		if err != nil {
@@ -485,7 +496,7 @@ func (a *Arena) step(ctx context.Context, view experts.MarketView, highs, lows, 
 				armMathW := a.registry.DynamicMathMoEWeights(arm.EquityUSD, view.BTCRegime, sigs)
 				regimeChanged := reviewed[armID] != "" && reviewed[armID] != view.BTCRegime
 				trigger := a.evaluateWakeTrigger(arm, view.AsOfMS, regimeChanged)
-				if arm.HardHalted || arm.DailyLossHalted || arm.BlockedMS == view.AsOfMS {
+				if arm.HardHalted || arm.DailyLossHalted || arm.BudgetExhausted || arm.BlockedMS == view.AsOfMS {
 					break
 				}
 				if a.Config.UseLLM && arm.BlockedMS > arm.LastWakeMS && arm.LastWakeMS > 0 && trigger == "" {
@@ -493,6 +504,8 @@ func (a *Arena) step(ctx context.Context, view experts.MarketView, highs, lows, 
 					break
 				}
 				if trigger != "" && a.Config.UseLLM && arm.WakeEvents >= a.Config.MaxLLMWakesPerArm {
+					arm.BudgetExhausted = true
+					arm.NextWakeMS = 0
 					arm.CurrentDecision = aitrader.Decision{CashPct: 100, UsedFallback: true, Thesis: "wake budget exhausted"}
 					break
 				}
@@ -623,6 +636,17 @@ func (a *Arena) step(ctx context.Context, view experts.MarketView, highs, lows, 
 		audit.Cash, err = a.settle(&prior, a.Arms[id], view, windows, fundingDelta)
 		if err != nil {
 			return fmt.Errorf("%s: %w", id, err)
+		}
+		arm := a.Arms[id]
+		if arm.Kind == "real_llm" && (arm.BudgetExhausted || arm.HardHalted) {
+			arm.NextWakeMS = 0
+			// A decision made on this same close has no elapsed interval yet.
+			if arm.OpenEpisodeID > 0 && view.AsOfMS > arm.LastWakeMS {
+				if err := a.mem.ResolveEpisode(ctx, arm.OpenEpisodeID, view.AsOfMS, arm.EquityUSD, arm.decisionState()); err != nil {
+					return err
+				}
+				arm.OpenEpisodeID = 0
+			}
 		}
 		nextAudit[id] = audit
 	}
@@ -811,7 +835,7 @@ func (a *Arena) rebalanceArm(arm *ArmState, view experts.MarketView, sigs map[st
 	prior := maps.Clone(arm.Positions)
 	// Budget the maximum one-way cost on both the old and new books.
 	sizingEquity := arm.EquityUSD * (1 - 2*a.Config.HardMaxGross*.0025)
-	if !arm.Liquidated && !arm.HardHalted && !arm.DailyLossHalted && !arm.CurrentDecision.UsedFallback && arm.BlockedMS != view.AsOfMS {
+	if !arm.Liquidated && !arm.HardHalted && !arm.DailyLossHalted && !arm.BudgetExhausted && !arm.CurrentDecision.UsedFallback && arm.BlockedMS != view.AsOfMS {
 		blended, cashPct := experts.BlendSignals(sigs, arm.CurrentDecision.ExpertWeights, arm.CurrentDecision.DirectTilts)
 		if len(blended) > 0 && cashPct < 99.9 {
 			// Re-normalize orthogonal blended signals back to intended active gross
@@ -1080,6 +1104,32 @@ func (a *Arena) buildPortfolioSummary(arm *ArmState, view experts.MarketView) ai
 	}
 }
 
+func (arm *ArmState) decisionState() string {
+	if arm.Kind != "real_llm" {
+		return ""
+	}
+	switch {
+	case arm.Liquidated:
+		return "liquidated"
+	case arm.HardHalted:
+		return "hard_halt"
+	case arm.BudgetExhausted:
+		return "wake_budget_exhausted"
+	case arm.DailyLossHalted:
+		return "daily_halt"
+	case arm.BlockedMS > arm.LastWakeMS:
+		return "awaiting_protection_review"
+	case arm.CurrentDecision.UsedFallback:
+		return "model_fallback"
+	case arm.LastWakeMS == 0:
+		return "awaiting_first_review"
+	case arm.CurrentDecision.CashPct == 100:
+		return "model_cash"
+	default:
+		return "model_allocation"
+	}
+}
+
 // Summaries builds comparable side-by-side summary rows for every arena arm.
 func (a *Arena) Summaries() []ArmSummary {
 	algoGross := a.Arms[ArmAlgoOptSlow].EquityGrossOfLLMUSD
@@ -1090,7 +1140,7 @@ func (a *Arena) Summaries() []ArmSummary {
 		if arm.TotalSteps > 0 {
 			cashPct = 100.0 * float64(arm.CashSteps) / float64(arm.TotalSteps)
 		}
-		out = append(out, ArmSummary{DailyLossHalted: arm.DailyLossHalted, HardHalted: arm.HardHalted, LLMListUSD: arm.LLMListUSD, NextWakeMS: arm.NextWakeMS,
+		out = append(out, ArmSummary{DecisionState: arm.decisionState(), DailyLossHalted: arm.DailyLossHalted, HardHalted: arm.HardHalted, LLMListUSD: arm.LLMListUSD, NextWakeMS: arm.NextWakeMS,
 			ArmID:               arm.ArmID,
 			Kind:                arm.Kind,
 			RealLLMUsed:         arm.LLMCalls > 0,
