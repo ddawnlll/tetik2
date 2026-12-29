@@ -241,4 +241,13 @@ func TestLabCLIExp005Exp006Exp007CalibrateAndABCompare(t *testing.T) {
 	if !strings.Contains(errStr, "at least one snapshot") {
 		t.Fatalf("unexpected moe-paper-replay error: %s", errStr)
 	}
+
+	// 8. micro100-replay offline exact $100.00 USDT paper validator
+	code, _, errStr = runJSONCmd(t, "micro100-replay", micro100ReplayInput{})
+	if code == 0 {
+		t.Fatalf("expected empty micro100-replay snapshots to fail closed")
+	}
+	if !strings.Contains(errStr, "at least one snapshot") {
+		t.Fatalf("unexpected micro100-replay error: %s", errStr)
+	}
 }

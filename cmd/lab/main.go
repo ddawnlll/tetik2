@@ -34,7 +34,7 @@ import (
 
 const (
 	episodesUsage = "lab episodes plan|counts|digest [--market PATH] [--db PATH] [--config DIR] [--plan PATH] [--commit SHA] [--out PATH]"
-	offlineUsage  = "lab feasibility|exp005|exp006|exp007|calibrate|ab-compare|moe-route|kyle-scan|moe-parity|moe-paper-replay [--in PATH] [--out PATH]"
+	offlineUsage  = "lab feasibility|exp005|exp006|exp007|calibrate|ab-compare|moe-route|kyle-scan|moe-parity|moe-paper-replay|micro100-replay [--in PATH] [--out PATH]"
 )
 
 func main() {
@@ -75,6 +75,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return runOfflineJSON("moe-parity", args[1:], stdin, stdout, stderr, handleMoEParity)
 	case "moe-paper-replay":
 		return runOfflineJSON("moe-paper-replay", args[1:], stdin, stdout, stderr, handleMoEPaperReplay)
+	case "micro100-replay":
+		return runOfflineJSON("micro100-replay", args[1:], stdin, stdout, stderr, handleMicro100Replay)
 	default:
 		printUsage(stderr)
 		return 2
@@ -461,6 +463,43 @@ func handleMoEPaperReplay(raw []byte) (any, error) {
 		return nil, err
 	}
 	reports := make([]moe.PaperStepReport, 0, len(in.Snapshots))
+	for _, snap := range in.Snapshots {
+		rep, err := st.Step(snap, time.Time{})
+		if err != nil {
+			return nil, err
+		}
+		reports = append(reports, rep)
+	}
+	return map[string]any{
+		"exchange_writes": 0,
+		"steps":           reports,
+		"final_state":     st,
+	}, nil
+}
+
+type micro100ReplayInput struct {
+	Config    *moe.Micro100PaperConfig  `json:"config,omitempty"`
+	Snapshots []moe.MultiSymbolSnapshot `json:"snapshots"`
+}
+
+func handleMicro100Replay(raw []byte) (any, error) {
+	var in micro100ReplayInput
+	if err := decodeStrictJSON(raw, &in); err != nil {
+		return nil, err
+	}
+	if len(in.Snapshots) == 0 {
+		return nil, errors.New("micro100-replay requires at least one snapshot")
+	}
+	cfg := moe.DefaultMicro100PaperConfig()
+	if in.Config != nil {
+		cfg = *in.Config
+	}
+	cfg.MaxStaleSeconds = 0 // offline deterministic replay
+	st, err := moe.NewMicro100PaperState(cfg)
+	if err != nil {
+		return nil, err
+	}
+	reports := make([]moe.Micro100StepReport, 0, len(in.Snapshots))
 	for _, snap := range in.Snapshots {
 		rep, err := st.Step(snap, time.Time{})
 		if err != nil {

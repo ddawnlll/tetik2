@@ -12,6 +12,9 @@ import (
 // must fail closed (HasTakerBuy = false).
 type HourlyFlowBar struct {
 	OpenMS      int64   `json:"open_ms"`
+	Open        float64 `json:"open,omitempty"`
+	High        float64 `json:"high,omitempty"`
+	Low         float64 `json:"low,omitempty"`
 	Close       float64 `json:"close"`
 	QuoteVol    float64 `json:"quote_vol"`
 	TakerBuyQV  float64 `json:"taker_buy_qv"`

@@ -311,19 +311,26 @@ func (f *multiSymbolPublicFeed) fetchSymbolBars(ctx context.Context, symbol stri
 		if closeMS > nowMS {
 			continue
 		}
-		var cStr, qvStr, tbqvStr string
-		if json.Unmarshal(row[4], &cStr) != nil || json.Unmarshal(row[7], &qvStr) != nil || json.Unmarshal(row[10], &tbqvStr) != nil {
+		var oStr, hStr, lStr, cStr, qvStr, tbqvStr string
+		if json.Unmarshal(row[1], &oStr) != nil || json.Unmarshal(row[2], &hStr) != nil || json.Unmarshal(row[3], &lStr) != nil ||
+			json.Unmarshal(row[4], &cStr) != nil || json.Unmarshal(row[7], &qvStr) != nil || json.Unmarshal(row[10], &tbqvStr) != nil {
 			continue
 		}
+		op, eo := strconv.ParseFloat(oStr, 64)
+		hi, eh := strconv.ParseFloat(hStr, 64)
+		lo, el := strconv.ParseFloat(lStr, 64)
 		cl, e1 := strconv.ParseFloat(cStr, 64)
 		qv, e2 := strconv.ParseFloat(qvStr, 64)
 		tbqv, e3 := strconv.ParseFloat(tbqvStr, 64)
-		if e1 != nil || e2 != nil || e3 != nil || cl <= 0 || qv < 0 || tbqv < 0 || tbqv > qv*1.001 {
+		if eo != nil || eh != nil || el != nil || e1 != nil || e2 != nil || e3 != nil || cl <= 0 || hi < lo || qv < 0 || tbqv < 0 || tbqv > qv*1.001 {
 			continue
 		}
 		idxByOpen[openMS] = len(bars)
 		bars = append(bars, moe.HourlyFlowBar{
 			OpenMS:      openMS,
+			Open:        op,
+			High:        hi,
+			Low:         lo,
 			Close:       cl,
 			QuoteVol:    qv,
 			TakerBuyQV:  tbqv,

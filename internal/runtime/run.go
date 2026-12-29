@@ -125,6 +125,8 @@ func Run(ctx context.Context, command string, args []string, out io.Writer) erro
 		return runShadow(ctx, args, out)
 	case "moe-paper":
 		return runMoEPaper(ctx, args, out)
+	case "micro100-paper":
+		return runMicro100Paper(ctx, args, out)
 	default:
 		return errors.New("unknown runtime mode")
 	}
