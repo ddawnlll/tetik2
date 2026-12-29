@@ -163,3 +163,7 @@ Forward model review intent is synced before provider I/O and checked against th
 AI replay timestamps now denote closed hours. Both adapters use the same BTC shock and trend classification. Stop evaluation requires contiguous position history and prices gaps at the first adverse crossing. See [the updated deterministic comparison](AI_PAPER.md#reproducing-the-hourly-reference-comparison).
 
 Preview and commitment share allocation decoding, required exposure fields and stop validation. Duplicate keys, nulls, case aliases, and inconsistent cash and gross proposals are rejected before simulation.
+
+### Independent paper settlement
+
+Every historical and forward arm reconstructs settlement in rational arithmetic with integer nano-USDT reporting and a carried exact balance. The gate checks each component against the research book, rejects missing evidence and rechecks the risk state before forward commit and restart. UTC opening equity now includes the boundary mark and funding. See [settlement scope and revised replay evidence](AI_PAPER.md#cash-and-risk-verification). The research adapter remains separate from approved BTC exchange precision.

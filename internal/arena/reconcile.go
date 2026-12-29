@@ -21,6 +21,7 @@ type PaperChange struct {
 }
 
 type BookAudit struct {
+	Cash         CashAudit     `json:"cash_v1"`
 	Changes      []PaperChange `json:"changes"`
 	Orders       int           `json:"orders"`
 	Stops        int           `json:"stops"`

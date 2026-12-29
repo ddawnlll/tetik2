@@ -78,7 +78,7 @@ func DefaultConfig() Config {
 	}
 }
 
-// ArmState tracks exact USD accounting, dual gross/net-of-LLM equity, active
+// ArmState tracks research USD accounting, dual gross/net-of-LLM equity, active
 // AI decision state, positions, and wakeup history for one independent $100 arm.
 type ArmState struct {
 	ArmID               string                          `json:"arm_id"`
@@ -313,8 +313,25 @@ func (a *Arena) ValidateCheckpoint(cfg Config, ms int64) error {
 		if err := arm.reconcile(); err != nil {
 			return err
 		}
+		balance, err := a.Audit[id].Cash.balance()
+		equity, ok := observed(arm.EquityUSD)
+		if err != nil || !ok || !balance.matches(equity) {
+			return fmt.Errorf("missing or inconsistent cash audit for %s", id)
+		}
+		halted := arm.HardHalted || arm.DailyLossHalted
+		if arm.CurrentDayUTC != time.UnixMilli(ms).UTC().Format("2006-01-02") ||
+			arm.PeakEquityUSD < max(arm.StartUSD, arm.EquityUSD) ||
+			(arm.MaxDDPct >= 22 || arm.Liquidated) && !arm.HardHalted ||
+			halted && len(arm.Positions) > 0 || len(arm.Stops) != len(arm.Positions) {
+			return fmt.Errorf("inconsistent risk checkpoint for %s", id)
+		}
+		checked := *arm
+		a.checkRisk(&checked)
+		if checked.HardHalted != arm.HardHalted || checked.DailyLossHalted != arm.DailyLossHalted {
+			return fmt.Errorf("missing risk latch for %s", id)
+		}
 		for sym, p := range arm.Positions {
-			if p.Symbol != sym || p.Qty == 0 || p.EntryPrice <= 0 || p.LastMarkPrice != a.LastPrices[sym] || arm.Stops[sym] <= 0 || (p.LastMarkPrice-arm.Stops[sym])*p.Qty <= 0 {
+			if p.Symbol != sym || p.Qty == 0 || p.EntryPrice <= 0 || p.LastMarkPrice <= 0 || p.NotionalUSD != p.Qty*p.LastMarkPrice || p.LastMarkPrice != a.LastPrices[sym] || arm.Stops[sym] <= 0 || (p.LastMarkPrice-arm.Stops[sym])*p.Qty <= 0 {
 				return fmt.Errorf("unprotected paper position %s", sym)
 			}
 		}
@@ -565,14 +582,20 @@ func (a *Arena) step(ctx context.Context, view experts.MarketView, highs, lows, 
 		})
 	}
 
-	a.Audit = map[string]BookAudit{}
+	nextAudit := map[string]BookAudit{}
 	for _, id := range a.ArmOrder() {
 		audit, err := a.Arms[id].audit(before[id], view.AsOfMS)
 		if err != nil {
 			return err
 		}
-		a.Audit[id] = audit
+		prior := before[id]
+		audit.Cash, err = a.settle(&prior, a.Arms[id], view, windows, fundingDelta)
+		if err != nil {
+			return fmt.Errorf("%s: %w", id, err)
+		}
+		nextAudit[id] = audit
 	}
+	a.Audit = nextAudit
 	if a.Config.TopK > 0 {
 		for _, arm := range a.Arms {
 			if len(arm.EquityCurve) > 8760 {
@@ -637,20 +660,7 @@ func stopExecution(bars []moe.HourlyFlowBar, qty, stop, slip float64) (float64, 
 }
 
 func (a *Arena) markAndProtect(arm *ArmState, view experts.MarketView, highs, lows, fundingDelta map[string]float64, dayUTC string, windows map[string][]moe.HourlyFlowBar) {
-	if arm.CurrentDayUTC != "" && arm.CurrentDayUTC != dayUTC && arm.DayOpenEquityUSD > 0 {
-		dr := arm.EquityUSD/arm.DayOpenEquityUSD - 1.0
-		arm.DailyReturns = append(arm.DailyReturns, dr)
-		if len(arm.DailyReturns) > 365 {
-			arm.DailyReturns = arm.DailyReturns[len(arm.DailyReturns)-365:]
-		}
-		arm.DayOpenEquityUSD = arm.EquityUSD
-		arm.DailyLossHalted = false
-	}
-	if arm.CurrentDayUTC == "" {
-		arm.DayOpenEquityUSD = arm.EquityUSD
-	}
-	arm.CurrentDayUTC = dayUTC
-
+	wasHalted := arm.DailyLossHalted
 	stopSlip := a.Config.StopSlippageBPS / 10000.0
 	opening := arm.EquityUSD
 	var grossUSD, worstIntra float64
@@ -713,11 +723,33 @@ func (a *Arena) markAndProtect(arm *ArmState, view experts.MarketView, highs, lo
 	}
 
 	a.checkRisk(arm)
+	// The first marked equity at the UTC boundary includes the final
+	// movement and funding of the preceding hour, before new allocations.
+	if arm.CurrentDayUTC != "" && arm.CurrentDayUTC != dayUTC && arm.DayOpenEquityUSD > 0 && arm.EquityUSD > 0 {
+		dr := arm.EquityUSD/arm.DayOpenEquityUSD - 1.0
+		arm.DailyReturns = append(arm.DailyReturns, dr)
+		if len(arm.DailyReturns) > 365 {
+			arm.DailyReturns = arm.DailyReturns[len(arm.DailyReturns)-365:]
+		}
+		arm.DayOpenEquityUSD = arm.EquityUSD
+		// Retain a new loss detected on the boundary bar. An existing
+		// daily latch may expire only after a valid new opening snapshot.
+		arm.DailyLossHalted = !wasHalted && arm.DailyLossHalted
+	}
+	if arm.CurrentDayUTC == "" {
+		arm.DayOpenEquityUSD = arm.EquityUSD
+	}
+	arm.CurrentDayUTC = dayUTC
+
+	a.checkRisk(arm)
 }
 
 func (a *Arena) checkRisk(arm *ArmState) {
-	if arm.DayOpenEquityUSD > 0 && (arm.DayOpenEquityUSD-arm.EquityUSD)/arm.DayOpenEquityUSD >= a.Config.DailyLossHaltPct {
+	if lossReached(arm.DayOpenEquityUSD, arm.EquityUSD, a.Config.DailyLossHaltPct, 12) {
 		arm.DailyLossHalted = true
+	}
+	if lossReached(arm.PeakEquityUSD, arm.EquityUSD, a.Config.HardMaxDDHaltPct, 22) {
+		arm.HardHalted = true
 	}
 	if arm.EquityUSD > arm.PeakEquityUSD {
 		arm.PeakEquityUSD = arm.EquityUSD

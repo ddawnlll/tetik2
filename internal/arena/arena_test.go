@@ -107,6 +107,24 @@ func TestArenaDeterministicAndDualLLMAccounting(t *testing.T) {
 	if err := ar.Step(ctx, v2, h2, l2, f2, nil); err != nil {
 		t.Fatalf("step 2: %v", err)
 	}
+	if err := ar.ValidateCheckpoint(cfg, v2.AsOfMS); err != nil {
+		t.Fatal(err)
+	}
+	snap := ar.Audit[ArmDynamicMath]
+	modified := snap
+	modified.Cash.Closing++
+	ar.Audit[ArmDynamicMath] = modified
+	if err := ar.ValidateCheckpoint(cfg, v2.AsOfMS); err == nil {
+		t.Fatal("invalid settlement recovered")
+	}
+	ar.Audit[ArmDynamicMath] = snap
+	arm := ar.Arms[ArmDynamicMath]
+	saved := arm.DayOpenEquityUSD
+	arm.DayOpenEquityUSD = arm.EquityUSD * 2
+	if err := ar.ValidateCheckpoint(cfg, v2.AsOfMS); err == nil {
+		t.Fatal("unlatched daily loss recovered")
+	}
+	arm.DayOpenEquityUSD = saved
 	sums := ar.Summaries()
 	if len(sums) != 5 {
 		t.Fatalf("expected 5 summaries, got %d", len(sums))

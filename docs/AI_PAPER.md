@@ -25,6 +25,12 @@ For a separate deterministic check without a model key, run `go run ./cmd/tetik 
 * Paper limits include 2.4x gross, tier-dependent concentration, non-widening stops up to 20%, a 12% daily equity loss halt and a persistent 22% drawdown halt. These are simulation parameters. The signed BTC envelope is separate. A stop blocks new exposure on that bar. A hard halt cannot be reset by a new UTC day.
 * `llm_list_usd` tracks list valuation, `llm_allowance_usd` tracks provider allowance and `llm_cost_usd` is the marginal cash deduction. Explicit provider cost takes precedence. Recognized subscription coverage without explicit cost charges no marginal cash. Other unpriced cash usage falls back to list cost when available. Subscription overhead is excluded.
 
+## Cash and risk verification
+
+The independent settlement calculation replays signed position changes, marks, stop crossings, funding, turnover, liquidation fees and the recorded model charge. It uses exact decimal observations from the research adapter, the same fee schedule and rational arithmetic. A difference above one billionth of a USDT on any component blocks the step. Reports expose `cash_audit_v1` per arm. Amounts are integer billionths of USDT rounded to nearest, ties away from zero. Fees and model costs are deductions. The canonical fraction carries the unrounded close forward. Rounding displayed fields separately can produce a small sum difference.
+
+At the UTC transition the previous hour settles before the new opening snapshot. A new loss tripped on that boundary remains latched. Exact decimal comparisons enforce the daily and peak limits. Restart validates these latches and the cash balance. A checkpoint without settlement evidence cannot be resumed by this version. Archive a stopped legacy cohort intact and use a separate directory for a fresh evaluation.
+
 ## Recovery and evidence
 
 The launcher uses `var/ai-paper-v1`. A single writer holds an advisory file lock. In `memory.sqlite`, the latest serialized arena and checksum in `paper_checkpoint_v1`, the append-only hourly report with net position transitions in `paper_steps_v1`, and model memory commit together. The worker regenerates `report.json` after a restart. An identical hour makes no new call. Before the first provider request in each forward review, the worker atomically replaces and syncs `review-v1.json` with its UTC hour. Restart compares this file with the last committed DeepSeek wake. A mismatch or unreadable intent blocks the worker, including paper protection updates. Preserve the directory and reconcile provider usage. If the outcome cannot be established, quarantine that cohort and start a separate one. Do not delete or edit the marker to resume. Older directories without a marker have no interruption evidence until their next review. Only HTTP 429 can trigger automatic model request retries. Preserve the entire directory when stopped. For a running database use SQLite's backup API. Protect local files as sensitive.
@@ -34,7 +40,7 @@ A network failure retries with bounded requests and later polling. Missing hours
 ## Remaining limitations
 
 * Stops use hourly OHLC and modeled slippage. A gap through a stop, queue priority, latency, partial fills, mark-price funding, changes in margin tiers and real protective order acknowledgement require additional evidence. Reconciliation covers simulator state and order counts only.
-* The research book retains floating-point arithmetic and exchange filter snapshots. The equity consistency tolerance is below one micro-USDT. This is insufficient for a production ledger. The AI paper policy is separate from the signed BTC guard.
+* The research book retains floating-point arithmetic and exchange filter snapshots. The settlement verifier cannot recover precision already lost by the research adapter. This is insufficient for a production ledger. The AI paper policy is separate from the signed BTC guard.
 * LLM calls run synchronously inside the hourly update. SQLite cannot roll back a provider charge if a process dies before commit. Check provider usage after interruption. Missing usage, a dropped response and local call traces cannot establish an exact external invoice.
 * Historical replay uses archived candles, a pre-window liquidity rank, available filter snapshots and prior research knowledge. Forward ranks change. Historical model runs can see research findings derived later than the replay date. They cannot prove out-of-sample returns. Use a fresh forward cohort.
 * There is no automatic restart on persistent faults, external paging, unattended multi-month acceptance evidence, or live authorization. See [ADR 0019](adr/0019-ai-paper-isolation.md).
@@ -49,11 +55,11 @@ go run ./cmd/tetik ai-arena --start 2026-08-01 --end 2026-11-30 \
   --deepseek=false --muse=false --council=false
 ```
 
-Two local runs produced byte-identical arena_report.json files for 2,928 hours. SHA-256 was `b857572e56d03280087c2db92f3293f86d647beb6b18bfaa2667a339aa769bf7`. The filter snapshot was fetched on 2026-12-29. Input archives are local and are not distributed with the code.
+Two local runs produced byte-identical arena_report.json files for 2,928 hours. SHA-256 was `da1d19f581e51984847eaa25e4f89cf72fda9a637c3231f042b8e6fe21ecf6f6`. The filter snapshot was fetched on 2026-12-29. Input archives are local and are not distributed with the code.
 
 | Arm | Final USDT from 100 | Maximum drawdown | Fees and slippage USDT |
 | --- | ---: | ---: | ---: |
-| Static | 138.3149 | 10.9356% | 21.6017 |
-| Dynamic Math MoE | 102.9649 | 17.3767% | 14.9338 |
+| Static | 137.6583 | 11.4460% | 21.3096 |
+| Dynamic Math MoE | 114.3544 | 16.3751% | 16.1473 |
 
-This supersedes earlier open-time labels and stop estimates. Neither run invoked a model. These results cannot quantify the incremental value of AI or support a live promotion.
+This supersedes earlier open-time labels, stop estimates and pre-mark UTC opening balances. Neither run invoked a model. These results cannot quantify the incremental value of AI or support a live promotion.

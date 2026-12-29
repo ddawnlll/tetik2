@@ -304,12 +304,17 @@ func paperRunning(dir string) error {
 }
 
 func paperReport(ar *arena.Arena) map[string]any {
+	cash := make(map[string]arena.CashAudit, len(ar.Audit))
+	for id, book := range ar.Audit {
+		cash[id] = book.Cash
+	}
 	used := false
 	for _, arm := range ar.Arms {
 		used = used || arm.LLMCalls > 0
 	}
 	return map[string]any{
 		"as_of_utc":       time.UnixMilli(ar.LastAsOfMS).UTC(),
+		"cash_audit_v1":   cash,
 		"exchange_writes": ar.ExchangeWrites,
 		"real_llm_used":   used,
 		"btc_regime":      ar.LastRegime,
@@ -381,6 +386,9 @@ func applyPaper(ctx context.Context, dir string, ar *arena.Arena, client *llm.Cl
 			}
 			if time.Now().UTC().Truncate(time.Hour).UnixMilli() != snap.AsOfMS {
 				return nil, nil, errors.New("market changed during decision")
+			}
+			if err := ar.ValidateCheckpoint(ar.Config, ts); err != nil {
+				return nil, nil, err
 			}
 			report := paperReport(ar)
 			report["book_audit"] = ar.Audit
