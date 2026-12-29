@@ -338,13 +338,12 @@ func runWithSystemPrompt(ctx context.Context, client *llm.Client, spec ModelSpec
 			})
 		}
 		if committed {
-
 			break
 		}
 	}
 
 	if committed {
-		res.Decision = sanitizeDecision(committedDec, in)
+		res.Decision = committedDec
 		res.Decision.UsedFallback = false
 	} else {
 		if res.Error == "" {
@@ -414,7 +413,7 @@ func validateProposal(d Decision, in TurnInput) error {
 	for _, id := range slices.Sorted(maps.Keys(d.ExpertWeights)) {
 		w := d.ExpertWeights[id]
 		sig, ok := in.Signals[id]
-		if !ok || w < 0 || w > 1 || w > 0 && (!allowed[id] || in.Preview != nil && id != experts.IDCashReserve && !sig.Valid) {
+		if !ok || w < 0 || w > 1 || w > 0 && (!allowed[id] || id != experts.IDCashReserve && !sig.Valid) {
 			return fmt.Errorf("ineligible expert %q", id)
 		}
 		total += w
@@ -475,7 +474,9 @@ func sanitizeDecision(d Decision, in TurnInput) Decision {
 	d.ExpertWeights = cleanEW
 
 	// Clamp target gross, stop loss, and wake schedule within Go risk envelope.
-	if d.TargetGross <= 0 || d.TargetGross > in.Portfolio.HardRiskLimits.MaxGrossLeverage {
+	if d.CashPct == 100 {
+		d.TargetGross = 0
+	} else if d.TargetGross <= 0 || d.TargetGross > in.Portfolio.HardRiskLimits.MaxGrossLeverage {
 		if d.TargetGross <= 0 {
 			d.TargetGross = 1.9
 		} else {
@@ -568,7 +569,7 @@ func traderToolDefs() []json.RawMessage {
 		"thesis":          map[string]any{"type": "string"},
 		"risk_plan":       map[string]any{"type": "string"},
 		"confidence":      map[string]any{"type": "number"},
-	}, "expert_weights", "cash_pct", "thesis", "risk_plan")
+	}, "expert_weights", "cash_pct", "target_gross", "thesis", "risk_plan")
 	return tools
 }
 
@@ -731,14 +732,23 @@ func executeTraderTool(ctx context.Context, tc llm.ToolCall, in TurnInput, commi
 		return map[string]any{"queued": true, "id": id}, nil
 
 	case "commit_portfolio_decision":
+		var required struct {
+			Cash  *float64 `json:"cash_pct"`
+			Gross *float64 `json:"target_gross"`
+		}
+		if err := json.Unmarshal([]byte(args), &required); err != nil || required.Cash == nil || required.Gross == nil {
+			return nil, errors.New("cash_pct and target_gross required")
+		}
 		var d Decision
-		if err := json.Unmarshal([]byte(args), &d); err != nil {
+		decoder := json.NewDecoder(strings.NewReader(args))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&d); err != nil {
 			return nil, err
 		}
 		if err := validateProposal(d, in); err != nil {
 			return nil, err
 		}
-		if *committed || strings.TrimSpace(d.Thesis) == "" || strings.TrimSpace(d.RiskPlan) == "" || (d.CashPct < 100 && d.TargetGross <= 0) {
+		if *committed || len(d.Thesis) > 4096 || len(d.RiskPlan) > 4096 || strings.TrimSpace(d.Thesis) == "" || strings.TrimSpace(d.RiskPlan) == "" || (d.CashPct < 100 && d.TargetGross <= 0) {
 			return nil, errors.New("incomplete or duplicate decision")
 		}
 		*outDec = sanitizeDecision(d, in)

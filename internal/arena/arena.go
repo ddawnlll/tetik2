@@ -294,9 +294,17 @@ func (a *Arena) ValidateCheckpoint(cfg Config, ms int64) error {
 	if a.Config != cfg || a.ExchangeWrites != 0 || a.StepsCompleted < 1 || a.LastAsOfMS != ms || a.RegistrySnap.LastAsOfMS != ms || len(a.LastPrices) == 0 || len(a.Arms) != len(want.Arms) {
 		return fmt.Errorf("incompatible paper checkpoint")
 	}
+	if a.RegistrySnap.Version != 1 {
+		return fmt.Errorf("invalid registry version")
+	}
+	for _, meta := range want.Registry().Catalog() {
+		if a.RegistrySnap.Stats[meta.ID] == nil {
+			return fmt.Errorf("missing expert %s", meta.ID)
+		}
+	}
 	for id := range want.Arms {
 		arm := a.Arms[id]
-		if arm == nil || arm.ArmID != id || arm.TotalSteps != a.StepsCompleted || arm.Positions == nil || arm.ActivePositions != len(arm.Positions) || arm.DayOpenEquityUSD <= 0 || arm.StartUSD != cfg.StartUSD {
+		if arm == nil || arm.Kind != want.Arms[id].Kind || arm.ArmID != id || arm.TotalSteps != a.StepsCompleted || arm.Positions == nil || arm.ActivePositions != len(arm.Positions) || arm.DayOpenEquityUSD <= 0 || arm.StartUSD != cfg.StartUSD {
 			return fmt.Errorf("invalid arm %s", id)
 		}
 		if err := arm.reconcile(); err != nil {
@@ -409,6 +417,10 @@ func (a *Arena) step(ctx context.Context, view experts.MarketView, highs, lows, 
 				if arm.HardHalted || arm.DailyLossHalted || arm.BlockedMS == view.AsOfMS {
 					break
 				}
+				if a.Config.UseLLM && arm.BlockedMS > arm.LastWakeMS && arm.LastWakeMS > 0 && trigger == "" {
+					arm.CurrentDecision = aitrader.Decision{CashPct: 100, UsedFallback: true, Thesis: "awaiting stop review"}
+					break
+				}
 				if trigger != "" && a.Config.UseLLM && arm.WakeEvents >= a.Config.MaxLLMWakesPerArm {
 					arm.CurrentDecision = aitrader.Decision{CashPct: 100, UsedFallback: true, Thesis: "wake budget exhausted"}
 					break
@@ -436,7 +448,8 @@ func (a *Arena) step(ctx context.Context, view experts.MarketView, highs, lows, 
 						Memory:      a.mem,
 						LastEventNote: fmt.Sprintf("Prior decision: %s (cash %.0f%%). Regime changed=%v. Equity gross-of-LLM=$%.2f, net-of-LLM=$%.2f (real LLM paid so far=$%.4f).",
 							arm.CurrentDecision.Thesis, arm.CurrentDecision.CashPct, regimeChanged, arm.EquityGrossOfLLMUSD, arm.EquityUSD, arm.LLMCostUSD),
-						Preview: func(d aitrader.Decision) any { return a.preview(arm, view, sigs, d) }, MaxTurns: 9,
+						Preview:  func(d aitrader.Decision) any { return a.preview(arm, view, sigs, d) },
+						MaxTurns: 9,
 					}
 					var turnRes aitrader.TurnResult
 					switch armID {
@@ -560,7 +573,7 @@ func (a *Arena) evaluateWakeTrigger(arm *ArmState, asOfMS int64, regimeChanged b
 	if asOfMS-arm.LastWakeMS < 12*3600000 {
 		return ""
 	}
-	if arm.BlockedMS >= arm.LastWakeMS {
+	if arm.BlockedMS > arm.LastWakeMS {
 		return "stop_review"
 	}
 	if regimeChanged {

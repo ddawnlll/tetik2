@@ -118,6 +118,9 @@ func TestRunTurnMultiToolCallingRealBillingAndMemoryPersistence(t *testing.T) {
 		Betas:     map[string]float64{"SOLUSDT": 1.2},
 	}
 	sigs := reg.SignalMap(view)
+	for _, id := range []string{experts.IDKyleSlowMN, experts.IDBroadTrend60} {
+		sigs[id] = experts.Signal{ExpertID: id, Valid: true, AsOfMS: baseMS, TargetWeights: map[string]float64{"SOLUSDT": .1}}
+	}
 	res := RunTurn(context.Background(), client, DefaultDeepSeekSpec(), TurnInput{
 		TraderID:    "ai_deepseek",
 		Trigger:     "scheduled_review",
@@ -152,7 +155,7 @@ func TestRunTurnMultiToolCallingRealBillingAndMemoryPersistence(t *testing.T) {
 func TestPaperDecisionBoundsAndBilling(t *testing.T) {
 	reg := experts.NewDefaultRegistry()
 	in := TurnInput{Registry: reg, Signals: reg.SignalMap(experts.MarketView{}), Portfolio: PortfolioSummary{EquityUSD: 100, HardRiskLimits: HardRiskLimits{MaxGrossLeverage: 2.4}}}
-	for _, id := range []string{"unknown", experts.IDRangeMeanRevert, experts.IDKyleFast72h} {
+	for _, id := range []string{"unknown", experts.IDRangeMeanRevert, experts.IDKyleFast72h, experts.IDKyleSlowMN} {
 		if err := validateProposal(Decision{ExpertWeights: map[string]float64{id: 1}}, in); err == nil {
 			t.Fatal(id)
 		}
