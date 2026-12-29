@@ -201,6 +201,12 @@ func (sim *FillSim) NetMicroUSD() int64 { return satSub(sim.realized, sim.feesPa
 
 // Place places a regular order and returns an immediate market fill, if any.
 func (sim *FillSim) Place(order OrderRequest, at int64) (*Fill, error) {
+	if order.Side != Long && order.Side != Short || order.ClientID == "" {
+		return nil, errors.New("invalid order identity")
+	}
+	if _, exists := sim.orders[order.ClientID]; exists {
+		return nil, errors.New("duplicate resting order")
+	}
 	if order.Qty <= 0 {
 		return nil, errors.New("order quantity must be positive")
 	}
@@ -210,6 +216,9 @@ func (sim *FillSim) Place(order OrderRequest, at int64) (*Fill, error) {
 	if order.ReduceOnly {
 		if sim.position == nil {
 			return nil, errors.New("reduce-only order without a position")
+		}
+		if order.Side != sim.position.Side.Opposite() {
+			return nil, errors.New("reduce-only order increases position")
 		}
 		if order.Qty > sim.position.Qty {
 			return nil, errors.New("reduce-only order exceeds the position")
@@ -236,6 +245,12 @@ func (sim *FillSim) Place(order OrderRequest, at int64) (*Fill, error) {
 
 // PlaceAlgo places a stop or take-profit and records it as resting.
 func (sim *FillSim) PlaceAlgo(order AlgoOrderRequest) error {
+	if sim.position == nil || order.Side != sim.position.Side.Opposite() || order.Qty > sim.position.Qty || order.ClientID == "" {
+		return errors.New("invalid protective order")
+	}
+	if _, exists := sim.orders[order.ClientID]; exists {
+		return errors.New("duplicate protective order")
+	}
 	if order.Qty <= 0 {
 		return errors.New("algo quantity must be positive")
 	}
@@ -278,20 +293,36 @@ func (sim *FillSim) Cancel(clientID string) error {
 func (sim *FillSim) Step(candle SimCandle) []Fill {
 	sim.SetMark(candle.Close)
 	var produced []Fill
-	// Stops first: when a stop and a target are both reachable, the stop wins.
-	triggered := make([]AlgoOrderRequest, 0)
-	for _, algo := range sim.algos {
-		if algo.IsStop && candle.Contains(algo.Trigger) {
-			triggered = append(triggered, algo)
+	// Only protection on a position already open at the start of this bar
+	// can trigger. Stops win ambiguity. A gap through a stop fills adversely.
+	for _, stop := range []bool{true, false} {
+		for _, algo := range append([]AlgoOrderRequest(nil), sim.algos...) {
+			if algo.IsStop != stop || sim.position == nil || algo.Side != sim.position.Side.Opposite() {
+				continue
+			}
+			trigger := algo.Trigger
+			crossed := candle.High >= trigger
+			if (algo.Side == Short) == stop {
+				crossed = candle.Low <= trigger
+			}
+			if !crossed || sim.Cancel(algo.ClientID) != nil {
+				continue
+			}
+			price, liquidity := trigger, MakerLiquidity
+			if stop {
+				if candle.Open > 0 {
+					if algo.Side == Short {
+						price = min(price, candle.Open)
+					} else {
+						price = max(price, candle.Open)
+					}
+				}
+				price = max(1, slipped(algo.Side, price, sim.config.SlippageTicks))
+				liquidity = TakerLiquidity
+			}
+			spec := orderSpec{side: algo.Side, qty: min(sim.position.Qty, algo.Qty), liquidity: liquidity}
+			produced = append(produced, sim.record(algo.ClientID, spec, price, candle.At))
 		}
-	}
-	for _, algo := range triggered {
-		if err := sim.remove(algo.ClientID); err != nil {
-			continue
-		}
-		spec := orderSpec{side: algo.Side, qty: algo.Qty, liquidity: TakerLiquidity}
-		price := slipped(algo.Side, algo.Trigger, sim.config.SlippageTicks)
-		produced = append(produced, sim.record(algo.ClientID, spec, price, candle.At))
 	}
 	// Then resting limit orders.
 	resting := append([]OrderRequest(nil), sim.resting...)
@@ -299,35 +330,19 @@ func (sim *FillSim) Step(candle SimCandle) []Fill {
 		if order.Price == nil || !sim.limitFills(order.Side, *order.Price, candle) {
 			continue
 		}
-		if err := sim.remove(order.ClientID); err != nil {
+		if err := sim.Cancel(order.ClientID); err != nil {
 			continue
+		}
+		if order.ReduceOnly {
+			if sim.position == nil || order.Side != sim.position.Side.Opposite() {
+				continue
+			}
+			order.Qty = min(order.Qty, sim.position.Qty)
 		}
 		spec := orderSpec{side: order.Side, qty: order.Qty, liquidity: MakerLiquidity}
 		produced = append(produced, sim.record(order.ClientID, spec, *order.Price, candle.At))
 	}
 	return produced
-}
-
-func (sim *FillSim) remove(clientID string) error {
-	if _, ok := sim.orders[clientID]; !ok {
-		return fmt.Errorf("unknown order %q", clientID)
-	}
-	delete(sim.orders, clientID)
-	resting := sim.resting[:0]
-	for _, order := range sim.resting {
-		if order.ClientID != clientID {
-			resting = append(resting, order)
-		}
-	}
-	sim.resting = resting
-	algos := sim.algos[:0]
-	for _, algo := range sim.algos {
-		if algo.ClientID != clientID {
-			algos = append(algos, algo)
-		}
-	}
-	sim.algos = algos
-	return nil
 }
 
 func (sim *FillSim) crosses(side Side, price int64) bool {
@@ -358,6 +373,17 @@ func (sim *FillSim) record(clientID string, spec orderSpec, price int64, at int6
 	notional := notionalMicroUSDT(price, spec.qty)
 	fee := sim.fees.Fee(notional, spec.liquidity)
 	realized, position := applyToPosition(sim.position, spec.side, spec.qty, price)
+	if sim.position != nil && (position == nil || position.Side != sim.position.Side) {
+		// Old stops, targets and reductions cannot carry into another trade.
+		for _, a := range append([]AlgoOrderRequest(nil), sim.algos...) {
+			_ = sim.Cancel(a.ClientID)
+		}
+		for _, o := range append([]OrderRequest(nil), sim.resting...) {
+			if o.ReduceOnly {
+				_ = sim.Cancel(o.ClientID)
+			}
+		}
+	}
 	sim.position = position
 	sim.feesPaid = satAdd(sim.feesPaid, fee)
 	sim.realized = satAdd(sim.realized, realized)
