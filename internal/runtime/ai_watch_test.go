@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"tetik/internal/arena"
 )
 
 func TestPaperStatusRequiresBothLocksAndFreshReport(t *testing.T) {
@@ -53,4 +55,33 @@ func TestPaperStatusRequiresBothLocksAndFreshReport(t *testing.T) {
 	}
 	watch.Close()
 	check(now, false)
+}
+
+func TestPaperReviewCrashBoundary(t *testing.T) {
+	dir := t.TempDir()
+	cfg := arena.DefaultConfig()
+	cfg.UseLLM, cfg.EnableDeepSeek = true, true
+	ar := arena.New(cfg, nil, nil)
+	const hour = 3600000
+	path := filepath.Join(dir, "review-v1.json")
+	if err := atomicJSON(path, paperReview{AsOfMS: hour}); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkPaperReview(dir, ar); err == nil {
+		t.Fatal("repeated uncommitted review")
+	}
+	ar.LastAsOfMS = 2 * hour
+	if err := checkPaperReview(dir, ar); err == nil {
+		t.Fatal("unrelated checkpoint accepted")
+	}
+	ar.Arms[arena.ArmDeepSeekAI].LastWakeMS = hour
+	if err := checkPaperReview(dir, ar); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkPaperReview(dir, ar); err == nil {
+		t.Fatal("corrupt intent")
+	}
 }

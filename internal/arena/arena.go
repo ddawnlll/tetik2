@@ -281,12 +281,15 @@ func (a *Arena) ArmOrder() []string {
 
 // Step advances every independent $100.00 USDT arm by one strictly closed snapshot.
 func (a *Arena) Step(ctx context.Context, view experts.MarketView, highs, lows, fundingDelta map[string]float64, onWake func(armID, trigger string, res aitrader.TurnResult)) error {
-	return a.step(ctx, view, highs, lows, fundingDelta, onWake, false)
+	return a.step(ctx, view, highs, lows, fundingDelta, onWake, false, nil)
 }
 
 // Advance skips discretionary trading on missed closes while retaining protection.
-func (a *Arena) Advance(ctx context.Context, view experts.MarketView, highs, lows, fundingDelta map[string]float64, backfill bool) error {
-	return a.step(ctx, view, highs, lows, fundingDelta, nil, backfill)
+func (a *Arena) Advance(ctx context.Context, view experts.MarketView, highs, lows, fundingDelta map[string]float64, backfill bool, beforeReview func() error) error {
+	if a.Config.UseLLM && beforeReview == nil {
+		return fmt.Errorf("paper review recorder required")
+	}
+	return a.step(ctx, view, highs, lows, fundingDelta, nil, backfill, beforeReview)
 }
 
 func (a *Arena) ValidateCheckpoint(cfg Config, ms int64) error {
@@ -319,7 +322,7 @@ func (a *Arena) ValidateCheckpoint(cfg Config, ms int64) error {
 	return nil
 }
 
-func (a *Arena) step(ctx context.Context, view experts.MarketView, highs, lows, fundingDelta map[string]float64, onWake func(armID, trigger string, res aitrader.TurnResult), backfill bool) error {
+func (a *Arena) step(ctx context.Context, view experts.MarketView, highs, lows, fundingDelta map[string]float64, onWake func(armID, trigger string, res aitrader.TurnResult), backfill bool, beforeReview func() error) error {
 	if a.ExchangeWrites != 0 {
 		return fmt.Errorf("safety violation: exchange_writes=%d", a.ExchangeWrites)
 	}
@@ -450,6 +453,11 @@ func (a *Arena) step(ctx context.Context, view experts.MarketView, highs, lows, 
 							arm.CurrentDecision.Thesis, arm.CurrentDecision.CashPct, regimeChanged, arm.EquityGrossOfLLMUSD, arm.EquityUSD, arm.LLMCostUSD),
 						Preview:  func(d aitrader.Decision) any { return a.preview(arm, view, sigs, d) },
 						MaxTurns: 9,
+					}
+					if beforeReview != nil {
+						if err := beforeReview(); err != nil {
+							return err
+						}
 					}
 					var turnRes aitrader.TurnResult
 					switch armID {

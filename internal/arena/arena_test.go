@@ -2,8 +2,10 @@ package arena
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"testing"
+	"tetik/internal/llm"
 	"time"
 
 	"tetik/internal/experts"
@@ -83,6 +85,17 @@ func TestArenaDeterministicAndDualLLMAccounting(t *testing.T) {
 	}
 
 	v1, h1, l1, f1 := buildView(baseMS, "range_chop", 0.0)
+	t.Run("paper intent failure prevents the first model call", func(t *testing.T) {
+		liveCfg := cfg
+		liveCfg.UseLLM = true
+		liveCfg.EnableDeepSeek = true
+		model := New(liveCfg, mem, &llm.Client{})
+		failure := errors.New("intent write failed")
+		err := model.Advance(ctx, v1, h1, l1, f1, false, func() error { return failure })
+		if !errors.Is(err, failure) || model.Arms[ArmDeepSeekAI].WakeEvents != 0 {
+			t.Fatalf("expected failed intent, got %v", err)
+		}
+	})
 	if err := ar.Step(ctx, v1, h1, l1, f1, nil); err != nil {
 		t.Fatalf("step 1: %v", err)
 	}

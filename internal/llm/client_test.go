@@ -224,11 +224,11 @@ func TestClientPreservesReasoningFieldsAndOpenCodeBilling(t *testing.T) {
 func TestClientWireContractRetriesAndErrors(t *testing.T) {
 	t.Setenv("TEST_MODEL_KEY", "fixture-key")
 
-	t.Run("retries_503_then_succeeds", func(t *testing.T) {
+	t.Run("retries_429_then_succeeds", func(t *testing.T) {
 		var attempts atomic.Int32
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			if attempts.Add(1) < 2 {
-				http.Error(w, "busy", http.StatusServiceUnavailable)
+				http.Error(w, "busy", http.StatusTooManyRequests)
 				return
 			}
 			fmt.Fprint(w, `{"model":"deepseek-v4.1-flash","choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"recovered"}}],"usage":{"prompt_tokens":4,"completion_tokens":2}}`)
@@ -244,6 +244,24 @@ func TestClientWireContractRetriesAndErrors(t *testing.T) {
 		}
 	})
 
+	for _, code := range []int{502, 503, 504} {
+		t.Run(fmt.Sprintf("no_replay_after_%d", code), func(t *testing.T) {
+			var calls atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				w.WriteHeader(code)
+			}))
+			defer server.Close()
+			client, err := New(server.URL, "TEST_MODEL_KEY", 2*time.Second, 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = client.Complete(t.Context(), Request{Model: "test", Messages: []Message{{Role: "user", Content: "hi"}}})
+			if err == nil || calls.Load() != 1 {
+				t.Fatalf("err=%v calls=%d", err, calls.Load())
+			}
+		})
+	}
 	t.Run("does_not_retry_400_or_large_retry_after", func(t *testing.T) {
 		var attempts atomic.Int32
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

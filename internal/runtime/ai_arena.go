@@ -236,6 +236,11 @@ func runAIPaper(ctx context.Context, args []string, out io.Writer) error {
 		if err = ar.ValidateCheckpoint(cfg, ms); err != nil {
 			return err
 		}
+	}
+	if err = checkPaperReview(*dir, ar); err != nil {
+		return err
+	}
+	if ms != 0 {
 		if err = atomicJSON(reportPath, paperReport(ar)); err != nil {
 			return err
 		}
@@ -363,7 +368,12 @@ func applyPaper(ctx context.Context, dir string, ar *arena.Arena, client *llm.Cl
 		}
 		err := mem.CommitPaper(ctx, ar.LastAsOfMS, ts, func(tx *memory.Store) (any, any, error) {
 			ar.RestoreRuntime(tx, client)
-			if err := ar.Advance(ctx, v, hi, lo, fund, ts < snap.AsOfMS); err != nil {
+			if err := ar.Advance(ctx, v, hi, lo, fund, ts < snap.AsOfMS, func() error {
+				if err := paperRunning(dir); err != nil {
+					return err
+				}
+				return atomicJSON(filepath.Join(dir, "review-v1.json"), paperReview{AsOfMS: ts})
+			}); err != nil {
 				return nil, nil, err
 			}
 			if err := paperRunning(dir); err != nil {
@@ -409,4 +419,29 @@ func classifyPaperBTCRegime(bars []moe.HourlyFlowBar) string {
 		return "bear_trend"
 	}
 	return "range_chop"
+}
+
+// The forward configuration has one AI arm. A review includes all of its
+// DeepSeek and optional Muse calls. Its intent survives a SQLite rollback.
+type paperReview struct {
+	AsOfMS int64 `json:"as_of_ms"`
+}
+
+func checkPaperReview(dir string, ar *arena.Arena) error {
+	path := filepath.Join(dir, "review-v1.json")
+	if _, err := os.Lstat(path); os.IsNotExist(err) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	var intent paperReview
+	arm := ar.Arms[arena.ArmDeepSeekAI]
+	if json.Unmarshal(raw, &intent) != nil || intent.AsOfMS <= 0 || arm == nil || intent.AsOfMS != arm.LastWakeMS || intent.AsOfMS > ar.LastAsOfMS {
+		return errors.New("unresolved paper model review; reconcile provider usage before recovery")
+	}
+	return nil
 }

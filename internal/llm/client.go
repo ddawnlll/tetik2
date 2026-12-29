@@ -112,8 +112,8 @@ func New(baseURL, keyEnv string, timeout time.Duration, parallel int) (*Client, 
 	return &Client{endpoint: u.String(), keyEnv: keyEnv, session: hex.EncodeToString(session[:]), http: &http.Client{Timeout: timeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, permits: make(chan struct{}, parallel)}, nil
 }
 
-// Complete returns one validated assistant message. Only explicit throttling or
-// a transient HTTP response is retried, never a response with ambiguous billing.
+// Complete returns one validated assistant message. Only explicit throttling
+// is retried. Gateways may fail after the provider has processed a request.
 func (c *Client) Complete(ctx context.Context, req Request) (Reply, error) {
 	var result Reply
 	if req.Model == "" || len(req.Messages) == 0 {
@@ -152,7 +152,7 @@ func (c *Client) Complete(ctx context.Context, req Request) (Reply, error) {
 		}
 		if resp.StatusCode != http.StatusOK {
 			_ = resp.Body.Close()
-			if attempt == 2 || resp.StatusCode != 429 && resp.StatusCode != 502 && resp.StatusCode != 503 && resp.StatusCode != 504 {
+			if attempt == 2 || resp.StatusCode != 429 {
 				return result, fmt.Errorf("model provider HTTP %d", resp.StatusCode)
 			}
 			delay := time.Duration(1<<attempt) * 250 * time.Millisecond
