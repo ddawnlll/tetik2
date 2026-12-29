@@ -148,3 +148,22 @@ func TestRunTurnMultiToolCallingRealBillingAndMemoryPersistence(t *testing.T) {
 		t.Fatalf("expected 1 persisted AI reflection, got %+v err=%v", refs, err)
 	}
 }
+
+func TestPaperDecisionBoundsAndBilling(t *testing.T) {
+	reg := experts.NewDefaultRegistry()
+	in := TurnInput{Registry: reg, Signals: reg.SignalMap(experts.MarketView{}), Portfolio: PortfolioSummary{EquityUSD: 100, HardRiskLimits: HardRiskLimits{MaxGrossLeverage: 2.4}}}
+	for _, id := range []string{"unknown", experts.IDRangeMeanRevert, experts.IDKyleFast72h} {
+		if err := validateProposal(Decision{ExpertWeights: map[string]float64{id: 1}}, in); err == nil {
+			t.Fatal(id)
+		}
+	}
+	d := defaultFallbackDecision(map[string]float64{experts.IDKyleSlowMN: 1}, "bad reply")
+	if !d.UsedFallback || d.CashPct != 100 || d.TargetGross != 0 {
+		t.Fatal("unsafe fallback")
+	}
+	u := CallUsage{BillingSource: "go_subscription", ListCostUSD: .01}
+	cash := .001
+	if marginalCost(u, nil) != 0 || marginalCost(u, &cash) != cash {
+		t.Fatal("marginal billing")
+	}
+}

@@ -140,7 +140,12 @@ func LoadResearchDataset(dataDir string, maxSymbols int, startMS, endMS int64) (
 		}
 		var qv float64
 		for _, b := range brs {
-			qv += b.QuoteVol
+			if b.OpenMS < startMS {
+				qv += b.QuoteVol
+			}
+		}
+		if qv <= 0 {
+			continue
 		}
 		cands = append(cands, cand{sym: sym, qv: qv, brs: brs})
 	}
@@ -156,6 +161,9 @@ func LoadResearchDataset(dataDir string, maxSymbols int, startMS, endMS int64) (
 		}
 		if cands[j].sym == "ETHUSDT" {
 			return false
+		}
+		if cands[i].qv == cands[j].qv {
+			return cands[i].sym < cands[j].sym
 		}
 		return cands[i].qv > cands[j].qv
 	})

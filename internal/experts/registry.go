@@ -9,7 +9,9 @@ package experts
 
 import (
 	"errors"
+	"maps"
 	"math"
+	"slices"
 	"sort"
 
 	"tetik/internal/moe"
@@ -307,7 +309,8 @@ func (r *Registry) UpdateShadowAndSignals(view MarketView, fundingDelta map[stri
 		for _, id := range r.order {
 			st := r.stats[id]
 			var stepRet float64
-			for sym, w := range st.LastWeights {
+			for _, sym := range slices.Sorted(maps.Keys(st.LastWeights)) {
+				w := st.LastWeights[sym]
 				prev := r.lastPx[sym]
 				cur := view.Prices[sym]
 				if prev <= 0 || cur <= 0 {
@@ -398,11 +401,13 @@ func (r *Registry) UpdateShadowAndSignals(view MarketView, fundingDelta map[stri
 		if sig.Valid {
 			var turn float64
 			seen := make(map[string]bool)
-			for s, w := range st.LastWeights {
+			for _, s := range slices.Sorted(maps.Keys(st.LastWeights)) {
+				w := st.LastWeights[s]
 				seen[s] = true
 				turn += math.Abs(sig.TargetWeights[s] - w)
 			}
-			for s, w := range sig.TargetWeights {
+			for _, s := range slices.Sorted(maps.Keys(sig.TargetWeights)) {
+				w := sig.TargetWeights[s]
 				if !seen[s] {
 					turn += math.Abs(w)
 				}
@@ -414,6 +419,8 @@ func (r *Registry) UpdateShadowAndSignals(view MarketView, fundingDelta map[stri
 				st.AvgTurnover = 0.9*st.AvgTurnover + 0.1*turn
 			}
 			st.LastWeights = copyWeights(sig.TargetWeights)
+		} else {
+			st.LastWeights = nil
 		}
 		sigCopy := sig
 		st.LastSignal = &sigCopy
@@ -537,7 +544,8 @@ func (r *Registry) DynamicMathMoEWeights(equityUSD float64, btcRegime string, si
 func BlendSignals(sigs map[string]Signal, expertWeights map[string]float64, directTilts map[string]float64) (map[string]float64, float64) {
 	combined := make(map[string]float64)
 	var sumAlloc float64
-	for id, w := range expertWeights {
+	for _, id := range slices.Sorted(maps.Keys(expertWeights)) {
+		w := expertWeights[id]
 		if w <= 0 || id == IDCashReserve {
 			continue
 		}

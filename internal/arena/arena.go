@@ -7,7 +7,9 @@ package arena
 import (
 	"context"
 	"fmt"
+	"maps"
 	"math"
+	"slices"
 	"sort"
 	"time"
 
@@ -29,6 +31,7 @@ const (
 
 // Config configures shared physics, risk invariants, and LLM wake triggers.
 type Config struct {
+	TopK               int     `json:"top_k"`
 	StartUSD           float64 `json:"start_usd"`
 	HardMaxGross       float64 `json:"hard_max_gross"`
 	TargetAnnVol       float64 `json:"target_ann_vol"`
@@ -90,6 +93,10 @@ type ArmState struct {
 	MaxDDUSD            float64                         `json:"max_dd_usd"`
 	DayOpenEquityUSD    float64                         `json:"day_open_equity_usd"`
 	CurrentDayUTC       string                          `json:"current_day_utc"`
+	HardHalted          bool                            `json:"hard_halted"`
+	Stops               map[string]float64              `json:"stops"`
+	BlockedMS           int64                           `json:"blocked_ms"`
+	LLMListUSD          float64                         `json:"llm_list_usd"`
 	DailyLossHalted     bool                            `json:"daily_loss_halted"`
 	Liquidated          bool                            `json:"liquidated"`
 	LiquidationEvents   int                             `json:"liquidation_events"`
@@ -134,6 +141,11 @@ type EquityPoint struct {
 
 // ArmSummary provides a clean side-by-side comparison line.
 type ArmSummary struct {
+	DailyLossHalted bool    `json:"daily_loss_halted"`
+	HardHalted      bool    `json:"hard_halted"`
+	LLMListUSD      float64 `json:"llm_list_usd"`
+	NextWakeMS      int64   `json:"next_wake_ms"`
+
 	ArmID               string  `json:"arm_id"`
 	Kind                string  `json:"kind"`
 	RealLLMUsed         bool    `json:"real_llm_used"`
@@ -173,12 +185,12 @@ type Arena struct {
 	Arms           map[string]*ArmState     `json:"arms"`
 	RegistrySnap   experts.RegistrySnapshot `json:"registry_snapshot"`
 
-	registry *experts.Registry
-	mem      *memory.Store
-	client   *llm.Client
-	dsSpec   aitrader.ModelSpec
-	museSpec aitrader.ModelSpec
-	lastPx   map[string]float64
+	registry   *experts.Registry
+	mem        *memory.Store
+	client     *llm.Client
+	dsSpec     aitrader.ModelSpec
+	museSpec   aitrader.ModelSpec
+	LastPrices map[string]float64 `json:"last_prices"`
 }
 
 // New creates a fresh multi-architecture $100.00 USDT arena.
@@ -196,14 +208,14 @@ func New(cfg Config, mem *memory.Store, client *llm.Client) *Arena {
 		cfg.StepHours = 24
 	}
 	a := &Arena{
-		Config:   cfg,
-		Arms:     make(map[string]*ArmState),
-		registry: experts.NewDefaultRegistry(),
-		mem:      mem,
-		client:   client,
-		dsSpec:   aitrader.DefaultDeepSeekSpec(),
-		museSpec: aitrader.DefaultMuseSpec(),
-		lastPx:   make(map[string]float64),
+		Config:     cfg,
+		Arms:       make(map[string]*ArmState),
+		registry:   experts.NewDefaultRegistry(),
+		mem:        mem,
+		client:     client,
+		dsSpec:     aitrader.DefaultDeepSeekSpec(),
+		museSpec:   aitrader.DefaultMuseSpec(),
+		LastPrices: make(map[string]float64),
 	}
 	mk := func(id, kind, desc string) *ArmState {
 		return &ArmState{
@@ -252,7 +264,7 @@ func (a *Arena) RestoreRuntime(mem *memory.Store, client *llm.Client) {
 	a.dsSpec = aitrader.DefaultDeepSeekSpec()
 	a.museSpec = aitrader.DefaultMuseSpec()
 	a.registry = experts.NewDefaultRegistry()
-	a.registry.Restore(a.RegistrySnap, a.lastPx)
+	a.registry.Restore(a.RegistrySnap, a.LastPrices)
 }
 
 // ArmOrder returns deterministic display order for all active arena arms.
@@ -268,21 +280,74 @@ func (a *Arena) ArmOrder() []string {
 
 // Step advances every independent $100.00 USDT arm by one strictly closed snapshot.
 func (a *Arena) Step(ctx context.Context, view experts.MarketView, highs, lows, fundingDelta map[string]float64, onWake func(armID, trigger string, res aitrader.TurnResult)) error {
+	return a.step(ctx, view, highs, lows, fundingDelta, onWake, false)
+}
+
+// Advance skips discretionary trading on missed closes while retaining protection.
+func (a *Arena) Advance(ctx context.Context, view experts.MarketView, highs, lows, fundingDelta map[string]float64, backfill bool) error {
+	return a.step(ctx, view, highs, lows, fundingDelta, nil, backfill)
+}
+
+func (a *Arena) ValidateCheckpoint(cfg Config, ms int64) error {
+	want := New(cfg, nil, nil)
+	if a.Config != cfg || a.ExchangeWrites != 0 || a.StepsCompleted < 1 || a.LastAsOfMS != ms || a.RegistrySnap.LastAsOfMS != ms || len(a.LastPrices) == 0 || len(a.Arms) != len(want.Arms) {
+		return fmt.Errorf("incompatible paper checkpoint")
+	}
+	for id := range want.Arms {
+		arm := a.Arms[id]
+		if arm == nil || arm.ArmID != id || arm.TotalSteps != a.StepsCompleted || arm.Positions == nil || arm.ActivePositions != len(arm.Positions) || arm.DayOpenEquityUSD <= 0 || arm.StartUSD != cfg.StartUSD {
+			return fmt.Errorf("invalid arm %s", id)
+		}
+		for sym, p := range arm.Positions {
+			if p.Symbol != sym || p.Qty == 0 || p.EntryPrice <= 0 || p.LastMarkPrice != a.LastPrices[sym] || arm.Stops[sym] <= 0 || (p.LastMarkPrice-arm.Stops[sym])*p.Qty <= 0 {
+				return fmt.Errorf("unprotected paper position %s", sym)
+			}
+		}
+	}
+	return nil
+}
+
+func (a *Arena) step(ctx context.Context, view experts.MarketView, highs, lows, fundingDelta map[string]float64, onWake func(armID, trigger string, res aitrader.TurnResult), backfill bool) error {
 	if a.ExchangeWrites != 0 {
 		return fmt.Errorf("safety violation: exchange_writes=%d", a.ExchangeWrites)
 	}
-	if view.AsOfMS <= 0 {
+	if view.AsOfMS <= a.LastAsOfMS || a.LastAsOfMS > 0 && view.AsOfMS-a.LastAsOfMS != int64(a.Config.StepHours)*3600000 {
 		return fmt.Errorf("invalid snapshot timestamp")
 	}
 
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if a.Config.UseLLM && (a.client == nil || a.mem == nil) {
+		return fmt.Errorf("missing AI dependencies")
+	}
+	for _, arm := range a.Arms {
+		for sym := range arm.Positions {
+			px := view.Prices[sym]
+			_, known := fundingDelta[sym]
+			if !(px > 0 && highs[sym] >= px && lows[sym] > 0 && lows[sym] <= px && known && arm.Stops[sym] > 0) {
+				return fmt.Errorf("missing protection inputs for %s", sym)
+			}
+		}
+	}
 	// 1. Update rolling causal shadow performance for ALL 9 registered experts + compute fresh signals!
 	costRate := 0.0010
 	if a.Config.UseMakerMode {
 		costRate = a.Config.MakerFeeBPS / 10000.0
 	}
 	stepsPerYear := 8760.0 / float64(max(1, a.Config.StepHours))
-	sigs := a.registry.UpdateShadowAndSignals(view, fundingDelta, costRate, stepsPerYear)
-	mathW := a.registry.DynamicMathMoEWeights(100.0, view.BTCRegime, sigs)
+	var sigs map[string]experts.Signal
+	if !backfill {
+		sigs = a.registry.UpdateShadowAndSignals(view, fundingDelta, costRate, stepsPerYear)
+	} else {
+		// A gap has no tradable signal. Invalidate previous weights to avoid scoring a partial return.
+		for _, st := range a.RegistrySnap.Stats {
+			st.LastWeights = nil
+		}
+		a.RegistrySnap.LastAsOfMS = view.AsOfMS
+		a.registry.Restore(a.RegistrySnap, view.Prices)
+	}
+
 	regimeChanged := a.LastRegime != "" && a.LastRegime != view.BTCRegime
 	dateUTC := time.UnixMilli(view.AsOfMS).UTC().Format("2006-01-02")
 
@@ -291,119 +356,149 @@ func (a *Arena) Step(ctx context.Context, view experts.MarketView, highs, lows, 
 		arm := a.Arms[armID]
 		// Mark-to-market, intra-bar High/Low stops, funding, liquidation check!
 		a.markAndProtect(arm, view, highs, lows, fundingDelta, dateUTC)
+		a.refresh(arm, view)
 		if arm.Liquidated {
 			arm.TotalSteps++
 			arm.CashSteps++
 			arm.EquityCurve = append(arm.EquityCurve, EquityPoint{
-				AsOfMS: view.AsOfMS, DateUTC: dateUTC, NetUSD: 0, GrossLLMUSD: round4(arm.EquityGrossOfLLMUSD), CashPct: 100, Regime: view.BTCRegime,
+				AsOfMS: view.AsOfMS, DateUTC: dateUTC, NetUSD: round4(arm.EquityUSD), GrossLLMUSD: round4(arm.EquityGrossOfLLMUSD), CashPct: 100, Regime: view.BTCRegime,
 			})
 			continue
 		}
 
 		// Determine target decision according to arm architecture.
-		switch armID {
-		case ArmAlgoOptSlow:
-			arm.CurrentDecision = aitrader.Decision{
-				ExpertWeights: map[string]float64{experts.IDKyleSlowMN: 0.65, experts.IDBroadTrend60: 0.35},
-				DirectTilts:   map[string]float64{},
-				CashPct:       0,
-				TargetGross:   1.9,
-				StopLossPct:   a.Config.DefaultStopLossPct,
-				NextWakeHours: a.Config.StepHours,
-				Thesis:        "Fixed Phase 3 baseline: 65% Kyle Slow MN + 35% Broad Trend 60",
-			}
-
-		case ArmDynamicMath:
-			mw := a.registry.DynamicMathMoEWeights(arm.EquityUSD, view.BTCRegime, sigs)
-			arm.CurrentDecision = aitrader.Decision{
-				ExpertWeights: mw,
-				DirectTilts:   map[string]float64{},
-				CashPct:       mw[experts.IDCashReserve] * 100.0,
-				TargetGross:   1.9,
-				StopLossPct:   a.Config.DefaultStopLossPct,
-				NextWakeHours: a.Config.StepHours,
-				Thesis:        "Dynamic online Hedge + regime-affinity MoE across registered experts",
-			}
-
-		case ArmDeepSeekAI, ArmMuseAI, ArmHybridCouncil:
-			armMathW := a.registry.DynamicMathMoEWeights(arm.EquityUSD, view.BTCRegime, sigs)
-			trigger := a.evaluateWakeTrigger(arm, view.AsOfMS, regimeChanged)
-			if trigger != "" && a.Config.UseLLM && a.client != nil && arm.WakeEvents < a.Config.MaxLLMWakesPerArm {
-				// Close prior episode causally so the model sees its REALized outcome when waking!
-				if a.mem != nil && arm.OpenEpisodeID > 0 {
-					lesson := fmt.Sprintf("Realized outcome in %s: $%.2f -> $%.2f (funding $%+.2f, fees $%.2f)",
-						arm.LastRegime, arm.EquityUSD, arm.EquityUSD, arm.FundingNetUSD, arm.FeesAndSlipUSD)
-					_ = a.mem.ResolveEpisode(ctx, arm.OpenEpisodeID, view.AsOfMS, arm.EquityUSD, lesson)
-					arm.OpenEpisodeID = 0
-				}
-
-				armView := view
-				armView.EquityUSD = arm.EquityUSD
-				in := aitrader.TurnInput{
-					TraderID:    armID,
-					Trigger:     trigger,
-					View:        armView,
-					Registry:    a.registry,
-					Signals:     sigs,
-					MathWeights: armMathW,
-					Portfolio:   a.buildPortfolioSummary(arm, view),
-					Memory:      a.mem,
-					LastEventNote: fmt.Sprintf("Prior decision: %s (cash %.0f%%). Regime changed=%v. Equity gross-of-LLM=$%.2f, net-of-LLM=$%.2f (real LLM paid so far=$%.4f).",
-						arm.CurrentDecision.Thesis, arm.CurrentDecision.CashPct, regimeChanged, arm.EquityGrossOfLLMUSD, arm.EquityUSD, arm.LLMCostUSD),
-					MaxTurns: 9,
-				}
-				var turnRes aitrader.TurnResult
-				switch armID {
-				case ArmDeepSeekAI:
-					turnRes = aitrader.RunTurn(ctx, a.client, a.dsSpec, in)
-				case ArmMuseAI:
-					turnRes = aitrader.RunTurn(ctx, a.client, a.museSpec, in)
-				case ArmHybridCouncil:
-					turnRes = aitrader.RunCouncilTurn(ctx, a.client, a.dsSpec, a.museSpec, in)
-				}
-				arm.WakeEvents++
-				arm.LastWakeMS = view.AsOfMS
-				arm.NextWakeMS = view.AsOfMS + int64(turnRes.Decision.NextWakeHours)*3600_000
-				arm.LLMCalls += len(turnRes.Calls)
-				arm.LLMCostUSD += turnRes.TotalCostUSD
-				arm.LLMAllowanceUSD += turnRes.TotalAllowUSD
-				if turnRes.Decision.UsedFallback {
-					arm.LLMFallbacks++
-				}
-				// Deduct REAL API token dollar bill directly from NET equity (leaving EquityGrossOfLLM untouched!).
-				arm.EquityUSD = math.Max(0, arm.EquityUSD-turnRes.TotalCostUSD)
-				arm.CurrentDecision = turnRes.Decision
-				arm.TurnLogs = append(arm.TurnLogs, turnRes)
-
-				// Record durable episode in persistent SQLite memory!
-				if a.mem != nil {
-					epID, _ := a.mem.RecordEpisode(ctx, memory.Episode{
-						TraderID: armID, DecisionMS: view.AsOfMS, Regime: view.BTCRegime,
-						EquityBefore: arm.EquityUSD, Experts: turnRes.Decision.ExpertWeights,
-						CashPct: turnRes.Decision.CashPct, DirectTilts: turnRes.Decision.DirectTilts,
-						Thesis: turnRes.Decision.Thesis, RiskPlan: turnRes.Decision.RiskPlan,
-					})
-					arm.OpenEpisodeID = epID
-				}
-				if onWake != nil {
-					onWake(armID, trigger, turnRes)
-				}
-			} else if !a.Config.UseLLM || (armID == ArmHybridCouncil && a.Config.CouncilSpineMath && arm.LastWakeMS == 0) {
-				// Deterministic mode (clearly labeled) or Council initial spine before first wake.
+		if !backfill {
+			switch armID {
+			case ArmAlgoOptSlow:
 				arm.CurrentDecision = aitrader.Decision{
-					ExpertWeights: armMathW,
+					ExpertWeights: map[string]float64{experts.IDKyleSlowMN: 0.65, experts.IDBroadTrend60: 0.35},
 					DirectTilts:   map[string]float64{},
-					CashPct:       armMathW[experts.IDCashReserve] * 100.0,
+					CashPct:       0,
 					TargetGross:   1.9,
 					StopLossPct:   a.Config.DefaultStopLossPct,
-					NextWakeHours: a.Config.ScheduledWakeHours,
-					Thesis:        "Deterministic spine (use_llm=false)",
+					NextWakeHours: a.Config.StepHours,
+					Thesis:        "Fixed Phase 3 baseline: 65% Kyle Slow MN + 35% Broad Trend 60",
+				}
+
+			case ArmDynamicMath:
+				mw := a.registry.DynamicMathMoEWeights(arm.EquityUSD, view.BTCRegime, sigs)
+				arm.CurrentDecision = aitrader.Decision{
+					ExpertWeights: mw,
+					DirectTilts:   map[string]float64{},
+					CashPct:       mw[experts.IDCashReserve] * 100.0,
+					TargetGross:   1.9,
+					StopLossPct:   a.Config.DefaultStopLossPct,
+					NextWakeHours: a.Config.StepHours,
+					Thesis:        "Dynamic online Hedge + regime-affinity MoE across registered experts",
+				}
+
+			case ArmDeepSeekAI, ArmMuseAI, ArmHybridCouncil:
+				armMathW := a.registry.DynamicMathMoEWeights(arm.EquityUSD, view.BTCRegime, sigs)
+				trigger := a.evaluateWakeTrigger(arm, view.AsOfMS, regimeChanged)
+				if arm.HardHalted || arm.DailyLossHalted || arm.BlockedMS == view.AsOfMS {
+					break
+				}
+				if trigger != "" && a.Config.UseLLM && arm.WakeEvents >= a.Config.MaxLLMWakesPerArm {
+					arm.CurrentDecision = aitrader.Decision{CashPct: 100, UsedFallback: true, Thesis: "wake budget exhausted"}
+					break
+				}
+				if trigger != "" && a.Config.UseLLM {
+					// Close prior episode causally so the model sees its REALized outcome when waking!
+					if a.mem != nil && arm.OpenEpisodeID > 0 {
+						lesson := fmt.Sprintf("Prior regime %s, net equity at review $%.4f", arm.LastRegime, arm.EquityUSD)
+						if err := a.mem.ResolveEpisode(ctx, arm.OpenEpisodeID, view.AsOfMS, arm.EquityUSD, lesson); err != nil {
+							return err
+						}
+						arm.OpenEpisodeID = 0
+					}
+
+					armView := view
+					armView.EquityUSD = arm.EquityUSD
+					in := aitrader.TurnInput{
+						TraderID:    armID,
+						Trigger:     trigger,
+						View:        armView,
+						Registry:    a.registry,
+						Signals:     sigs,
+						MathWeights: armMathW,
+						Portfolio:   a.buildPortfolioSummary(arm, view),
+						Memory:      a.mem,
+						LastEventNote: fmt.Sprintf("Prior decision: %s (cash %.0f%%). Regime changed=%v. Equity gross-of-LLM=$%.2f, net-of-LLM=$%.2f (real LLM paid so far=$%.4f).",
+							arm.CurrentDecision.Thesis, arm.CurrentDecision.CashPct, regimeChanged, arm.EquityGrossOfLLMUSD, arm.EquityUSD, arm.LLMCostUSD),
+						Preview: func(d aitrader.Decision) any { return a.preview(arm, view, sigs, d) }, MaxTurns: 9,
+					}
+					var turnRes aitrader.TurnResult
+					switch armID {
+					case ArmDeepSeekAI:
+						if trigger == "drawdown_alert" || trigger == "regime_shift" || trigger == "stop_review" {
+							turnRes = aitrader.RunCouncilTurn(ctx, a.client, a.dsSpec, a.museSpec, in)
+						} else {
+							turnRes = aitrader.RunTurn(ctx, a.client, a.dsSpec, in)
+						}
+					case ArmMuseAI:
+						turnRes = aitrader.RunTurn(ctx, a.client, a.museSpec, in)
+					case ArmHybridCouncil:
+						turnRes = aitrader.RunCouncilTurn(ctx, a.client, a.dsSpec, a.museSpec, in)
+					}
+					if err := ctx.Err(); err != nil {
+						return err
+					}
+					if turnRes.Error == "memory operation failed" {
+						return fmt.Errorf("AI memory failed")
+					}
+					arm.WakeEvents++
+					arm.LastWakeMS = view.AsOfMS
+					arm.NextWakeMS = view.AsOfMS + int64(max(a.Config.ScheduledWakeHours, turnRes.Decision.NextWakeHours))*3600_000
+					if turnRes.Decision.UsedFallback {
+						arm.NextWakeMS = view.AsOfMS + 12*3600000
+					}
+					arm.LLMCalls += len(turnRes.Calls)
+					arm.LLMListUSD += turnRes.TotalCostUSD
+					arm.LLMCostUSD += turnRes.CashCostUSD
+					arm.LLMAllowanceUSD += turnRes.TotalAllowUSD
+					if turnRes.Decision.UsedFallback {
+						arm.LLMFallbacks++
+					}
+					// Deduct REAL API token dollar bill directly from NET equity (leaving EquityGrossOfLLM untouched!).
+					arm.EquityUSD = math.Max(0, arm.EquityUSD-turnRes.CashCostUSD)
+					arm.CurrentDecision = turnRes.Decision
+					arm.TurnLogs = append(arm.TurnLogs, turnRes)
+
+					// Record durable episode in persistent SQLite memory!
+					if a.mem != nil {
+						epID, err := a.mem.RecordEpisode(ctx, memory.Episode{
+							TraderID: armID, DecisionMS: view.AsOfMS, Regime: view.BTCRegime,
+							EquityBefore: arm.EquityUSD, Experts: turnRes.Decision.ExpertWeights,
+							CashPct: turnRes.Decision.CashPct, DirectTilts: turnRes.Decision.DirectTilts,
+							Thesis: turnRes.Decision.Thesis, RiskPlan: turnRes.Decision.RiskPlan,
+						})
+						if err != nil {
+							return err
+						}
+						arm.OpenEpisodeID = epID
+					}
+					if onWake != nil {
+						onWake(armID, trigger, turnRes)
+					}
+				} else if !a.Config.UseLLM {
+					// Deterministic mode (clearly labeled) or Council initial spine before first wake.
+					arm.CurrentDecision = aitrader.Decision{
+						ExpertWeights: armMathW,
+						DirectTilts:   map[string]float64{},
+						CashPct:       armMathW[experts.IDCashReserve] * 100.0,
+						TargetGross:   1.9,
+						StopLossPct:   a.Config.DefaultStopLossPct,
+						NextWakeHours: a.Config.ScheduledWakeHours,
+						Thesis:        "Deterministic spine (use_llm=false)",
+					}
 				}
 			}
-		}
 
-		// 3. Rebalance arm using blended expert signals + direct AI tilts under HARD Go risk invariants!
-		a.rebalanceArm(arm, view, sigs)
+			// 3. Rebalance arm using blended expert signals + direct AI tilts under HARD Go risk invariants!
+			a.rebalanceArm(arm, view, sigs)
+		} else if arm.HardHalted || arm.DailyLossHalted {
+			a.rebalanceArm(arm, view, nil)
+		}
 		arm.LastRegime = view.BTCRegime
 		arm.TotalSteps++
 		if arm.ActivePositions == 0 {
@@ -418,14 +513,23 @@ func (a *Arena) Step(ctx context.Context, view experts.MarketView, highs, lows, 
 		})
 	}
 
-	_ = mathW
+	if a.Config.TopK > 0 {
+		for _, arm := range a.Arms {
+			if len(arm.EquityCurve) > 8760 {
+				arm.EquityCurve = arm.EquityCurve[len(arm.EquityCurve)-8760:]
+			}
+			if len(arm.TurnLogs) > 32 {
+				arm.TurnLogs = arm.TurnLogs[len(arm.TurnLogs)-32:]
+			}
+		}
+	}
 	a.LastRegime = view.BTCRegime
 	a.LastAsOfMS = view.AsOfMS
 	a.StepsCompleted++
 	a.RegistrySnap = a.registry.Snapshot()
-	a.lastPx = make(map[string]float64, len(view.Prices))
+	a.LastPrices = make(map[string]float64, len(view.Prices))
 	for k, v := range view.Prices {
-		a.lastPx[k] = v
+		a.LastPrices[k] = v
 	}
 	return nil
 }
@@ -433,6 +537,12 @@ func (a *Arena) Step(ctx context.Context, view experts.MarketView, highs, lows, 
 func (a *Arena) evaluateWakeTrigger(arm *ArmState, asOfMS int64, regimeChanged bool) string {
 	if arm.LastWakeMS == 0 {
 		return "initial_bootstrap"
+	}
+	if asOfMS-arm.LastWakeMS < 12*3600000 {
+		return ""
+	}
+	if arm.BlockedMS >= arm.LastWakeMS {
+		return "stop_review"
 	}
 	if regimeChanged {
 		return "regime_shift"
@@ -446,7 +556,7 @@ func (a *Arena) evaluateWakeTrigger(arm *ArmState, asOfMS int64, regimeChanged b
 	if arm.NextWakeMS > 0 && asOfMS >= arm.NextWakeMS {
 		return "scheduled_review"
 	}
-	if asOfMS-arm.LastWakeMS >= int64(a.Config.ScheduledWakeHours)*3600_000 {
+	if arm.NextWakeMS == 0 && asOfMS-arm.LastWakeMS >= int64(a.Config.ScheduledWakeHours)*3600_000 {
 		return "scheduled_review"
 	}
 	return ""
@@ -467,30 +577,19 @@ func (a *Arena) markAndProtect(arm *ArmState, view experts.MarketView, highs, lo
 	}
 	arm.CurrentDayUTC = dayUTC
 
-	stopPct := arm.CurrentDecision.StopLossPct
-	if stopPct <= 0 || stopPct > a.Config.DefaultStopLossPct {
-		stopPct = a.Config.DefaultStopLossPct
-	}
 	stopSlip := a.Config.StopSlippageBPS / 10000.0
-
+	opening := arm.EquityUSD
 	var grossUSD, worstIntra float64
-	for sym, pos := range arm.Positions {
-		px, ok := view.Prices[sym]
-		if !ok || px <= 0 {
-			pen := math.Abs(pos.Qty*pos.LastMarkPrice) * 0.0050
-			arm.EquityUSD = math.Max(0, arm.EquityUSD-pen)
-			arm.EquityGrossOfLLMUSD = math.Max(0, arm.EquityGrossOfLLMUSD-pen)
-			arm.FeesAndSlipUSD += pen
-			delete(arm.Positions, sym)
-			continue
-		}
+	for _, sym := range slices.Sorted(maps.Keys(arm.Positions)) {
+		pos := arm.Positions[sym]
+		px := view.Prices[sym]
 		hi, lo := highs[sym], lows[sym]
-		if hi <= 0 {
-			hi = px
-		}
-		if lo <= 0 {
-			lo = px
-		}
+		stop := arm.Stops[sym]
+		fund := -pos.Qty * px * fundingDelta[sym]
+		arm.EquityUSD += fund
+		arm.EquityGrossOfLLMUSD += fund
+		arm.FundingNetUSD += fund
+		opening += fund
 		grossUSD += math.Abs(pos.Qty * pos.LastMarkPrice)
 		if pos.Qty > 0 {
 			worstIntra += pos.Qty * (lo - pos.LastMarkPrice)
@@ -501,52 +600,56 @@ func (a *Arena) markAndProtect(arm *ArmState, view experts.MarketView, highs, lo
 		// Intra-bar catastrophic hard stop check (tighter allowed by AI, never wider than 20%).
 		stopped := false
 		stopPx := 0.0
-		if pos.Qty > 0 && lo <= pos.EntryPrice*(1.0-stopPct) {
+		if pos.Qty > 0 && lo <= stop {
 			stopped = true
-			stopPx = math.Min(pos.LastMarkPrice, pos.EntryPrice*(1.0-stopPct)) * (1.0 - stopSlip)
-		} else if pos.Qty < 0 && hi >= pos.EntryPrice*(1.0+stopPct) {
+			stopPx = math.Min(pos.LastMarkPrice, stop) * (1.0 - stopSlip)
+		} else if pos.Qty < 0 && hi >= stop {
 			stopped = true
-			stopPx = math.Max(pos.LastMarkPrice, pos.EntryPrice*(1.0+stopPct)) * (1.0 + stopSlip)
+			stopPx = math.Max(pos.LastMarkPrice, stop) * (1.0 + stopSlip)
 		}
 		if stopped {
 			pnl := pos.Qty * (stopPx - pos.LastMarkPrice)
 			fee := math.Abs(pos.Qty*stopPx) * advCostRate(view.ADV30[sym], a.Config)
-			arm.EquityUSD = math.Max(0, arm.EquityUSD+pnl-fee)
-			arm.EquityGrossOfLLMUSD = math.Max(0, arm.EquityGrossOfLLMUSD+pnl-fee)
+			arm.EquityUSD += pnl - fee
+			arm.EquityGrossOfLLMUSD += pnl - fee
 			arm.GrossPricePnLUSD += pnl
 			arm.FeesAndSlipUSD += fee
 			arm.StopOutsCount++
+			arm.BlockedMS = view.AsOfMS
+			delete(arm.Stops, sym)
 			delete(arm.Positions, sym)
 			continue
 		}
 
 		pnl := pos.Qty * (px - pos.LastMarkPrice)
-		fund := 0.0
-		if fr := fundingDelta[sym]; fr != 0 {
-			fund = -(pos.Qty * px) * fr
-		}
-		arm.EquityUSD = math.Max(0, arm.EquityUSD+pnl+fund)
-		arm.EquityGrossOfLLMUSD = math.Max(0, arm.EquityGrossOfLLMUSD+pnl+fund)
+		arm.EquityUSD += pnl
+		arm.EquityGrossOfLLMUSD += pnl
 		arm.GrossPricePnLUSD += pnl
-		arm.FundingNetUSD += fund
 		pos.LastMarkPrice = px
 		pos.NotionalUSD = pos.Qty * px
 		arm.Positions[sym] = pos
 	}
 
 	maintReq := grossUSD * a.Config.MaintMarginRate
-	if grossUSD > 0 && (arm.EquityUSD+math.Min(0, worstIntra) <= maintReq || arm.EquityUSD <= maintReq) {
+	if grossUSD > 0 && (opening+math.Min(0, worstIntra) <= maintReq || arm.EquityUSD <= maintReq) {
 		liqFee := grossUSD * a.Config.LiqFeeRate
 		arm.EquityUSD = math.Max(0, arm.EquityUSD-liqFee)
 		arm.EquityGrossOfLLMUSD = math.Max(0, arm.EquityGrossOfLLMUSD-liqFee)
 		arm.FeesAndSlipUSD += liqFee
 		arm.Positions = make(map[string]moe.Micro100Position)
 		arm.LiquidationEvents++
-		if arm.EquityUSD < 5.0 {
-			arm.Liquidated = true
-		}
+		arm.Liquidated = true
+		arm.HardHalted = true
+		arm.Stops = nil
+		arm.ActivePositions = 0
+		arm.GrossLeverage = 0
+		arm.NetBTCBeta = 0
 	}
 
+	a.checkRisk(arm)
+}
+
+func (a *Arena) checkRisk(arm *ArmState) {
 	if arm.DayOpenEquityUSD > 0 && (arm.DayOpenEquityUSD-arm.EquityUSD)/arm.DayOpenEquityUSD >= a.Config.DailyLossHaltPct {
 		arm.DailyLossHalted = true
 	}
@@ -559,6 +662,9 @@ func (a *Arena) markAndProtect(arm *ArmState, view experts.MarketView, highs, lo
 	if arm.PeakEquityUSD > 0 {
 		ddUSD := arm.PeakEquityUSD - arm.EquityUSD
 		ddPct := ddUSD / arm.PeakEquityUSD * 100.0
+		if ddPct >= 100*a.Config.HardMaxDDHaltPct {
+			arm.HardHalted = true
+		}
 		if ddPct > arm.MaxDDPct {
 			arm.MaxDDPct = ddPct
 		}
@@ -571,17 +677,23 @@ func (a *Arena) markAndProtect(arm *ArmState, view experts.MarketView, highs, lo
 func (a *Arena) rebalanceArm(arm *ArmState, view experts.MarketView, sigs map[string]experts.Signal) {
 	tier := moe.EvaluateMicro100Tier(arm.EquityUSD, 1.9)
 	targets := map[string]float64{}
-	if !arm.Liquidated && !arm.DailyLossHalted {
+	a.checkRisk(arm)
+	original := *arm
+	prior := maps.Clone(arm.Positions)
+	// Budget the maximum one-way cost on both the old and new books.
+	sizingEquity := arm.EquityUSD * (1 - 2*a.Config.HardMaxGross*.0025)
+	if !arm.Liquidated && !arm.HardHalted && !arm.DailyLossHalted && !arm.CurrentDecision.UsedFallback && arm.BlockedMS != view.AsOfMS {
 		blended, cashPct := experts.BlendSignals(sigs, arm.CurrentDecision.ExpertWeights, arm.CurrentDecision.DirectTilts)
 		if len(blended) > 0 && cashPct < 99.9 {
 			// Re-normalize orthogonal blended signals back to intended active gross
 			// = targetGross * (1 - cashPct/100) so combining orthogonal experts never
 			// starves a $100 account into unintended sub-$7 dust / 80% cash!
 			rawGross := 0.0
-			for _, w := range blended {
+			for _, sym := range slices.Sorted(maps.Keys(blended)) {
+				w := blended[sym]
 				rawGross += math.Abs(w)
 			}
-			wantBaseGross := math.Min(a.Config.HardMaxGross, math.Max(0.2, arm.CurrentDecision.TargetGross)) * (1.0 - cashPct/100.0)
+			wantBaseGross := math.Min(a.Config.HardMaxGross, math.Max(0, arm.CurrentDecision.TargetGross)) * (1.0 - cashPct/100.0)
 			if rawGross > 1e-6 && wantBaseGross > 0 {
 				rn := wantBaseGross / rawGross
 				for s, w := range blended {
@@ -612,7 +724,8 @@ func (a *Arena) rebalanceArm(arm *ArmState, view experts.MarketView, sigs map[st
 				}
 			}
 			var gross float64
-			for s, w := range blended {
+			for _, s := range slices.Sorted(maps.Keys(blended)) {
+				w := blended[s]
 				w *= volScale * ddMult
 				if w > tier.MaxSingleWeight {
 					w = tier.MaxSingleWeight
@@ -624,7 +737,7 @@ func (a *Arena) rebalanceArm(arm *ArmState, view experts.MarketView, sigs map[st
 					gross += math.Abs(w)
 				}
 			}
-			capGross := math.Min(a.Config.HardMaxGross, math.Max(0.2, arm.CurrentDecision.TargetGross))
+			capGross := wantBaseGross
 			if gross > capGross && gross > 0 {
 				sc := capGross / gross
 				for s, w := range targets {
@@ -662,12 +775,12 @@ func (a *Arena) rebalanceArm(arm *ArmState, view experts.MarketView, sigs map[st
 		tw := targets[sym]
 		cur := arm.Positions[sym]
 		curUSD := cur.Qty * px
-		wantUSD := tw * arm.EquityUSD
+		wantUSD := tw * sizingEquity
 		diffUSD := wantUSD - curUSD
 		if math.Abs(diffUSD) < 1e-6 {
 			continue
 		}
-		if tw != 0 && cur.Qty != 0 && math.Abs(diffUSD)/math.Max(arm.EquityUSD, 1.0) < 0.025 {
+		if tw != 0 && cur.Qty != 0 && math.Abs(curUSD) < tier.MaxSingleWeight*sizingEquity && math.Abs(diffUSD)/math.Max(arm.EquityUSD, 1.0) < 0.025 {
 			continue
 		}
 		feeRate := advCostRate(view.ADV30[sym], a.Config)
@@ -682,16 +795,17 @@ func (a *Arena) rebalanceArm(arm *ArmState, view experts.MarketView, sigs map[st
 		}
 		isReduce := (cur.Qty != 0) && (math.Abs(wantUSD) < math.Abs(curUSD)) && (wantUSD*curUSD >= 0)
 		flt, ok := view.FuturesFilters[sym]
-		if !ok {
-			flt = moe.ExchangeSymbolFilter{MinNotionalUSD: 5.0, MinQty: 0.001, StepSize: 0.001}
+		if !ok || !(flt.MinNotionalUSD > 0 && flt.StepSize > 0 && flt.MinQty > 0) {
+			arm.LotStepRejects++
+			continue
 		}
-		if flt.MinNotionalUSD <= 0 {
-			flt.MinNotionalUSD = 5.0
+		targetQ := math.Copysign(math.Floor((math.Abs(wantUSD)/px)/flt.StepSize)*flt.StepSize, wantUSD)
+		if targetQ*cur.Qty < 0 && math.Abs(targetQ*px) < flt.MinNotionalUSD {
+			targetQ = 0
+			arm.MinNotionalRejects++
+			isReduce = true
 		}
-		if flt.StepSize <= 0 {
-			flt.StepSize = 0.001
-		}
-		qAbs := math.Floor((math.Abs(diffUSD)/px)/flt.StepSize) * flt.StepSize
+		qAbs := math.Abs(targetQ - cur.Qty)
 		if qAbs < flt.MinQty || qAbs <= 0 {
 			arm.LotStepRejects++
 			continue
@@ -706,7 +820,7 @@ func (a *Arena) rebalanceArm(arm *ArmState, view experts.MarketView, sigs map[st
 		arm.EquityGrossOfLLMUSD = math.Max(0, arm.EquityGrossOfLLMUSD-fee)
 		arm.FeesAndSlipUSD += fee
 		arm.ExecutedOrders++
-		newQ := cur.Qty + signedQ
+		newQ := targetQ
 		if math.Abs(newQ*px) < 1e-4 {
 			delete(arm.Positions, sym)
 		} else {
@@ -724,8 +838,62 @@ func (a *Arena) rebalanceArm(arm *ArmState, view experts.MarketView, sigs map[st
 		}
 	}
 
+	a.checkRisk(arm)
+	stops := map[string]float64{}
+	pct := arm.CurrentDecision.StopLossPct
+	if pct <= 0 || pct > a.Config.DefaultStopLossPct {
+		pct = a.Config.DefaultStopLossPct
+	}
+	for sym, p := range arm.Positions {
+		stop := p.EntryPrice * (1 - math.Copysign(pct, p.Qty))
+		if prior[sym].Qty*p.Qty > 0 && arm.Stops[sym] > 0 {
+			if p.Qty > 0 {
+				stop = max(stop, arm.Stops[sym])
+			} else {
+				stop = min(stop, arm.Stops[sym])
+			}
+		}
+		stops[sym] = stop
+	}
+	arm.Stops = stops
+	a.refresh(arm, view)
+	unsafe := arm.HardHalted || arm.DailyLossHalted || arm.GrossLeverage > a.Config.HardMaxGross
+	for sym, p := range arm.Positions {
+		unsafe = unsafe || math.Abs(p.NotionalUSD) > tier.MaxSingleWeight*arm.EquityUSD || (p.LastMarkPrice-stops[sym])*p.Qty <= 0
+	}
+	if unsafe && len(arm.Positions) > 0 {
+		// Never book a rejected candidate or its fees. Only reduce the prior book.
+		*arm = original
+		arm.Positions = prior
+		arm.Stops = maps.Clone(original.Stops)
+		arm.BlockedMS = view.AsOfMS
+		for _, sym := range slices.Sorted(maps.Keys(arm.Positions)) {
+			fee := math.Abs(arm.Positions[sym].NotionalUSD) * advCostRate(view.ADV30[sym], a.Config)
+			arm.FeesAndSlipUSD += fee
+			arm.ExecutedOrders++
+			arm.EquityUSD -= fee
+			arm.EquityGrossOfLLMUSD -= fee
+		}
+		clear(arm.Positions)
+		clear(arm.Stops)
+		a.checkRisk(arm)
+		a.refresh(arm, view)
+	}
+}
+
+func (a *Arena) preview(arm *ArmState, view experts.MarketView, sigs map[string]experts.Signal, d aitrader.Decision) any {
+	cp := *arm
+	cp.Positions = maps.Clone(arm.Positions)
+	cp.Stops = maps.Clone(arm.Stops)
+	cp.CurrentDecision = d
+	a.rebalanceArm(&cp, view, sigs)
+	return map[string]any{"positions": cp.Positions, "stops": cp.Stops, "gross_leverage": cp.GrossLeverage, "net_btc_beta": cp.NetBTCBeta, "fees": cp.FeesAndSlipUSD - arm.FeesAndSlipUSD, "min_notional_rejects": cp.MinNotionalRejects - arm.MinNotionalRejects, "lot_rejects": cp.LotStepRejects - arm.LotStepRejects}
+}
+
+func (a *Arena) refresh(arm *ArmState, view experts.MarketView) {
 	var gross, beta float64
-	for sym, pos := range arm.Positions {
+	for _, sym := range slices.Sorted(maps.Keys(arm.Positions)) {
+		pos := arm.Positions[sym]
 		gross += math.Abs(pos.NotionalUSD)
 		beta += pos.NotionalUSD * view.Betas[sym]
 	}
@@ -746,10 +914,13 @@ func (a *Arena) buildPortfolioSummary(arm *ArmState, view experts.MarketView) ai
 	for _, p := range arm.Positions {
 		posList = append(posList, p)
 	}
-	sort.Slice(posList, func(i, j int) bool { return math.Abs(posList[i].NotionalUSD) > math.Abs(posList[j].NotionalUSD) })
-	if len(posList) > 12 {
-		posList = posList[:12]
-	}
+	sort.Slice(posList, func(i, j int) bool {
+		if math.Abs(posList[i].NotionalUSD) == math.Abs(posList[j].NotionalUSD) {
+			return posList[i].Symbol < posList[j].Symbol
+		}
+		return math.Abs(posList[i].NotionalUSD) > math.Abs(posList[j].NotionalUSD)
+	})
+
 	return aitrader.PortfolioSummary{
 		EquityUSD:        round4(arm.EquityUSD),
 		StartUSD:         arm.StartUSD,
@@ -790,7 +961,7 @@ func (a *Arena) Summaries() []ArmSummary {
 		if arm.TotalSteps > 0 {
 			cashPct = 100.0 * float64(arm.CashSteps) / float64(arm.TotalSteps)
 		}
-		out = append(out, ArmSummary{
+		out = append(out, ArmSummary{DailyLossHalted: arm.DailyLossHalted, HardHalted: arm.HardHalted, LLMListUSD: arm.LLMListUSD, NextWakeMS: arm.NextWakeMS,
 			ArmID:               arm.ArmID,
 			Kind:                arm.Kind,
 			RealLLMUsed:         arm.LLMCalls > 0,
