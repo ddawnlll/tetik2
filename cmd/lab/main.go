@@ -26,6 +26,7 @@ import (
 	"tetik/internal/edge"
 	"tetik/internal/guard"
 	"tetik/internal/lab"
+	"tetik/internal/moe"
 	"tetik/internal/radar"
 	"tetik/internal/runtime"
 	"tetik/internal/sim"
@@ -33,7 +34,7 @@ import (
 
 const (
 	episodesUsage = "lab episodes plan|counts|digest [--market PATH] [--db PATH] [--config DIR] [--plan PATH] [--commit SHA] [--out PATH]"
-	offlineUsage  = "lab feasibility|exp005|exp006|exp007|calibrate|ab-compare [--in PATH] [--out PATH]"
+	offlineUsage  = "lab feasibility|exp005|exp006|exp007|calibrate|ab-compare|moe-route|kyle-scan|moe-parity|moe-paper-replay [--in PATH] [--out PATH]"
 )
 
 func main() {
@@ -66,6 +67,14 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return runOfflineJSON("calibrate", args[1:], stdin, stdout, stderr, handleCalibrate)
 	case "ab-compare":
 		return runOfflineJSON("ab-compare", args[1:], stdin, stdout, stderr, handleABCompare)
+	case "moe-route":
+		return runOfflineJSON("moe-route", args[1:], stdin, stdout, stderr, handleMoERoute)
+	case "kyle-scan":
+		return runOfflineJSON("kyle-scan", args[1:], stdin, stdout, stderr, handleKyleScan)
+	case "moe-parity":
+		return runOfflineJSON("moe-parity", args[1:], stdin, stdout, stderr, handleMoEParity)
+	case "moe-paper-replay":
+		return runOfflineJSON("moe-paper-replay", args[1:], stdin, stdout, stderr, handleMoEPaperReplay)
 	default:
 		printUsage(stderr)
 		return 2
@@ -371,6 +380,99 @@ func handleABCompare(raw []byte) (any, error) {
 		out["stressed_arms"] = stressed
 	}
 	return out, nil
+}
+
+type moeRouteInput struct {
+	Signals            []moe.CandidateSignal `json:"signals"`
+	InitialEquityMicro int64                 `json:"initial_equity_micro"`
+	Config             *moe.AllocationConfig `json:"config,omitempty"`
+}
+
+func handleMoERoute(raw []byte) (any, error) {
+	var in moeRouteInput
+	if err := decodeStrictJSON(raw, &in); err != nil {
+		return nil, err
+	}
+	cfg := moe.DefaultAllocationConfig()
+	if in.Config != nil {
+		cfg = *in.Config
+	}
+	return moe.SimulatePortfolio(in.Signals, in.InitialEquityMicro, cfg)
+}
+
+type kyleScanInput struct {
+	Assets         []moe.AssetFlowSnapshot `json:"assets"`
+	PrevWeightsPPM map[string]int64        `json:"prev_weights_ppm,omitempty"`
+	Config         *moe.KyleFlowConfig     `json:"config,omitempty"`
+}
+
+func handleKyleScan(raw []byte) (any, error) {
+	var in kyleScanInput
+	if err := decodeStrictJSON(raw, &in); err != nil {
+		return nil, err
+	}
+	cfg := moe.DefaultKyleFlowConfig()
+	if in.Config != nil {
+		cfg = *in.Config
+	}
+	return moe.ComputeKyleFlowWeights(in.Assets, in.PrevWeightsPPM, cfg)
+}
+
+type moeParityInput struct {
+	Sleeves                 []moe.RiskParitySleeve `json:"sleeves"`
+	PortfolioRealizedVolPPM int64                  `json:"portfolio_realized_vol_ppm"`
+	EquityMicro             int64                  `json:"equity_micro"`
+	PeakEquityMicro         int64                  `json:"peak_equity_micro"`
+	Config                  *moe.RiskParityConfig  `json:"config,omitempty"`
+}
+
+func handleMoEParity(raw []byte) (any, error) {
+	var in moeParityInput
+	if err := decodeStrictJSON(raw, &in); err != nil {
+		return nil, err
+	}
+	cfg := moe.DefaultPerpOnlyMoEConfig()
+	if in.Config != nil {
+		cfg = *in.Config
+	}
+	return moe.AllocateRiskParityMoE(in.Sleeves, in.PortfolioRealizedVolPPM, in.EquityMicro, in.PeakEquityMicro, cfg)
+}
+
+type moePaperReplayInput struct {
+	Config    *moe.PaperComparatorConfig `json:"config,omitempty"`
+	Snapshots []moe.MultiSymbolSnapshot  `json:"snapshots"`
+}
+
+func handleMoEPaperReplay(raw []byte) (any, error) {
+	var in moePaperReplayInput
+	if err := decodeStrictJSON(raw, &in); err != nil {
+		return nil, err
+	}
+	if len(in.Snapshots) == 0 {
+		return nil, errors.New("moe-paper-replay requires at least one snapshot")
+	}
+	cfg := moe.DefaultPaperComparatorConfig()
+	if in.Config != nil {
+		cfg = *in.Config
+	}
+	cfg.MaxStaleSeconds = 0 // offline deterministic replay
+	st, err := moe.NewPaperComparatorState(cfg)
+	if err != nil {
+		return nil, err
+	}
+	reports := make([]moe.PaperStepReport, 0, len(in.Snapshots))
+	for _, snap := range in.Snapshots {
+		rep, err := st.Step(snap, time.Time{})
+		if err != nil {
+			return nil, err
+		}
+		reports = append(reports, rep)
+	}
+	return map[string]any{
+		"exchange_writes": 0,
+		"steps":           reports,
+		"final_state":     st,
+	}, nil
 }
 
 func episodes(args []string, stdout io.Writer) error {

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"tetik/internal/guard"
+	"tetik/internal/moe"
 	"tetik/internal/radar"
 	"tetik/internal/runtime"
 	"tetik/internal/sim"
@@ -212,5 +213,32 @@ func TestLabCLIExp005Exp006Exp007CalibrateAndABCompare(t *testing.T) {
 	}
 	if err := json.Unmarshal([]byte(out), &abOut); err != nil || abOut.Arms[runtime.ArmMechanical].Filled != 1 || len(abOut.StressedArms) != 2 {
 		t.Fatalf("unexpected ab-compare output: %s err=%v", out, err)
+	}
+
+	// 6. moe-parity offline risk-parity allocator
+	code, out, errStr = runJSONCmd(t, "moe-parity", moeParityInput{
+		Sleeves: []moe.RiskParitySleeve{
+			{ID: "kyle_flow_mn", RealizedVolPPM: 180_000, BaseGrossPPM: 2_000_000},
+			{ID: "broad_trend", RealizedVolPPM: 220_000, BaseGrossPPM: 2_000_000},
+		},
+		PortfolioRealizedVolPPM: 150_000,
+		EquityMicro:             1_000_000_000,
+		PeakEquityMicro:         1_000_000_000,
+	})
+	if code != 0 {
+		t.Fatalf("moe-parity failed (%d): %s", code, errStr)
+	}
+	var mpOut moe.RiskParityAllocation
+	if err := json.Unmarshal([]byte(out), &mpOut); err != nil || !mpOut.Approved || mpOut.ExpectedGrossPPM > 2_500_000 {
+		t.Fatalf("unexpected moe-parity output: %s err=%v", out, err)
+	}
+
+	// 7. moe-paper-replay offline multi-symbol 3-arm paper comparator
+	code, _, errStr = runJSONCmd(t, "moe-paper-replay", moePaperReplayInput{})
+	if code == 0 {
+		t.Fatalf("expected empty moe-paper-replay snapshots to fail closed")
+	}
+	if !strings.Contains(errStr, "at least one snapshot") {
+		t.Fatalf("unexpected moe-paper-replay error: %s", errStr)
 	}
 }

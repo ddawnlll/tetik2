@@ -123,6 +123,8 @@ func Run(ctx context.Context, command string, args []string, out io.Writer) erro
 		return fmt.Errorf("%s: signed exchange mode is not enabled in the Go build", command)
 	case "shadow":
 		return runShadow(ctx, args, out)
+	case "moe-paper":
+		return runMoEPaper(ctx, args, out)
 	default:
 		return errors.New("unknown runtime mode")
 	}
