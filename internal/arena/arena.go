@@ -177,6 +177,7 @@ type ArmSummary struct {
 // Arena holds all independent $100 arms, the shared Expert Registry, optional
 // real LLM client, and persistent AI Memory store.
 type Arena struct {
+	Audit          map[string]BookAudit     `json:"book_audit"`
 	Config         Config                   `json:"config"`
 	ExchangeWrites int                      `json:"exchange_writes"` // ALWAYS 0
 	StepsCompleted int                      `json:"steps_completed"`
@@ -298,6 +299,9 @@ func (a *Arena) ValidateCheckpoint(cfg Config, ms int64) error {
 		if arm == nil || arm.ArmID != id || arm.TotalSteps != a.StepsCompleted || arm.Positions == nil || arm.ActivePositions != len(arm.Positions) || arm.DayOpenEquityUSD <= 0 || arm.StartUSD != cfg.StartUSD {
 			return fmt.Errorf("invalid arm %s", id)
 		}
+		if err := arm.reconcile(); err != nil {
+			return err
+		}
 		for sym, p := range arm.Positions {
 			if p.Symbol != sym || p.Qty == 0 || p.EntryPrice <= 0 || p.LastMarkPrice != a.LastPrices[sym] || arm.Stops[sym] <= 0 || (p.LastMarkPrice-arm.Stops[sym])*p.Qty <= 0 {
 				return fmt.Errorf("unprotected paper position %s", sym)
@@ -351,6 +355,13 @@ func (a *Arena) step(ctx context.Context, view experts.MarketView, highs, lows, 
 	regimeChanged := a.LastRegime != "" && a.LastRegime != view.BTCRegime
 	dateUTC := time.UnixMilli(view.AsOfMS).UTC().Format("2006-01-02")
 
+	before := map[string]ArmState{}
+	for id, arm := range a.Arms {
+		cp := *arm
+		cp.Positions = maps.Clone(arm.Positions)
+		cp.Stops = maps.Clone(arm.Stops)
+		before[id] = cp
+	}
 	// 2. Step each independent $100.00 arm identically!
 	for _, armID := range a.ArmOrder() {
 		arm := a.Arms[armID]
@@ -513,6 +524,14 @@ func (a *Arena) step(ctx context.Context, view experts.MarketView, highs, lows, 
 		})
 	}
 
+	a.Audit = map[string]BookAudit{}
+	for _, id := range a.ArmOrder() {
+		audit, err := a.Arms[id].audit(before[id], view.AsOfMS)
+		if err != nil {
+			return err
+		}
+		a.Audit[id] = audit
+	}
 	if a.Config.TopK > 0 {
 		for _, arm := range a.Arms {
 			if len(arm.EquityCurve) > 8760 {
@@ -777,7 +796,7 @@ func (a *Arena) rebalanceArm(arm *ArmState, view experts.MarketView, sigs map[st
 		curUSD := cur.Qty * px
 		wantUSD := tw * sizingEquity
 		diffUSD := wantUSD - curUSD
-		if math.Abs(diffUSD) < 1e-6 {
+		if tw != 0 && math.Abs(diffUSD) < 1e-6 {
 			continue
 		}
 		if tw != 0 && cur.Qty != 0 && math.Abs(curUSD) < tier.MaxSingleWeight*sizingEquity && math.Abs(diffUSD)/math.Max(arm.EquityUSD, 1.0) < 0.025 {

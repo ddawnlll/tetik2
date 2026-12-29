@@ -62,3 +62,23 @@ func TestWakeCooldownAndDeadline(t *testing.T) {
 		t.Fatal("missed stop")
 	}
 }
+
+func TestReconcileRejectsUnexplainedPositionAndCash(t *testing.T) {
+	a := New(DefaultConfig(), nil, nil)
+	arm := a.Arms[ArmAlgoOptSlow]
+	before := *arm
+	arm.Positions = map[string]moe.Micro100Position{"A": {Qty: 1, LastMarkPrice: 10}}
+	arm.Stops = map[string]float64{"A": 8}
+	if _, err := arm.audit(before, 1); err == nil {
+		t.Fatal("unexplained position")
+	}
+	arm.ExecutedOrders++
+	book, err := arm.audit(before, 1)
+	if err != nil || len(book.Changes) != 1 || book.Changes[0].ID != ArmAlgoOptSlow+"/1/A" {
+		t.Fatal(book, err)
+	}
+	arm.EquityUSD++
+	if err := arm.reconcile(); err == nil {
+		t.Fatal("unexplained equity")
+	}
+}
