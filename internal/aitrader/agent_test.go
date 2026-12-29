@@ -170,3 +170,38 @@ func TestPaperDecisionBoundsAndBilling(t *testing.T) {
 		t.Fatal("marginal billing")
 	}
 }
+
+func TestDecisionBudgetAllowsCorrectionAndCash(t *testing.T) {
+	t.Setenv("TEST_LLM_KEY", "local-test")
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req llm.Request
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Error(err)
+			return
+		}
+		n := calls.Add(1)
+		name, args := "get_market_overview", "{}"
+		if n > 1 {
+			var tool struct{ Function struct{ Name string } }
+			if len(req.Tools) != 1 || json.Unmarshal(req.Tools[0], &tool) != nil || tool.Function.Name != "commit_portfolio_decision" {
+				t.Error("expected decision-only tools")
+			}
+			name = "commit_portfolio_decision"
+			if n == 3 {
+				args = `{"expert_weights":{},"cash_pct":100,"target_gross":0,"thesis":"low signal","risk_plan":"stay flat"}`
+			}
+		}
+		tc := llm.ToolCall{ID: "call", Type: "function", Function: llm.FunctionCall{Name: name, Arguments: args}}
+		_ = json.NewEncoder(w).Encode(map[string]any{"model": req.Model, "usage": map[string]int{"prompt_tokens": 10, "completion_tokens": 10}, "choices": []any{map[string]any{"finish_reason": "tool_calls", "message": llm.Message{Role: "assistant", ToolCalls: []llm.ToolCall{tc}}}}})
+	}))
+	defer srv.Close()
+	client, err := llm.New(srv.URL, "TEST_LLM_KEY", time.Second, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := RunTurn(context.Background(), client, DefaultDeepSeekSpec(), TurnInput{Registry: experts.NewDefaultRegistry(), MaxTurns: 3})
+	if res.Decision.UsedFallback || res.Decision.CashPct != 100 || res.Decision.TargetGross != 0 || calls.Load() != 3 {
+		t.Fatal(res)
+	}
+}

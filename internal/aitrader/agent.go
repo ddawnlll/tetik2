@@ -254,10 +254,13 @@ func runWithSystemPrompt(ctx context.Context, client *llm.Client, spec ModelSpec
 	var committedDec Decision
 
 	for turn := 0; turn < maxTurns; turn++ {
-		if turn == maxTurns-2 && !committed {
+		// Reserve the final calls for a decision and one validation correction.
+		finalizing := turn >= maxTurns-2
+		if finalizing {
+			tools = tools[len(tools)-1:] // commit_portfolio_decision is defined last
 			msgs = append(msgs, llm.Message{
 				Role:    "user",
-				Content: "Budget notice: finalize your decision now by calling commit_portfolio_decision with your chosen expert_weights, cash_pct, optional direct_tilts, target_gross, thesis, and risk_plan.",
+				Content: "Only commit_portfolio_decision remains. Call it once now with expert_weights, cash_pct, target_gross, thesis and risk_plan. Use empty weights, cash_pct 100 and target_gross 0 when evidence is insufficient.",
 			})
 		}
 		turnCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
@@ -314,7 +317,13 @@ func runWithSystemPrompt(ctx context.Context, client *llm.Client, spec ModelSpec
 			break
 		}
 		for _, tc := range msg.ToolCalls {
-			outObj, terr := executeTraderTool(ctx, tc, in, &committed, &committedDec)
+			var outObj any
+			var terr error
+			if finalizing && tc.Function.Name != "commit_portfolio_decision" {
+				terr = errors.New("analysis budget exhausted")
+			} else {
+				outObj, terr = executeTraderTool(ctx, tc, in, &committed, &committedDec)
+			}
 			outBytes, _ := json.Marshal(outObj)
 			tr := ToolTrace{
 				Tool:   tc.Function.Name,
@@ -322,10 +331,12 @@ func runWithSystemPrompt(ctx context.Context, client *llm.Client, spec ModelSpec
 				Result: truncate(string(outBytes), 320),
 			}
 			if terr != nil {
-				switch tc.Function.Name {
-				case "record_reflection", "update_playbook", "propose_hypothesis", "recall_memory", "search_knowledge":
-					res.Error = "memory operation failed"
-					return res
+				if !finalizing {
+					switch tc.Function.Name {
+					case "record_reflection", "update_playbook", "propose_hypothesis", "recall_memory", "search_knowledge":
+						res.Error = "memory operation failed"
+						return res
+					}
 				}
 				tr.Error = terr.Error()
 				outBytes, _ = json.Marshal(map[string]any{"error": terr.Error()})
