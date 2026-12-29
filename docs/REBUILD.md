@@ -151,3 +151,7 @@ go run ./cmd/tetik ai-arena --start 2026-08-01 --end 2026-11-30 --step-hours 1 -
 ```
 
 The replay requires the local research archive. The live provider smoke included one DeepSeek and Muse council review on a separate three-day historical sample and one-hour public paper comparisons. Single-close results measure initial exposure and fees. No long-duration soak or production approval is implied.
+
+### Paper tool and protection contract checks
+
+[ADR 0020](adr/0020-paper-refusals.md) maps the 17 former unconditional failures to executable fixtures. CI runs all packages without the refusal exclusion. BTC shadow requires a fresh level-based preflight and validates pending IDs. Replay enforces reduce-only lifetimes and target fills. Execution reports a protection deadline miss separately from an unprotected fill. Review cause tags use an append-only companion table. No signed route was enabled.
