@@ -130,7 +130,7 @@ func TestEnsureProtectsAChangedPosition(t *testing.T) {
 			t.Fatalf("%s: %v", tc.name, err)
 		}
 		got := m.placed[0]
-		if !goodStop(tc.now, got) || got.Side != tc.side || got.Lots != tc.lots || tc.stop != 0 && got.Price != tc.stop {
+		if !goodStop(tc.now, 0, got) || got.Side != tc.side || got.Lots != tc.lots || tc.stop != 0 && got.Price != tc.stop {
 			t.Fatalf("%s: %+v", tc.name, got)
 		}
 		if tc.side == 1 && len(m.placed) != 1 {

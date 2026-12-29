@@ -39,7 +39,10 @@ func (s State) IsTerminal() bool {
 	return s == StateClosed || s == StateExpired || s == StateRejected
 }
 
-// Axes are the five candidate scores, each 0..100.
+// Axes are the five heuristic candidate score axes, each 0..100.
+// NOTE: Probability is a heuristic feature-point sum, NOT a calibrated win
+// probability. Calibrated probabilities come from radar.CalibrateEmpirical or
+// radar.LogisticCalibrator on historical out-of-sample outcomes.
 type Axes struct {
 	Probability   int64 `json:"probability"`
 	Direction     int64 `json:"direction"`
@@ -55,17 +58,21 @@ func (a Axes) Total() int64 {
 }
 
 // Candidate is one scored symbol.
+// ScoreKind and Calibrated make explicit that Axes.Probability is a heuristic
+// point total unless replaced/augmented by an empirical calibration estimate.
 type Candidate struct {
-	Symbol   string   `json:"symbol"`
-	AtMS     int64    `json:"at_ms"`
-	Side     Side     `json:"side"`
-	Kind     Kind     `json:"kind"`
-	Phase    Phase    `json:"phase"`
-	Axes     Axes     `json:"axes"`
-	Total    int64    `json:"total"`
-	State    State    `json:"state"`
-	Reason   string   `json:"reason"`
-	Snapshot Snapshot `json:"snapshot"`
+	Symbol     string   `json:"symbol"`
+	AtMS       int64    `json:"at_ms"`
+	Side       Side     `json:"side"`
+	Kind       Kind     `json:"kind"`
+	Phase      Phase    `json:"phase"`
+	Axes       Axes     `json:"axes"`
+	Total      int64    `json:"total"`
+	ScoreKind  string   `json:"score_kind,omitempty"`
+	Calibrated bool     `json:"calibrated"`
+	State      State    `json:"state"`
+	Reason     string   `json:"reason"`
+	Snapshot   Snapshot `json:"snapshot"`
 }
 
 // Evaluate scores one snapshot. It returns nil when no side is defensible.
@@ -88,16 +95,18 @@ func Evaluate(snapshot *Snapshot) *Candidate {
 		side, kind, total, axes.Probability, axes.Direction, axes.Entry, axes.Executability, axes.Trap,
 		snapshot.VolRatioPPM/10_000, snapshot.Rel4hPPM/100, snapshot.ATRPPM/100)
 	return &Candidate{
-		Symbol:   snapshot.Symbol,
-		AtMS:     snapshot.AtMS,
-		Side:     side,
-		Kind:     kind,
-		Phase:    phase,
-		Axes:     axes,
-		Total:    total,
-		State:    state,
-		Reason:   reason,
-		Snapshot: *snapshot,
+		Symbol:     snapshot.Symbol,
+		AtMS:       snapshot.AtMS,
+		Side:       side,
+		Kind:       kind,
+		Phase:      phase,
+		Axes:       axes,
+		Total:      total,
+		ScoreKind:  "heuristic_points",
+		Calibrated: false,
+		State:      state,
+		Reason:     reason,
+		Snapshot:   *snapshot,
 	}
 }
 

@@ -4,20 +4,26 @@ import (
 	"context"
 	"strings"
 
+	"tetik/internal/guard"
 	"tetik/internal/learning"
 )
 
 const recallTokenBudget = 600
 
-// recallBlock renders confirmed lessons for the Trader prompt, newest first. It
-// never changes admission, sizing or guard state. The evidence counters are left
-// out, because they must not influence the Trader. The block is a complete
+// recallBlock renders confirmed lessons compatible with the BTCUSDT Trader
+// prompt, newest first. Altcoin-only lessons (such as btc_aligned) are excluded.
+// It never changes admission, sizing or guard state. The evidence counters are
+// left out, because they must not influence the Trader. The block is a complete
 // prefix of the list, so no lesson is cut in the middle.
 func (s *shadow) recallBlock(ctx context.Context) string {
 	if s.db == nil {
 		return ""
 	}
-	lessons, err := learning.Recallable(ctx, s.db, "", 100)
+	var nowMS int64
+	if s.now != nil {
+		nowMS = s.now().UnixMilli()
+	}
+	lessons, err := learning.RecallableForUniverse(ctx, s.db, "", guard.Symbol, nowMS, 100)
 	if err != nil {
 		return ""
 	}

@@ -25,8 +25,19 @@ vision = false                               # verified by the vision exam, card
 tools = true
 json_schema = true
 
+[models."muse-ember-1.1"]
+provider = "opencode-go"
+context_window = 1_000_000
+compact_at = 300_000
+compact_to = 90_000
+vision = false
+tools = true
+json_schema = true
+price_per_mtok = { input = 0.075, output = 0.30, cache_read = 0.003, peak_multiplier = 1.0 }
+
 [roles]
-trader     = { model = "deepseek-v4.1-flash", effort = "auto", sticky_session = true }
+trader      = { model = "deepseek-v4.1-flash", effort = "auto", sticky_session = true }
+trader_muse = { model = "muse-ember-1.1", effort = "max", sticky_session = true }
 structure  = { model = "deepseek-v4.1-flash" }
 setup      = { model = "deepseek-v4.1-flash" }
 flow       = { model = "deepseek-v4.1-flash" }

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"tetik/internal/config"
@@ -21,36 +22,46 @@ import (
 )
 
 type shadow struct {
-	db                                          *ledger.DB
-	paper                                       *paper
-	gate                                        *guard.Gate
-	started                                     time.Time
-	brakeBaseline                               int64
-	brakeReady                                  bool
-	now                                         func() time.Time
-	client                                      *llm.Client
-	model, trader, root, checkpoint, statusPath string
-	feed                                        publicFeed
-	wakes, calls, failures, klines, gaps        uint64
-	decision                                    map[string]any
-	thread                                      []llm.Message
-	halted                                      bool
-	paperActions                                bool
-	preflight                                   guard.Preflight
-	fees                                        guard.FeeSchedule
-	dossierCache                                map[string][]candle
-	dossier                                     *signals.Dossier
-	dossierVersion                              uint64
-	modelDisabled                               bool
-	resilience                                  config.Resilience
-	wakeOn                                      []string                             // candle closes that wake the model
-	due                                         string                               // wake reason not yet delivered
-	seen                                        paper                                // state at the last wake decision
-	delivered                                   string                               // reason of the last wake
-	frameRetries                                int                                  // delays of the waiting wake
-	wait                                        func(context.Context, time.Duration) // nil: real time
-	feedFailures, modelFailures                 int                                  // consecutive
-	feedRetryAt, modelRetryAt                   time.Time                            // zero: no backoff
+	mu                                   sync.Mutex
+	db                                   *ledger.DB
+	paper                                *paper
+	gate                                 *guard.Gate
+	started                              time.Time
+	brakeBaseline                        int64
+	brakeReady                           bool
+	now                                  func() time.Time
+	client                               *llm.Client
+	model, role, reasoningEffort         string
+	candidateMode                        bool
+	responseFormat                       json.RawMessage
+	trader, root, checkpoint, statusPath string
+	feed                                 publicFeed
+	wakes, calls, failures, klines, gaps uint64
+	decision                             map[string]any
+	thread                               []llm.Message
+	halted                               bool
+	paperActions                         bool
+	preflight                            guard.Preflight
+	fees                                 guard.FeeSchedule
+	prices                               llm.Prices
+	pendingTTL                           time.Duration
+	dossierCache                         map[string][]candle
+	dossier                              *signals.Dossier
+	dossierVersion                       uint64
+	modelDisabled                        bool
+	resilience                           config.Resilience
+	wakeOn                               []string                             // candle closes that wake the model
+	due                                  string                               // wake reason not yet delivered
+	seen                                 paper                                // state at the last wake decision
+	delivered                            string                               // reason of the last wake
+	frameRetries                         int                                  // delays of the waiting wake
+	wait                                 func(context.Context, time.Duration) // nil: real time
+	feedFailures, modelFailures          int                                  // consecutive
+	feedRetryAt, modelRetryAt            time.Time                            // zero: no backoff
+	asyncWake                            bool                                 // run LLM wakes off the 5s candle protection loop
+	wakeInFlight                         bool
+	wakeErr                              error
+	wakeWG                               sync.WaitGroup
 }
 
 func (s *shadow) status(ctx context.Context) map[string]any {
@@ -76,7 +87,7 @@ func (s *shadow) status(ctx context.Context) map[string]any {
 	now := s.now()
 	return map[string]any{"mode": "shadow", "symbol": "BTCUSDT", "started_ms": s.started.UnixMilli(), "updated_ms": now.UnixMilli(), "state_version": s.paper.Version, "pending": s.paper.Pending,
 		"feed":     map[string]any{"last_kline_ms": s.paper.LastCandle, "stale": s.paper.LastCandle == 0 || now.UnixMilli()-s.paper.LastCandle > 120_000, "gaps": s.gaps},
-		"account":  map[string]any{"wallet_micro_usdt": s.paper.Wallet, "equity_micro_usdt": eq, "realized_pnl_micro_usdt": s.paper.Realized, "fees_paid_micro_usdt": s.paper.Fees, "funding_micro_usdt": nil},
+		"account":  map[string]any{"wallet_micro_usdt": s.paper.Wallet, "equity_micro_usdt": eq, "realized_pnl_micro_usdt": s.paper.Realized, "fees_paid_micro_usdt": s.paper.Fees, "funding_micro_usdt": s.paper.Funding},
 		"position": p, "last_decision": s.decision,
 		"guard":    map[string]any{"halted": s.halted, "entries_enabled": s.paperActions && !s.halted, "denials": nil, "last_denial": nil},
 		"counters": map[string]any{"wakes": s.wakes, "tool_calls": 0, "llm_calls": s.calls, "llm_errors": s.failures, "model_disabled": s.modelDisabled, "feed_failures": s.feedFailures, "model_failures": s.modelFailures, "model_retry_at_ms": retryAt, "entry_attempts": 0, "entries_denied": nil},
@@ -140,28 +151,163 @@ func wakeRank(reason string) int {
 }
 
 // maxFrameRetries bounds the minutes a wake waits for missing candles.
-const maxFrameRetries = 3
+const (
+	maxFrameRetries    = 3
+	fundingIntervalMS  = int64(8 * time.Hour / time.Millisecond)
+	fundingFetchWindow = int64(48 * time.Hour / time.Millisecond)
+)
+
+func candidateAllowedFields(d signals.Dossier, obs map[string]any) (map[string]bool, []string) {
+	allowed := map[string]bool{
+		"candles_1m":    true,
+		"indicators_1m": true,
+	}
+	for id := range d.Levels {
+		allowed[id] = true
+	}
+	if len(d.Timeframes) > 0 {
+		allowed["timeframes"] = true
+	}
+	if d.ATR15Ticks != nil {
+		allowed["atr15_ticks"] = true
+	}
+	if d.Regime != nil {
+		allowed["regime"] = true
+	}
+	if d.Structure != nil {
+		allowed["structure"] = true
+	}
+	if d.Structure1H != nil {
+		allowed["market_structure_1h"] = true
+	}
+	if d.Structure4H != nil {
+		allowed["market_structure_4h"] = true
+	}
+	if d.Profile != nil {
+		allowed["volume_profile"] = true
+	}
+	if d.Flow != nil {
+		allowed["order_flow"] = true
+	}
+	if d.OrderBook != nil {
+		allowed["order_book"] = true
+		allowed["spread_bps"] = true
+		if d.OrderBook.HasDepth {
+			allowed["book_imbalance_ppm"] = true
+		}
+	}
+	if d.Funding != nil {
+		allowed["settled_funding"] = true
+	}
+	if d.Interest != nil {
+		allowed["open_interest"] = true
+	}
+	if _, ok := obs["quote"]; ok {
+		allowed["quote"] = true
+	}
+	list := make([]string, 0, len(allowed))
+	for k := range allowed {
+		list = append(list, k)
+	}
+	slices.Sort(list)
+	return allowed, list
+}
+
+func normalizedEffort(effort string) string {
+	switch strings.ToLower(strings.TrimSpace(effort)) {
+	case "low", "medium", "high", "max":
+		return strings.ToLower(strings.TrimSpace(effort))
+	default:
+		return ""
+	}
+}
+
+func isMutatingPaperTool(name string) bool {
+	switch name {
+	case "place_order", "reduce", "close", "cancel_order", "set_stop", "set_target":
+		return true
+	default:
+		return false
+	}
+}
+
+func (s *shadow) effectiveSystemPrompt(ctx context.Context) string {
+	prompt := s.trader
+	if s.paperActions || s.candidateMode {
+		if recall := s.recallBlock(ctx); recall != "" {
+			prompt += "\n\n" + recall
+		}
+	}
+	return prompt
+}
 
 // wake calls the model with the current observation. It leaves s.due set when
-// the model did not get to decide.
+// the model did not get to decide. When asyncWake is enabled, s.mu is held
+// around state reads/writes and released during network I/O so 1m candle
+// protection and daily breaker polling are never delayed by a slow LLM reply.
 func (s *shadow) wake(ctx context.Context, rows []candle) error {
+	lock := func() {
+		if s.asyncWake {
+			s.mu.Lock()
+		}
+	}
+	unlock := func() {
+		if s.asyncWake {
+			s.mu.Unlock()
+		}
+	}
+
 	dossier, complete := s.marketDossier(ctx, rows)
+	var bq bookQuote
+	var haveQuote bool
+	if s.paperActions || s.candidateMode {
+		if q, err := s.feed.bookQuote(ctx); err == nil {
+			bq = q
+			haveQuote = true
+			dossier.AddOrderBook(q.Book)
+		}
+	}
+	lock()
 	if !complete && s.frameRetries < maxFrameRetries {
 		s.frameRetries++ // the next call may be an hour away, so try again first
+		unlock()
 		return nil
 	}
 	reason := s.due
 	s.due, s.delivered, s.frameRetries = "", reason, 0
 	s.wakes++
+	wakeID := s.wakes
 	now := s.now()
 	latest := rows[len(rows)-1]
-	s.dossier, s.dossierVersion = &dossier, s.paper.Version
-	observation := map[string]any{"wake_reason": reason, "observe_only": !s.paperActions, "symbol": "BTCUSDT", "state": s.status(ctx), "candles_1m": rows, "indicators_1m": observationIndicators(rows), "dossier": dossier}
-	if s.paperActions {
-		if q, err := s.feed.quote(ctx); err == nil {
-			observation["quote"] = q
+	dossier.SetProvenance(now.UnixMilli(), "binance_futures_public")
+	if s.paperActions && dossier.Funding != nil && s.paper.Position != nil && dossier.Funding.At > s.paper.LastFundingMS {
+		next := *s.paper
+		if err := next.applyFunding(dossier.Funding.At, dossier.Funding.RateE8); err == nil && next.LastFundingMS != s.paper.LastFundingMS {
+			next.Version++
+			if err := s.commitPaper(next); err != nil {
+				unlock()
+				return err
+			}
 		}
 	}
+	s.dossier, s.dossierVersion = &dossier, s.paper.Version
+	observation := map[string]any{"wake_id": wakeID, "wake_reason": reason, "observe_only": !s.paperActions, "symbol": "BTCUSDT", "state": s.status(ctx), "candles_1m": rows, "indicators_1m": observationIndicators(rows), "dossier": dossier}
+	if haveQuote {
+		observation["quote"] = bq.Market
+	}
+	candidateID := fmt.Sprintf("BTCUSDT-%d-%d", wakeID, latest.At)
+	var allowedFields map[string]bool
+	if s.candidateMode {
+		var fieldList []string
+		allowedFields, fieldList = candidateAllowedFields(dossier, observation)
+		observation["candidate_id"] = candidateID
+		observation["allowed_evidence_field_ids"] = fieldList
+	}
+	paperActions := s.paperActions
+	candidateMode := s.candidateMode
+	responseFormat := s.responseFormat
+	unlock()
+
 	blob, err := json.Marshal(observation)
 	if err != nil {
 		return err
@@ -169,35 +315,48 @@ func (s *shadow) wake(ctx context.Context, rows []candle) error {
 	if _, err = s.db.AppendEvent(ctx, latest.At, "shadow_observation", blob); err != nil {
 		return err
 	}
+
+	lock()
 	if s.modelDisabled {
+		unlock()
 		return nil
 	}
 	level, err := llm.DefaultBudget().Level(ctx, s.db.SQL(), now)
 	if err != nil {
+		unlock()
 		return err
 	}
 	if level == llm.BudgetMin || level == llm.BudgetExhausted || level == llm.BudgetSlow && wakeRank(reason) == 1 {
+		unlock()
 		return nil
 	}
+	// Refresh recalled lessons on EVERY wake so revoked lessons are immediately
+	// removed from an open session's context.
+	sysPrompt := s.effectiveSystemPrompt(ctx)
 	if len(s.thread) == 0 {
-		prompt := s.trader
-		if s.paperActions {
-			if recall := s.recallBlock(ctx); recall != "" {
-				prompt += "\n\n" + recall
-			}
-		}
-		s.thread = []llm.Message{{Role: "system", Content: prompt}}
+		s.thread = []llm.Message{{Role: "system", Content: sysPrompt}}
+	} else {
+		s.thread[0].Content = sysPrompt
 	}
 	// Keep observations bounded until reference-compatible compaction is available.
 	if len(s.thread) > 61 {
 		s.thread = append(s.thread[:1], s.thread[len(s.thread)-40:]...)
 	}
-	requestMessages := append(s.thread, llm.Message{Role: "user", Content: string(blob)})
+	requestMessages := append(slices.Clone(s.thread), llm.Message{Role: "user", Content: string(blob)})
 	var tools []json.RawMessage
-	if s.paperActions {
+	if s.paperActions && !candidateMode {
 		tools = paperTools()
 	}
-	for turn := 0; turn < 4; turn++ {
+	modelName := s.model
+	effort := normalizedEffort(s.reasoningEffort)
+	unlock()
+
+	mutatedThisWake := false
+	maxTurns := 4
+	if candidateMode {
+		maxTurns = 1
+	}
+	for turn := 0; turn < maxTurns; turn++ {
 		if turn > 0 {
 			level, err := llm.DefaultBudget().Level(ctx, s.db.SQL(), s.now())
 			if err != nil {
@@ -207,31 +366,98 @@ func (s *shadow) wake(ctx context.Context, rows []candle) error {
 				return nil
 			}
 		}
+		lock()
 		s.calls++
-		reply, err := s.client.Complete(ctx, llm.Request{Model: s.model, Messages: requestMessages, MaxTokens: 1200, Tools: tools})
+		unlock()
+
+		req := llm.Request{
+			Model:           modelName,
+			Messages:        requestMessages,
+			MaxTokens:       1200,
+			Tools:           tools,
+			ReasoningEffort: effort,
+		}
+		if candidateMode && len(responseFormat) > 0 {
+			req.ResponseFormat = responseFormat
+		}
+		reply, err := s.client.Complete(ctx, req)
 		unusable := errors.Is(err, llm.ErrUnusableReply)
 		if err != nil && !unusable {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			return s.delayModel(ctx, "provider_failure", reason)
+			lock()
+			err := s.delayModel(ctx, "provider_failure", reason)
+			unlock()
+			return err
 		}
 		if reply.Model == "" {
-			reply.Model = s.model
+			reply.Model = modelName
+		} else if reply.Model != modelName {
+			drift, _ := json.Marshal(map[string]any{"wake_id": wakeID, "requested_model": modelName, "returned_model": reply.Model})
+			_, _ = s.db.AppendEvent(ctx, s.now().UnixMilli(), "shadow_model_drift", drift)
 		}
-		// A billed reply is measured even when it cannot be used.
-		if reason, err := s.recordUsage(ctx, now, reply); err != nil {
+		// A billed reply is measured even when it cannot be used. Hash the actual
+		// system prompt (including recalled lessons), not just the static base file.
+		if disableReason, err := s.recordUsage(ctx, now, reply, sysPrompt); err != nil {
 			return err
-		} else if reason != "" {
-			return s.disableModel(ctx, reason)
+		} else if disableReason != "" {
+			lock()
+			err := s.disableModel(ctx, disableReason)
+			unlock()
+			return err
 		}
 		if unusable {
-			return s.delayModel(ctx, "unusable_reply", reason)
+			lock()
+			err := s.delayModel(ctx, "unusable_reply", reason)
+			unlock()
+			return err
 		}
-		m := reply.Choices[0].Message
+		choice := reply.Choices[0]
+		m := choice.Message
+		if candidateMode {
+			if len(m.ToolCalls) != 0 {
+				lock()
+				err := s.disableModel(ctx, "unexpected_tool_in_candidate_mode")
+				unlock()
+				return err
+			}
+			if choice.FinishReason == "length" {
+				rej, _ := json.Marshal(map[string]any{"wake_id": wakeID, "candidate_id": candidateID, "reason": "truncated_reply"})
+				_, _ = s.db.AppendEvent(ctx, s.now().UnixMilli(), "shadow_candidate_rejected", rej)
+				lock()
+				s.decision = map[string]any{"wake_id": wakeID, "at_ms": s.now().UnixMilli(), "candidate_id": candidateID, "requested_model": modelName, "model": reply.Model, "valid": false, "error": "truncated_reply"}
+				err := s.delayModel(ctx, "truncated_reply", reason)
+				unlock()
+				return err
+			}
+			parsed, valErr := ValidateCandidateDecision([]byte(m.Content), candidateID, allowedFields, s.now().UnixMilli())
+			if valErr != nil {
+				rej, _ := json.Marshal(map[string]any{"wake_id": wakeID, "candidate_id": candidateID, "reason": valErr.Error()})
+				_, _ = s.db.AppendEvent(ctx, s.now().UnixMilli(), "shadow_candidate_rejected", rej)
+				lock()
+				s.decision = map[string]any{"wake_id": wakeID, "at_ms": s.now().UnixMilli(), "candidate_id": candidateID, "requested_model": modelName, "model": reply.Model, "valid": false, "error": valErr.Error()}
+				err := s.delayModel(ctx, "invalid_candidate_decision", reason)
+				unlock()
+				return err
+			}
+			ev, _ := json.Marshal(map[string]any{"wake_id": wakeID, "candidate_id": candidateID, "model": reply.Model, "decision": parsed})
+			if _, err := s.db.AppendEvent(ctx, s.now().UnixMilli(), "shadow_candidate_decision", ev); err != nil {
+				return err
+			}
+			lock()
+			s.decision = map[string]any{"wake_id": wakeID, "at_ms": s.now().UnixMilli(), "candidate_id": candidateID, "requested_model": modelName, "model": reply.Model, "valid": true, "decision": parsed}
+			s.thread = append(s.thread, llm.Message{Role: "user", Content: string(blob)}, m)
+			s.modelFailures, s.modelRetryAt = 0, time.Time{}
+			unlock()
+			return nil
+		}
 		if len(m.ToolCalls) != 0 {
-			if !s.paperActions {
-				return s.disableModel(ctx, "unexpected_tool_batch")
+			if !paperActions {
+				lock()
+				err := s.disableModel(ctx, "unexpected_tool_batch")
+				unlock()
+				return err
 			}
 			if len(m.ToolCalls) > 1 {
 				requestMessages = append(requestMessages, m)
@@ -244,12 +470,23 @@ func (s *shadow) wake(ctx context.Context, rows []candle) error {
 			if call.ID == "" {
 				return errors.New("paper tool call id missing")
 			}
-			result, err := s.paperTool(ctx, call)
-			if err != nil {
-				if errors.Is(err, errPaperPersistence) {
-					return err
+			var result any
+			var toolErr error
+			if isMutatingPaperTool(call.Function.Name) && mutatedThisWake {
+				toolErr = errors.New("one mutating action per wake")
+			} else {
+				lock()
+				result, toolErr = s.paperTool(ctx, call)
+				unlock()
+				if toolErr == nil && isMutatingPaperTool(call.Function.Name) {
+					mutatedThisWake = true
 				}
-				result = map[string]string{"error": err.Error()}
+			}
+			if toolErr != nil {
+				if errors.Is(toolErr, errPaperPersistence) {
+					return toolErr
+				}
+				result = map[string]string{"error": toolErr.Error()}
 			}
 			encoded, err := json.Marshal(result)
 			if err != nil {
@@ -263,21 +500,28 @@ func (s *shadow) wake(ctx context.Context, rows []candle) error {
 		if truncated {
 			text = text[:4000]
 		}
-		s.decision = map[string]any{"at_ms": s.now().UnixMilli(), "model": reply.Model, "text": string(text), "truncated": truncated}
+		lock()
+		s.decision = map[string]any{"wake_id": wakeID, "at_ms": s.now().UnixMilli(), "requested_model": modelName, "model": reply.Model, "text": string(text), "truncated": truncated}
 		// Save only complete user/assistant pairs between wakes. Provider tool IDs
 		// are local to one invocation and cannot be replayed after restart.
 		s.thread = append(s.thread, llm.Message{Role: "user", Content: string(blob)}, m)
 		s.modelFailures, s.modelRetryAt = 0, time.Time{}
+		unlock()
 		return nil
 	}
+	lock()
 	s.modelFailures, s.modelRetryAt = 0, time.Time{}
+	unlock()
 	return nil
 }
 
 // recordUsage stores the cost of one billed reply. A non-empty reason means the
 // cost cannot be measured.
-func (s *shadow) recordUsage(ctx context.Context, now time.Time, reply llm.Reply) (string, error) {
-	prices := llm.Prices{Input: 150_000, Cache: 3_000, Output: 600_000, PeakMultiplier: 2}
+func (s *shadow) recordUsage(ctx context.Context, now time.Time, reply llm.Reply, effectivePrompt string) (string, error) {
+	prices := s.prices
+	if prices.Input == 0 && prices.Output == 0 {
+		prices = llm.Prices{Input: 150_000, Cache: 3_000, Output: 600_000, PeakMultiplier: 2}
+	}
 	hour := now.UTC().Hour()
 	weekday := now.UTC().Weekday()
 	peak := weekday >= time.Monday && weekday <= time.Friday && (hour >= 1 && hour < 4 || hour >= 6 && hour < 10)
@@ -298,7 +542,11 @@ func (s *shadow) recordUsage(ctx context.Context, now time.Time, reply llm.Reply
 	if _, err = tx.ExecContext(ctx, `INSERT INTO budget(ts_ms,provider,model,cost_micro_usd) VALUES (?,?,?,?)`, now.UnixMilli(), "opencode-go", reply.Model, cost); err != nil {
 		return "", err
 	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO llm_steps(role,model,provider,prompt_sha,input_tokens,cache_hit_tokens,output_tokens,cost_micro_usd,latency_ms) VALUES (?,?,?,?,?,?,?,?,?)`, "trader", reply.Model, "opencode-go", fmt.Sprintf("%x", sha256.Sum256([]byte(s.trader))), used.Input, cached, used.Output, cost, reply.Latency.Milliseconds()); err != nil {
+	roleName := s.role
+	if roleName == "" {
+		roleName = "trader"
+	}
+	if _, err = tx.ExecContext(ctx, `INSERT INTO llm_steps(role,model,provider,prompt_sha,input_tokens,cache_hit_tokens,output_tokens,cost_micro_usd,latency_ms) VALUES (?,?,?,?,?,?,?,?,?)`, roleName, reply.Model, "opencode-go", fmt.Sprintf("%x", sha256.Sum256([]byte(effectivePrompt))), used.Input, cached, used.Output, cost, reply.Latency.Milliseconds()); err != nil {
 		return "", err
 	}
 	return "", tx.Commit()
@@ -349,7 +597,7 @@ func (s *shadow) cancelPaperPending() error {
 	if next.Version == ^uint64(0) {
 		return errors.New("paper state version exhausted")
 	}
-	next.Pending, next.PendingAfter = nil, 0
+	next.Pending, next.PendingAfter, next.PendingExpireMS, next.PendingWakeID = nil, 0, 0, 0
 	next.Version++
 	return s.commitPaper(next)
 }
@@ -360,14 +608,25 @@ func (s *shadow) marketDossier(ctx context.Context, rows []candle) (signals.Doss
 	convert := func(rows []candle) []signals.Candle {
 		out := make([]signals.Candle, 0, len(rows))
 		for _, c := range rows {
-			out = append(out, signals.Candle{CloseMS: c.At, Open: c.Open, High: c.High, Low: c.Low, Close: c.Close, Volume: c.Volume, Closed: true})
+			out = append(out, signals.Candle{
+				CloseMS:        c.At,
+				Open:           c.Open,
+				High:           c.High,
+				Low:            c.Low,
+				Close:          c.Close,
+				Volume:         c.Volume,
+				TakerBuyVolume: c.TakerBuyVolume,
+				HasTakerBuy:    c.HasTakerBuy,
+				Closed:         true,
+			})
 		}
 		return out
 	}
 	asOf := rows[len(rows)-1].At
 	series := map[string][]signals.Candle{"1m": convert(rows)}
-	// Observation-only mode retains its original one-query public market feed.
-	if s.paperActions {
+	// Observation-only mode retains its original one-query public market feed;
+	// paper-tools and candidate-evaluation modes fetch the full multi-timeframe dossier.
+	if s.paperActions || s.candidateMode {
 		if s.dossierCache == nil {
 			s.dossierCache = make(map[string][]candle)
 		}
@@ -391,7 +650,7 @@ func (s *shadow) marketDossier(ctx context.Context, rows []candle) (signals.Doss
 	d := signals.BuildDossier(asOf, series)
 	var funding *signals.Funding
 	var interest *signals.Interest
-	if s.paperActions {
+	if s.paperActions || s.candidateMode {
 		limited, cancel := context.WithTimeout(ctx, time.Second)
 		defer cancel()
 		funding, interest = s.feed.derivatives(limited, asOf)
@@ -428,13 +687,32 @@ func observationIndicators(rows []candle) map[string]float64 {
 }
 
 func (s *shadow) poll(ctx context.Context) error {
+	lock := func() {
+		if s.asyncWake {
+			s.mu.Lock()
+		}
+	}
+	unlock := func() {
+		if s.asyncWake {
+			s.mu.Unlock()
+		}
+	}
+	lock()
+	if s.wakeErr != nil {
+		err := s.wakeErr
+		s.wakeErr = nil
+		unlock()
+		return err
+	}
 	if s.paperActions {
 		wasHalted := s.halted
 		if err := s.ownerBrake(ctx); err != nil {
+			unlock()
 			return err
 		}
 		if s.halted != wasHalted {
 			if err := s.persist(ctx); err != nil {
+				unlock()
 				return err
 			}
 		}
@@ -442,6 +720,7 @@ func (s *shadow) poll(ctx context.Context) error {
 	// The backoff covers only the feed request: the owner brake above and the
 	// status file keep the normal rhythm.
 	if s.now().Before(s.feedRetryAt) {
+		unlock()
 		return nil
 	}
 	start := s.paper.LastCandle
@@ -450,11 +729,15 @@ func (s *shadow) poll(ctx context.Context) error {
 		missing := (s.now().UnixMilli() - start) / 60_000
 		if missing > int64(s.resilience.MaxBackfillCandles) {
 			s.gaps++
+			unlock()
 			return fmt.Errorf("public feed gap of %d minutes exceeds the backfill limit", missing)
 		}
 		limit = max(limit, int(missing)+2) // the open candle and one that may close meanwhile
 	}
-	rows, err := s.feed.lastKlines(ctx, "1m", s.now(), limit)
+	nowSnapshot := s.now()
+	unlock()
+
+	rows, err := s.feed.lastKlines(ctx, "1m", nowSnapshot, limit)
 	if err != nil {
 		return err
 	}
@@ -462,13 +745,42 @@ func (s *shadow) poll(ctx context.Context) error {
 	if s.now().UnixMilli()-latest.At > 120_000 {
 		return feedError{errors.New("stale public feed")}
 	}
+
+	lock()
 	s.feedFailures, s.feedRetryAt = 0, time.Time{}
 	if latest.At <= start {
+		unlock()
 		return nil
 	}
 	if start > 0 && rows[0].At-start > 60_000 {
 		s.gaps++
+		unlock()
 		return fmt.Errorf("public feed gap: %d minutes missing from the reply", (rows[0].At-start)/60_000-1)
+	}
+	// If an open (or fillable pending) paper position crosses an 8h UTC funding
+	// settlement boundary (00:00, 08:00, 16:00 UTC), fetch settled funding with
+	// s.mu released BEFORE applying exits on candles at or after the boundary.
+	var fundingEvents []signals.Funding
+	if s.paperActions && (s.paper.Position != nil || s.paper.Pending != nil) {
+		anchor := s.paper.LastFundingMS
+		if s.paper.Position != nil && s.paper.Position.OpenedAt > anchor {
+			anchor = s.paper.Position.OpenedAt
+		}
+		if anchor == 0 {
+			if start > 0 {
+				anchor = start
+			} else if latest.At > 60_000 {
+				anchor = latest.At - 60_000
+			}
+		}
+		if latest.At > anchor && latest.At/fundingIntervalMS > anchor/fundingIntervalMS {
+			fetchStart := max(anchor, latest.At-fundingFetchWindow)
+			unlock()
+			limited, cancel := context.WithTimeout(ctx, time.Second)
+			fundingEvents = s.feed.fundingRates(limited, fetchStart, latest.At)
+			cancel()
+			lock()
+		}
 	}
 	for _, c := range rows {
 		if c.At <= start || start == 0 && c.At != latest.At {
@@ -476,25 +788,30 @@ func (s *shadow) poll(ctx context.Context) error {
 		}
 		if s.paper.LastCandle > 0 && c.At-s.paper.LastCandle != 60_000 {
 			s.gaps++
+			unlock()
 			return errors.New("public feed gap")
 		}
 		if s.paperActions {
 			if err := s.ownerBrake(ctx); err != nil {
+				unlock()
 				return err
 			}
 			if s.paper.Version == ^uint64(0) {
+				unlock()
 				return errors.New("paper state version exhausted")
 			}
 			// Backfill is for protecting existing positions, not adding new
 			// exposure after downtime or under yesterday's guard decision.
-			if s.paper.Pending != nil && (c.At != latest.At || c.At/86_400_000 != s.paper.PendingAfter/86_400_000) {
+			if s.paper.Pending != nil && (c.At != latest.At || c.At/86_400_000 != s.paper.PendingAfter/86_400_000 || s.paper.PendingExpireMS > 0 && c.At >= s.paper.PendingExpireMS) {
 				next := *s.paper
-				next.Pending, next.PendingAfter = nil, 0
+				next.Pending, next.PendingAfter, next.PendingExpireMS, next.PendingWakeID = nil, 0, 0, 0
 				next.Version++
 				if err := s.commitPaper(next); err != nil {
+					unlock()
 					return err
 				}
 				if s.paper.Version == ^uint64(0) {
+					unlock()
 					return errors.New("paper state version exhausted")
 				}
 			}
@@ -502,9 +819,11 @@ func (s *shadow) poll(ctx context.Context) error {
 				limit, err := s.db.PaperMaxLots(ctx, s.now().UnixMilli())
 				if err != nil || limit != 0 && s.paper.Pending.Lots > limit {
 					if e := s.cancelPaperPending(); e != nil {
+						unlock()
 						return errors.Join(err, e)
 					}
 					if err != nil {
+						unlock()
 						return err
 					}
 				}
@@ -513,21 +832,59 @@ func (s *shadow) poll(ctx context.Context) error {
 		// The first candle of today: record the opening balance before its fills.
 		if today := s.now().UnixMilli() / utcDayMS; s.paperActions && c.At/utcDayMS == today && s.paper.LastCandle/utcDayMS < today {
 			if err := s.recordOpening(ctx); err != nil {
+				unlock()
 				return err
 			}
 		}
-		if err := s.paper.apply(c); err != nil {
+		// Settle any 8h UTC funding event at or before this candle BEFORE exits,
+		// applying funding + candle on a copy so s.paper is never half-mutated on error.
+		next := *s.paper
+		if next.Position != nil {
+			posCopy := *next.Position
+			next.Position = &posCopy
+		}
+		if next.ReviewOpen != nil {
+			roCopy := *next.ReviewOpen
+			next.ReviewOpen = &roCopy
+		}
+		if s.paperActions && next.Position != nil && len(fundingEvents) > 0 {
+			for _, f := range fundingEvents {
+				if f.At <= c.At {
+					prevFunding := next.LastFundingMS
+					if err := next.applyFunding(f.At, f.RateE8); err != nil {
+						unlock()
+						return err
+					}
+					if next.LastFundingMS != prevFunding {
+						if next.Version == ^uint64(0) {
+							unlock()
+							return errors.New("paper state version exhausted")
+						}
+						next.Version++
+					}
+				}
+			}
+		}
+		if err := next.apply(c); err != nil {
+			unlock()
 			return err
 		}
 		if s.paperActions {
-			s.paper.Version++
-			if s.paper.ReviewOutbox != nil {
-				if err := s.commitPaper(*s.paper); err != nil {
-					return err
-				}
-				if err := s.flushPaperReview(ctx); err != nil {
-					return err
-				}
+			if next.Version == ^uint64(0) {
+				unlock()
+				return errors.New("paper state version exhausted")
+			}
+			next.Version++
+		}
+		*s.paper = next
+		if s.paperActions && s.paper.ReviewOutbox != nil {
+			if err := s.commitPaper(*s.paper); err != nil {
+				unlock()
+				return err
+			}
+			if err := s.flushPaperReview(ctx); err != nil {
+				unlock()
+				return err
 			}
 		}
 		s.klines++
@@ -535,21 +892,69 @@ func (s *shadow) poll(ctx context.Context) error {
 	s.paper.Observed = s.now()
 	if s.paperActions {
 		if err := s.recordOpening(ctx); err != nil {
+			unlock()
 			return err
+		}
+		// Evaluate the 25% daily circuit breaker on every candle tick: fail closed
+		// on trip or breaker error by canceling resting entries, while keeping
+		// existing open positions protected and manageable.
+		bal, berr := s.paper.Balance(ctx)
+		if berr != nil {
+			if cerr := s.cancelPaperPending(); cerr != nil {
+				unlock()
+				return errors.Join(berr, cerr)
+			}
+			unlock()
+			return berr
+		}
+		if tripped, chkErr := s.gate.CheckDailyBreaker(ctx, bal); tripped || chkErr != nil {
+			cerr := s.cancelPaperPending()
+			if chkErr != nil {
+				s.halted = true
+				s.gate.Halt()
+				perr := s.persist(ctx)
+				unlock()
+				return errors.Join(chkErr, cerr, perr)
+			}
+			if cerr != nil {
+				unlock()
+				return cerr
+			}
 		}
 	}
 	if err := s.persist(ctx); err != nil {
+		unlock()
 		return err
 	}
 	if reason := s.wakeReason(s.seen, *s.paper, latest); wakeRank(reason) >= wakeRank(s.due) {
 		s.due = reason
 	}
-	if s.due != "" && !s.now().Before(s.modelRetryAt) {
+	s.seen = *s.paper
+	shouldWake := s.due != "" && !s.now().Before(s.modelRetryAt) && !s.wakeInFlight
+	if shouldWake && s.asyncWake {
+		s.wakeInFlight = true
+		window := slices.Clone(rows[max(0, len(rows)-klineWindow):])
+		s.wakeWG.Add(1)
+		unlock()
+		go func() {
+			defer s.wakeWG.Done()
+			err := s.wake(ctx, window)
+			s.mu.Lock()
+			if err != nil && ctx.Err() == nil && s.wakeErr == nil {
+				s.wakeErr = err
+			}
+			s.wakeInFlight = false
+			s.mu.Unlock()
+		}()
+		return nil
+	}
+	unlock()
+	if shouldWake {
 		if err := s.wake(ctx, rows[max(0, len(rows)-klineWindow):]); err != nil {
 			return err
 		}
+		s.seen = *s.paper
 	}
-	s.seen = *s.paper
 	return nil
 }
 
@@ -589,10 +994,12 @@ func runLoop(ctx context.Context, duration time.Duration, out io.Writer, s *shad
 	if err := s.persist(ctx); err != nil {
 		return err
 	}
-	run := ctx
-	cancel := func() {}
+	var run context.Context
+	var cancel context.CancelFunc
 	if duration > 0 {
 		run, cancel = context.WithTimeout(ctx, duration)
+	} else {
+		run, cancel = context.WithCancel(ctx)
 	}
 	defer cancel()
 	wait := s.wait
@@ -606,10 +1013,15 @@ func runLoop(ctx context.Context, duration time.Duration, out io.Writer, s *shad
 				fatal = err
 				break
 			}
+			s.mu.Lock()
 			s.feedFailures++
 			s.feedRetryAt = s.now().Add(backoff(s.feedFailures, s.resilience.RetryBase, s.resilience.RetryMax))
+			s.mu.Unlock()
 		}
-		if err := s.persist(ctx); err != nil {
+		s.mu.Lock()
+		err := s.persist(ctx)
+		s.mu.Unlock()
+		if err != nil {
 			fatal = err
 			break
 		}
@@ -618,7 +1030,12 @@ func runLoop(ctx context.Context, duration time.Duration, out io.Writer, s *shad
 			break
 		}
 	}
+	// Cancel any in-flight async wake and wait cleanly before summarizing.
+	cancel()
+	s.wakeWG.Wait()
+	s.mu.Lock()
 	summary := map[string]any{"mode": "shadow", "observe_only": !s.paperActions, "signed_endpoints": 0, "market": "binance-futures-production-public", "started_ms": s.started.UnixMilli(), "interrupted": ctx.Err() != nil || fatal != nil, "minutes": int64(duration / time.Minute), "feed_klines": s.klines, "wakes": s.wakes, "llm_calls": s.calls, "llm_errors": s.failures, "paper_fills": s.paper.Fills, "guard_halt_denials": nil, "entries_after_halt": nil, "max_wake_latency_ms": nil}
+	s.mu.Unlock()
 	if err := atomicJSON(filepath.Join(s.root, "summary.json"), summary); err != nil {
 		return errors.Join(fatal, err)
 	}

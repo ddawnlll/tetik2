@@ -42,7 +42,20 @@ CREATE TABLE IF NOT EXISTS go_stage_d_import (
 CREATE TRIGGER IF NOT EXISTS go_stage_d_import_no_update BEFORE UPDATE ON go_stage_d_import
 BEGIN SELECT RAISE(ABORT, 'imports are append-only'); END;
 CREATE TRIGGER IF NOT EXISTS go_stage_d_import_no_delete BEFORE DELETE ON go_stage_d_import
-BEGIN SELECT RAISE(ABORT, 'imports are append-only'); END;`
+BEGIN SELECT RAISE(ABORT, 'imports are append-only'); END;
+CREATE TABLE IF NOT EXISTS go_lesson_meta (
+    lesson_id        INTEGER PRIMARY KEY,
+    universe         TEXT NOT NULL,
+    direction        TEXT NOT NULL,
+    data_source      TEXT NOT NULL,
+    strategy_version TEXT NOT NULL,
+    valid_from_ms    INTEGER NOT NULL,
+    valid_until_ms   INTEGER NOT NULL DEFAULT 0
+);
+CREATE TRIGGER IF NOT EXISTS go_lesson_meta_no_update BEFORE UPDATE ON go_lesson_meta
+BEGIN SELECT RAISE(ABORT, 'lesson metadata is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS go_lesson_meta_no_delete BEFORE DELETE ON go_lesson_meta
+BEGIN SELECT RAISE(ABORT, 'lesson metadata is append-only'); END;`
 
 // Rules of Stage D in docs/lab/004-plan.md, the only approved plan with a
 // holdout. The verdicts of a file must follow from its own numbers.
@@ -150,6 +163,14 @@ func ImportStageD(ctx context.Context, db *ledger.DB, resultPath, hashesPath str
 			return 0, err
 		}
 		if err := addVerdict(ctx, tx, id, r.CandidateID, result.Plan, digest, "confirmed", at); err != nil {
+			return 0, err
+		}
+		universe := "quarterly_universe"
+		if part[3] == "btc_aligned" {
+			universe = "altcoins"
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO go_lesson_meta (lesson_id,universe,direction,data_source,strategy_version,valid_from_ms,valid_until_ms) VALUES (?,?,?,?,?,?,0)`,
+			id, universe, part[4], "binance_futures_archive", "plan_004_"+result.Plan[:8], at); err != nil {
 			return 0, err
 		}
 		created++

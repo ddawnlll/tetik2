@@ -119,7 +119,11 @@ func (s *shadow) paperTool(ctx context.Context, call llm.ToolCall) (any, error) 
 		if d.Decode(&arg) != nil || !json.Valid([]byte(call.Function.Arguments)) || len(arg.Scope) == 0 || len(arg.Scope) > 128 {
 			return nil, errors.New("exact lesson scope is required")
 		}
-		rows, err := learning.Recallable(ctx, s.db, arg.Scope, 6)
+		var nowMS int64
+		if s.now != nil {
+			nowMS = s.now().UnixMilli()
+		}
+		rows, err := learning.RecallableForUniverse(ctx, s.db, arg.Scope, guard.Symbol, nowMS, 6)
 		if err != nil {
 			return nil, err
 		}
@@ -165,13 +169,33 @@ func (s *shadow) paperTool(ctx context.Context, call llm.ToolCall) (any, error) 
 		p := *next.Position
 		next.Position = &p
 	}
+	withoutLock := func(fn func()) {
+		if s.asyncWake {
+			s.mu.Unlock()
+			defer s.mu.Lock()
+		}
+		fn()
+	}
 	var market guard.Market
 	if name != "cancel_order" {
 		var err error
-		market, err = s.feed.quote(ctx)
+		withoutLock(func() {
+			market, err = s.feed.quote(ctx)
+		})
+		if err := s.ownerBrake(ctx); err != nil {
+			return nil, err
+		}
+		if *arg.Version != s.paper.Version {
+			return nil, errors.New("stale paper state version")
+		}
 		now := s.now()
 		if err != nil || market.At.After(now) || now.Sub(market.At) > guard.MaxAge || market.At.IsZero() {
 			return nil, errors.New("fresh paper quote unavailable")
+		}
+		next = *s.paper
+		if next.Position != nil {
+			p := *next.Position
+			next.Position = &p
 		}
 		s.paper.Observed = now
 		next.Observed = now
@@ -180,7 +204,7 @@ func (s *shadow) paperTool(ctx context.Context, call llm.ToolCall) (any, error) 
 	next.rollDay(s.now().UnixMilli())
 	account := guard.Account{Balance: next.Wallet, Realized: next.RealizedDay}
 	if next.Position != nil {
-		account.Position, account.Entry = next.Position.Lots, next.Position.Entry
+		account.Position, account.Entry, account.Stop = next.Position.Lots, next.Position.Entry, next.Position.Stop
 	}
 	args := make(map[string]json.RawMessage)
 	set := func(k string, v any) { args[k], _ = json.Marshal(v) }
@@ -248,10 +272,21 @@ func (s *shadow) paperTool(ctx context.Context, call llm.ToolCall) (any, error) 
 		now := s.now()
 		if name == "preflight" {
 			// Require actual 15-minute closed candles rather than relabeling 1m ATR.
-			bars, err := s.feed.klines(ctx, "15m", now)
+			var bars []candle
+			var err error
+			withoutLock(func() {
+				bars, err = s.feed.klines(ctx, "15m", now)
+			})
 			if err != nil {
 				return nil, err
 			}
+			if s.halted {
+				return nil, errors.New("halted")
+			}
+			if *arg.Version != s.paper.Version {
+				return nil, errors.New("stale paper state version")
+			}
+			now = s.now()
 			for i := 1; i < len(bars); i++ {
 				if bars[i].At-bars[i-1].At != int64(15*time.Minute/time.Millisecond) {
 					return nil, errors.New("15m candle gap")
@@ -264,7 +299,14 @@ func (s *shadow) paperTool(ctx context.Context, call llm.ToolCall) (any, error) 
 			if fees == (guard.FeeSchedule{}) {
 				fees = guard.FeeSchedule{MakerBPS: config.DefaultMakerBPS, TakerBPS: config.DefaultTakerBPS}
 			}
-			view := guard.PreflightView{Version: next.Version, ATR15Ticks: atr15(bars), Fees: fees}
+			view := guard.PreflightView{
+				Version:          next.Version,
+				ATR15Ticks:       atr15(bars),
+				Fees:             fees,
+				BalanceMicroUSDT: next.Wallet,
+				RiskPct:          guard.DefaultPolicy().RiskPct,
+				StopSlippageBPS:  next.StopSlippageBPS,
+			}
 			fifteen := make([]signals.Candle, 0, len(bars))
 			for _, c := range bars {
 				fifteen = append(fifteen, signals.Candle{CloseMS: c.At, Open: c.Open, High: c.High, Low: c.Low, Close: c.Close, Volume: c.Volume, Closed: true})
@@ -296,16 +338,33 @@ func (s *shadow) paperTool(ctx context.Context, call llm.ToolCall) (any, error) 
 			return nil, errors.New("directive_max_size")
 		}
 		if arg.Kind == "market" {
-			wallet := next.Wallet
+			wallet, feesStart, fundingStart := next.Wallet, next.Fees, next.Funding
 			next.rollDay(now.UnixMilli())
 			if err := next.enter(order, executable, false); err != nil {
 				return nil, err
 			}
 			next.Position.OpenedAfter = now.UnixMilli()
-			next.ReviewOpen = &paperReviewOpen{next.Fills, now.UnixMilli(), order.Direction, wallet}
+			next.Position.OpenedAt = now.UnixMilli()
+			next.ReviewOpen = &paperReviewOpen{
+				Sequence:     next.Fills,
+				At:           now.UnixMilli(),
+				Direction:    order.Direction,
+				Wallet:       wallet,
+				EntryPrice:   executable,
+				InitialStop:  next.Position.Stop,
+				FeesStart:    feesStart,
+				FundingStart: fundingStart,
+				WakeID:       s.wakes,
+			}
 		} else {
 			next.Pending = &order
 			next.PendingAfter = now.UnixMilli()
+			next.PendingWakeID = s.wakes
+			if s.pendingTTL > 0 {
+				next.PendingExpireMS = now.Add(s.pendingTTL).UnixMilli()
+			} else {
+				next.PendingExpireMS = 0
+			}
 		}
 	} else {
 		set("price", arg.Price)
@@ -322,13 +381,17 @@ func (s *shadow) paperTool(ctx context.Context, call llm.ToolCall) (any, error) 
 		case "cancel_order":
 			next.Pending = nil
 			next.PendingAfter = 0
+			next.PendingExpireMS = 0
+			next.PendingWakeID = 0
 		case "close", "reduce":
 			if next.Position == nil {
 				return nil, errors.New("position_required")
 			}
 			qty := arg.Lots
+			reason := "manual_reduce"
 			if name == "close" {
 				qty = max(-account.Position, account.Position)
+				reason = "manual_close"
 			}
 			price := market.Bid
 			if account.Position < 0 {
@@ -339,7 +402,7 @@ func (s *shadow) paperTool(ctx context.Context, call llm.ToolCall) (any, error) 
 			if err := next.close(price, qty); err != nil {
 				return nil, err
 			}
-			if err := next.completeReview(at); err != nil {
+			if err := next.completeReviewDetail(at, price, reason); err != nil {
 				return nil, err
 			}
 		case "set_stop":
@@ -351,6 +414,9 @@ func (s *shadow) paperTool(ctx context.Context, call llm.ToolCall) (any, error) 
 	next.Version++
 	if err := s.commitPaper(next); err != nil {
 		return nil, err
+	}
+	if s.asyncWake {
+		s.seen = *s.paper
 	}
 	if err := s.flushPaperReview(ctx); err != nil {
 		return nil, err

@@ -7,9 +7,12 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strings"
 	"time"
 
 	"github.com/pelletier/go-toml/v2"
@@ -22,7 +25,75 @@ import (
 )
 
 // paperPromptFile is the system prompt of --paper-tools sessions.
-const paperPromptFile = "trader_paper.md"
+const (
+	paperPromptFile     = "trader_paper.md"
+	candidatePromptFile = "trader_candidate.md"
+	candidateSchemaFile = "schemas/paper_decision.json"
+)
+
+var promptIncludeRe = regexp.MustCompile(`\{%\s*include\s+"([^"]+)"\s*%\}`)
+
+// loadPromptTemplate reads relPath under promptsDir and recursively expands
+// {% include "..." %} directives (bounded depth, no path traversal).
+func loadPromptTemplate(promptsDir, relPath string) (string, error) {
+	return expandPromptTemplate(os.DirFS(promptsDir), filepath.ToSlash(relPath), 0)
+}
+
+func expandPromptTemplate(tree fs.FS, relPath string, depth int) (string, error) {
+	if depth > 4 {
+		return "", errors.New("prompt include depth exceeded")
+	}
+	if !fs.ValidPath(relPath) {
+		return "", fmt.Errorf("invalid prompt path %q", relPath)
+	}
+	raw, err := fs.ReadFile(tree, relPath)
+	if err != nil {
+		return "", err
+	}
+	text := string(raw)
+	var expandErr error
+	expanded := promptIncludeRe.ReplaceAllStringFunc(text, func(match string) string {
+		if expandErr != nil {
+			return ""
+		}
+		sub := promptIncludeRe.FindStringSubmatch(match)
+		if len(sub) != 2 {
+			expandErr = fmt.Errorf("malformed include directive %q", match)
+			return ""
+		}
+		part, err := expandPromptTemplate(tree, sub[1], depth+1)
+		if err != nil {
+			expandErr = err
+			return ""
+		}
+		return strings.TrimRight(part, "\n")
+	})
+	if expandErr != nil {
+		return "", expandErr
+	}
+	if strings.Contains(expanded, "{%") || strings.Contains(expanded, "%}") {
+		return "", fmt.Errorf("unexpanded template directive in %s", relPath)
+	}
+	return expanded, nil
+}
+
+// buildCandidateResponseFormat wraps a JSON Schema document in the OpenAI-
+// compatible response_format envelope used by structured candidate evaluation.
+func buildCandidateResponseFormat(schemaBytes []byte) (json.RawMessage, error) {
+	var schemaObj map[string]any
+	if err := json.Unmarshal(schemaBytes, &schemaObj); err != nil || len(schemaObj) == 0 {
+		return nil, errors.New("invalid candidate decision JSON schema")
+	}
+	env := map[string]any{
+		"type": "json_schema",
+		"json_schema": map[string]any{
+			"name":   "paper_candidate_decision",
+			"strict": true,
+			"schema": json.RawMessage(schemaBytes),
+		},
+	}
+	return json.Marshal(env)
+}
 
 // Run dispatches exchange-related modes. Unverified signed paths fail closed.
 func Run(ctx context.Context, command string, args []string, out io.Writer) error {
@@ -126,29 +197,48 @@ func runShadow(ctx context.Context, args []string, out io.Writer) error {
 	prompts := fs.String("prompts-dir", "prompts", "prompt directory")
 	ledgerPath := fs.String("ledger", "", "optional SQLite ledger path for scenario condition/tilt gating")
 	paperActions := fs.Bool("paper-tools", false, "enable guarded simulated Trader actions only")
+	role := fs.String("role", "trader", "role in config/models.toml (e.g. trader or trader_muse)")
+	candidateMode := fs.Bool("candidate-mode", false, "structured JSON candidate evaluation mode (schema-enforced, no trading tools)")
+	stopSlippageBPS := fs.Uint("stop-slippage-bps", 0, "adverse stop/time-exit slippage in basis points (0-1000)")
+	minTradeThroughBPS := fs.Uint("min-trade-through-bps", 0, "minimum trade-through past passive limit in basis points (0-1000)")
+	targetMaker := fs.Bool("target-maker", false, "charge maker fee rate on target exits")
+	pendingTTL := fs.Duration("pending-ttl", 0, "resting entry order TTL (e.g. 12h; 0 uses UTC day boundary only)")
 	if err := fs.Parse(args); errors.Is(err, flag.ErrHelp) {
 		return nil
 	} else if err != nil {
 		return err
 	}
-	if fs.NArg() != 0 || *minutes < 0 || *minutes > 365*24*60 {
+	if fs.NArg() != 0 || *minutes < 0 || *minutes > 365*24*60 || *role == "" || *stopSlippageBPS > 1000 || *minTradeThroughBPS > 1000 || *pendingTTL < 0 {
 		return errors.New("invalid shadow arguments")
 	}
+	visited := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { visited[f.Name] = true })
 	if *scenario != "none" {
 		return runScenario(ctx, *scenario, *config, *ledgerPath, out)
 	}
 	if os.Getenv("KASA_TOKEN") == "" {
 		return errors.New("KASA_TOKEN is required")
 	}
-	model, client, err := modelFromConfig(*config)
+	model, effort, prices, client, err := modelFromConfigForRole(*config, *role)
 	if err != nil {
 		return err
 	}
 	promptFile := "trader.md"
-	if *paperActions {
+	var responseFormat json.RawMessage
+	if *candidateMode {
+		promptFile = candidatePromptFile
+		schemaBytes, err := os.ReadFile(filepath.Join(*prompts, candidateSchemaFile))
+		if err != nil {
+			return err
+		}
+		responseFormat, err = buildCandidateResponseFormat(schemaBytes)
+		if err != nil {
+			return err
+		}
+	} else if *paperActions {
 		promptFile = paperPromptFile
 	}
-	trader, err := os.ReadFile(filepath.Join(*prompts, promptFile))
+	trader, err := loadPromptTemplate(*prompts, promptFile)
 	if err != nil {
 		return err
 	}
@@ -236,13 +326,42 @@ func runShadow(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	if grc.Fees != (guard.FeeSchedule{}) {
+		p.MakerBPS, p.TakerBPS = grc.Fees.MakerBPS, grc.Fees.TakerBPS
+	}
+	if visited["stop-slippage-bps"] {
+		p.StopSlippageBPS = uint32(*stopSlippageBPS)
+	}
+	if visited["min-trade-through-bps"] {
+		p.MinTradeThroughBPS = uint32(*minTradeThroughBPS)
+	}
+	if visited["target-maker"] {
+		p.TargetMaker = *targetMaker
+	}
 	return runLoop(ctx, time.Duration(*minutes)*time.Minute, out, &shadow{
-		resilience:   resilience,
-		wakeOn:       wakeOn,
-		paperActions: *paperActions,
-		fees:         grc.Fees,
-		db:           db, paper: &p, gate: gate, started: started, now: now, client: client, model: model, trader: string(trader), root: *root, checkpoint: checkpoint, statusPath: statePath,
-		feed: publicFeed{base: "https://fapi.binance.com", http: &http.Client{Timeout: 8 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}},
+		resilience:      resilience,
+		wakeOn:          wakeOn,
+		paperActions:    *paperActions,
+		fees:            grc.Fees,
+		prices:          prices,
+		pendingTTL:      *pendingTTL,
+		asyncWake:       true,
+		db:              db,
+		paper:           &p,
+		gate:            gate,
+		started:         started,
+		now:             now,
+		client:          client,
+		model:           model,
+		role:            *role,
+		reasoningEffort: effort,
+		candidateMode:   *candidateMode,
+		responseFormat:  responseFormat,
+		trader:          trader,
+		root:            *root,
+		checkpoint:      checkpoint,
+		statusPath:      statePath,
+		feed:            publicFeed{base: "https://fapi.binance.com", http: &http.Client{Timeout: 8 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}},
 	})
 }
 
@@ -263,38 +382,79 @@ func readCheckpoint(path string) ([]byte, error) {
 	return data, err
 }
 
-func modelFromConfig(dir string) (string, *llm.Client, error) {
+func modelFromConfig(dir string) (string, string, llm.Prices, *llm.Client, error) {
+	return modelFromConfigForRole(dir, "trader")
+}
+
+type priceTOML struct {
+	Input          float64 `toml:"input"`
+	Output         float64 `toml:"output"`
+	CacheRead      float64 `toml:"cache_read"`
+	PeakMultiplier float64 `toml:"peak_multiplier"`
+}
+
+func (p priceTOML) toLLMPrices() llm.Prices {
+	toMicro := func(usdPerM float64) uint64 {
+		if usdPerM <= 0 {
+			return 0
+		}
+		return uint64(usdPerM*1_000_000 + 0.5)
+	}
+	mult := uint64(1)
+	if p.PeakMultiplier >= 1 {
+		mult = uint64(p.PeakMultiplier + 0.5)
+	}
+	return llm.Prices{
+		Input:          toMicro(p.Input),
+		Cache:          toMicro(p.CacheRead),
+		Output:         toMicro(p.Output),
+		PeakMultiplier: mult,
+	}
+}
+
+func modelFromConfigForRole(dir, role string) (string, string, llm.Prices, *llm.Client, error) {
 	var cfg struct {
 		Roles map[string]struct {
-			Model string `toml:"model"`
+			Model  string `toml:"model"`
+			Effort string `toml:"effort"`
 		} `toml:"roles"`
 		Models map[string]struct {
-			Provider string `toml:"provider"`
+			Provider string     `toml:"provider"`
+			Price    *priceTOML `toml:"price_per_mtok"`
 		} `toml:"models"`
 		Providers map[string]struct {
-			Base     string `toml:"base_url"`
-			Key      string `toml:"api_key_env"`
-			Parallel int    `toml:"max_concurrency"`
+			Base     string     `toml:"base_url"`
+			Key      string     `toml:"api_key_env"`
+			Parallel int        `toml:"max_concurrency"`
+			Price    *priceTOML `toml:"price_per_mtok"`
 		} `toml:"providers"`
 	}
 	blob, err := os.ReadFile(filepath.Join(dir, "models.toml"))
 	if err != nil {
-		return "", nil, err
+		return "", "", llm.Prices{}, nil, err
 	}
 	if err = toml.Unmarshal(blob, &cfg); err != nil {
-		return "", nil, err
+		return "", "", llm.Prices{}, nil, err
 	}
-	model := cfg.Roles["trader"].Model
-	provider := cfg.Models[model].Provider
+	roleCfg := cfg.Roles[role]
+	model := roleCfg.Model
+	modelCfg := cfg.Models[model]
+	provider := modelCfg.Provider
 	if model == "" || provider != "opencode-go" {
-		return "", nil, errors.New("shadow requires the budgeted opencode-go trader provider")
+		return "", "", llm.Prices{}, nil, errors.New("shadow requires the budgeted opencode-go trader provider")
 	}
 	p := cfg.Providers[provider]
 	if os.Getenv(p.Key) == "" {
-		return "", nil, errors.New("model provider credential missing")
+		return "", "", llm.Prices{}, nil, errors.New("model provider credential missing")
+	}
+	var prices llm.Prices
+	if modelCfg.Price != nil {
+		prices = modelCfg.Price.toLLMPrices()
+	} else if p.Price != nil {
+		prices = p.Price.toLLMPrices()
 	}
 	client, err := llm.New(p.Base, p.Key, 45*time.Second, max(1, p.Parallel))
-	return model, client, err
+	return model, roleCfg.Effort, prices, client, err
 }
 
 type scenarioEvidence struct {

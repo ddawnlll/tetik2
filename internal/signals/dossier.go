@@ -1,6 +1,9 @@
 package signals
 
-import "math"
+import (
+	"math"
+	"math/big"
+)
 
 type DossierLevel struct {
 	Ticks int64 `json:"price_ticks"`
@@ -13,10 +16,68 @@ type TrendCell struct {
 	EMA       string `json:"ema20_level,omitempty"`
 }
 
+// OrderBookTop captures top-of-book spread and order-book imbalance derived
+// from Binance bookTicker without float money arithmetic.
+type OrderBookTop struct {
+	AtMS         int64 `json:"at_ms"`
+	BidTicks     int64 `json:"bid_ticks"`
+	AskTicks     int64 `json:"ask_ticks"`
+	SpreadBPS    int64 `json:"spread_bps"`
+	BidQtyE8     int64 `json:"bid_qty_1e8,omitempty"`
+	AskQtyE8     int64 `json:"ask_qty_1e8,omitempty"`
+	ImbalancePPM int64 `json:"imbalance_ppm,omitempty"` // (bidQty - askQty)/(bidQty + askQty) in [-1e6,+1e6]
+	HasDepth     bool  `json:"has_depth"`
+}
+
+// NewOrderBookTop builds an integer top-of-book snapshot. When hasDepth is
+// false, SpreadBPS is still computed while ImbalancePPM stays zero.
+func NewOrderBookTop(atMS, bidTicks, askTicks, bidQtyE8, askQtyE8 int64, hasDepth bool) *OrderBookTop {
+	if bidTicks <= 0 || askTicks < bidTicks || atMS <= 0 {
+		return nil
+	}
+	mid := bidTicks + (askTicks-bidTicks)/2
+	spreadBPS := int64(0)
+	if askTicks > bidTicks {
+		// Ceiling-round positive spread so a non-zero spread is never under-reported as 0 bps.
+		spreadNum := new(big.Int).Mul(big.NewInt(askTicks-bidTicks), big.NewInt(10_000))
+		spreadNum.Add(spreadNum, big.NewInt(mid-1))
+		spreadBPS = new(big.Int).Quo(spreadNum, big.NewInt(mid)).Int64()
+	}
+	ob := &OrderBookTop{
+		AtMS:      atMS,
+		BidTicks:  bidTicks,
+		AskTicks:  askTicks,
+		SpreadBPS: spreadBPS,
+		HasDepth:  hasDepth,
+	}
+	if hasDepth && bidQtyE8 >= 0 && askQtyE8 >= 0 {
+		ob.BidQtyE8 = bidQtyE8
+		ob.AskQtyE8 = askQtyE8
+		total := new(big.Int).Add(big.NewInt(bidQtyE8), big.NewInt(askQtyE8))
+		if total.Sign() > 0 {
+			diff := new(big.Int).Sub(big.NewInt(bidQtyE8), big.NewInt(askQtyE8))
+			diff.Mul(diff, big.NewInt(1_000_000))
+			diff.Quo(diff, total)
+			ob.ImbalancePPM = diff.Int64()
+		}
+	}
+	return ob
+}
+
+// DossierProvenance records event time, system observation time, data source,
+// and derived quality flags (Section 4).
+type DossierProvenance struct {
+	EventTimeMS    int64    `json:"event_time_ms"`
+	ObservedTimeMS int64    `json:"observed_time_ms"`
+	Source         string   `json:"source"`
+	QualityFlags   []string `json:"quality_flags,omitempty"`
+}
+
 // Dossier is a closed-candle view. Level IDs always refer to this snapshot,
 // never a previous wake, and can be recorded without a wall clock.
 type Dossier struct {
 	AsOf        int64                   `json:"as_of_ms"`
+	Provenance  *DossierProvenance      `json:"provenance,omitempty"`
 	Levels      map[string]DossierLevel `json:"levels"`
 	Timeframes  map[string]TrendCell    `json:"timeframes"`
 	ATR15Ticks  *int64                  `json:"atr15_ticks"`
@@ -24,6 +85,7 @@ type Dossier struct {
 	Structure   *Structure              `json:"structure"`
 	Profile     *Profile                `json:"volume_profile"`
 	Flow        *Flow                   `json:"order_flow"`
+	OrderBook   *OrderBookTop           `json:"order_book,omitempty"`
 	Funding     *Funding                `json:"settled_funding"`
 	Interest    *Interest               `json:"open_interest"`
 	Missing     []string                `json:"limitations"`
@@ -49,6 +111,42 @@ func (d *Dossier) AddDerivatives(f *Funding, oi *Interest) {
 	}
 	if oi == nil {
 		d.Missing = append(d.Missing, "open_interest")
+	}
+}
+
+// AddOrderBook attaches a top-of-book snapshot and records limitations when
+// top-of-book or depth quantities are absent.
+func (d *Dossier) AddOrderBook(ob *OrderBookTop) {
+	d.OrderBook = ob
+	if ob == nil {
+		d.Missing = append(d.Missing, "order_book")
+		return
+	}
+	if !ob.HasDepth {
+		d.Missing = append(d.Missing, "order_book_depth")
+	}
+}
+
+// SetProvenance attaches event-time, observed-time, source, and quality flags.
+func (d *Dossier) SetProvenance(observedMS int64, source string, extraFlags ...string) {
+	flags := make([]string, 0, len(extraFlags)+4)
+	if observedMS > 0 && d.AsOf > observedMS {
+		flags = append(flags, "clock_skew_future_event")
+	} else if observedMS > 0 && observedMS-d.AsOf > 120_000 {
+		flags = append(flags, "late_observation")
+	}
+	if d.Flow != nil && d.Flow.Proxy {
+		flags = append(flags, "proxy_order_flow")
+	}
+	if len(d.Missing) > 0 {
+		flags = append(flags, "partial_evidence")
+	}
+	flags = append(flags, extraFlags...)
+	d.Provenance = &DossierProvenance{
+		EventTimeMS:    d.AsOf,
+		ObservedTimeMS: observedMS,
+		Source:         source,
+		QualityFlags:   flags,
 	}
 }
 
@@ -164,8 +262,8 @@ func BuildDossier(asOf int64, series map[string][]Candle) Dossier {
 	}
 	if d.Flow == nil {
 		d.Missing = append(d.Missing, "order_flow")
-	} else {
-		d.Missing = append(d.Missing, "cvd_divergence")
+	} else if d.Flow.Proxy {
+		d.Missing = append(d.Missing, "taker_order_flow", "cvd_divergence")
 	}
 	return d
 }

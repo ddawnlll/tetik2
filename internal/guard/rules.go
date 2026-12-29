@@ -24,7 +24,8 @@ type Call struct {
 }
 
 // Account contains integer lots, ticks, and micro-USDT from authoritative state.
-type Account struct{ Position, Entry, Balance, Realized int64 }
+// Stop is the currently active protective stop in ticks (zero when unknown or unset).
+type Account struct{ Position, Entry, Balance, Realized, Stop int64 }
 
 // Market is a timestamped quote in integer ticks.
 type Market struct {
@@ -188,11 +189,24 @@ func management(c Call, a Account, m Market) Verdict {
 		if a.Entry <= 0 {
 			return deny("position_entry_unavailable")
 		}
+		if a.Stop > 0 && (s > 0 && p < a.Stop || s < 0 && p > a.Stop) {
+			return deny("stop_widening_forbidden")
+		}
 		crash := CrashStop(s, a.Entry, MaxLeverage)
 		if crash <= 0 {
 			return deny("stop_invalid")
 		}
-		if positiveDifference(a.Entry, p) > positiveDifference(a.Entry, crash) {
+		bound := positiveDifference(a.Entry, crash)
+		// ADR 0009/0018 two-case bound: risk stops on the losing side (and
+		// breakeven, where |entry - stop| == 0 <= bound) are bounded against
+		// entry; strictly profit-locking stops on the winning side of entry
+		// are bounded against the current market price.
+		lockIn := s > 0 && p > a.Entry || s < 0 && p < a.Entry
+		ref := a.Entry
+		if lockIn {
+			ref = m.Last
+		}
+		if positiveDifference(ref, p) > bound {
 			return deny("stop_beyond_crash")
 		}
 		return Verdict{}

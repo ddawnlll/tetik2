@@ -21,6 +21,9 @@ type FeeSchedule struct {
 }
 
 // PreflightView is authoritative context for a proposed entry.
+// When BalanceMicroUSDT and RiskPct are nonzero, Grant also enforces that
+// realizable risk (price stop distance + round-trip fees + stop slippage +
+// funding buffer) fits within the integer risk budget.
 type PreflightView struct {
 	Version          uint64
 	ATR15Ticks       int64
@@ -29,6 +32,10 @@ type PreflightView struct {
 	NoTrade          bool
 	MaxLots          int64
 	Fees             FeeSchedule
+	BalanceMicroUSDT int64
+	RiskPct          int64
+	StopSlippageBPS  uint32
+	FundingBufferBPS uint32
 }
 
 // Preflight grants are exact, single-use, and invalidated by a state version change.
@@ -126,6 +133,29 @@ func (p *Preflight) Grant(order Order, v PreflightView, now time.Time) Verdict {
 		fee := RoundTripFeeMicroUSDT(notionalI64, entryBPS, exitBPS)
 		if verdict := CheckFeeToRisk(fee, riskI64, 0.20); !verdict.Allowed() {
 			return verdict
+		}
+		if v.BalanceMicroUSDT > 0 && v.RiskPct > 0 {
+			if v.RiskPct > percentScale {
+				return deny("policy_risk_budget")
+			}
+			budget := mulDiv(uint64(v.BalanceMicroUSDT), uint64(v.RiskPct), percentScale)
+			if budget == 0 {
+				return deny("policy_risk_budget")
+			}
+			stopNotional := new(big.Int).Mul(big.NewInt(order.Stop), big.NewInt(order.Lots))
+			stopNotional.Mul(stopNotional, big.NewInt(100))
+			stopNotionalI64 := int64(math.MaxInt64)
+			if stopNotional.IsInt64() {
+				stopNotionalI64 = stopNotional.Int64()
+			}
+			slip := RoundTripFeeMicroUSDT(stopNotionalI64, v.StopSlippageBPS, 0)
+			funding := RoundTripFeeMicroUSDT(notionalI64, v.FundingBufferBPS, 0)
+			total := new(big.Int).Add(big.NewInt(riskI64), big.NewInt(fee))
+			total.Add(total, big.NewInt(slip))
+			total.Add(total, big.NewInt(funding))
+			if total.Cmp(new(big.Int).SetUint64(budget)) > 0 {
+				return deny("realizable_risk_too_high")
+			}
 		}
 	}
 	if order.Target != 0 && (order.Target < 0 || !protective(-order.Direction, order.Entry, order.Target)) {

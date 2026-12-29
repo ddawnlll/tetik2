@@ -276,3 +276,76 @@ func TestImportRepeatsTheFamilyDecision(t *testing.T) {
 		}
 	}
 }
+
+func TestBTCAlignedLessonNeverRecalledForBTCUSDT(t *testing.T) {
+	db := openLedger(t)
+	btcAligned := `{"candidate_id":"target_first_fvg|1h|btc_aligned|take","n_in":45,"n_out":80,"mean_in":0.25,"p":0.002,"verdict":"confirmed"}`
+	n, err := ImportStageD(t.Context(), db, resultFile(t, planHash, confirmed, btcAligned), hashes, 100)
+	if err != nil || n != 2 {
+		t.Fatalf("imported %d, err=%v", n, err)
+	}
+	forBTC, err := RecallableForUniverse(t.Context(), db, "", "BTCUSDT", 100, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(forBTC) != 1 || forBTC[0].CandidateID != "target_first_fvg|1h|htf_aligned|take" {
+		t.Fatalf("BTCUSDT recall leaked altcoin lesson: %+v", forBTC)
+	}
+	if forBTC[0].Universe != "quarterly_universe" || forBTC[0].Direction != "take" || forBTC[0].DataSource == "" || forBTC[0].StrategyVersion == "" {
+		t.Fatalf("missing structured metadata: %+v", forBTC[0])
+	}
+	forAlts, err := RecallableForUniverse(t.Context(), db, "", "altcoins", 100, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(forAlts) != 2 {
+		t.Fatalf("altcoins recall expected 2 lessons, got %d: %+v", len(forAlts), forAlts)
+	}
+	for _, query := range []string{`UPDATE go_lesson_meta SET universe='all'`, `DELETE FROM go_lesson_meta`} {
+		if _, err := db.SQL().Exec(query); err == nil {
+			t.Fatalf("lesson metadata is not append-only: %s", query)
+		}
+	}
+
+	// Filtering MUST happen before limit, and ValidFromMS / ValidUntilMS must be enforced.
+	if _, err := db.SQL().Exec(`INSERT INTO lessons(id,text,scope,status,support,contradict) VALUES
+		(10,'alt newest 1','target_first_fvg|1h','hypothesis',0,0),
+		(11,'alt newest 2','target_first_fvg|1h','hypothesis',0,0),
+		(12,'future btc lesson','target_first_fvg|1h','hypothesis',0,0)`); err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range []struct {
+		id         int64
+		cand, univ string
+		from, till int64
+	}{
+		{10, "target_first_fvg|1h|btc_aligned|take", "altcoins", 100, 0},
+		{11, "target_first_fvg|1h|btc_aligned|skip", "altcoins", 100, 0},
+		{12, "target_first_fvg|1h|vol_high|take", "BTCUSDT", 500, 1000},
+	} {
+		if _, err := db.SQL().Exec(`INSERT INTO go_lesson_verdict(lesson_id,candidate_id,plan_sha256,result_sha256,result,at_ms) VALUES (?,?,?,?,'confirmed',100)`,
+			row.id, row.cand, planHash, strings.Repeat("c", 64)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.SQL().Exec(`INSERT INTO go_lesson_meta(lesson_id,universe,direction,data_source,strategy_version,valid_from_ms,valid_until_ms) VALUES (?,?,'take','archive','v1',?,?)`,
+			row.id, row.univ, row.from, row.till); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// With limit=1 at nowMS=200: ids 12 (future), 11 (altcoins), 10 (altcoins) are filtered out BEFORE limit,
+	// so the older valid BTCUSDT-compatible lesson (id 1) is STILL returned!
+	limited, err := RecallableForUniverse(t.Context(), db, "", "BTCUSDT", 200, 1)
+	if err != nil || len(limited) != 1 || limited[0].CandidateID != "target_first_fvg|1h|htf_aligned|take" {
+		t.Fatalf("limit truncated before filtering or ignored ValidFromMS: %+v %v", limited, err)
+	}
+	// At nowMS=700, id 12 is within [500, 1000] and appears first.
+	active, err := RecallableForUniverse(t.Context(), db, "", "BTCUSDT", 700, 1)
+	if err != nil || len(active) != 1 || active[0].ID != 12 {
+		t.Fatalf("active lesson at 700 not returned: %+v %v", active, err)
+	}
+	// At nowMS=1200, id 12 is expired (> 1000) and filtered out.
+	expired, err := RecallableForUniverse(t.Context(), db, "", "BTCUSDT", 1200, 1)
+	if err != nil || len(expired) != 1 || expired[0].ID == 12 {
+		t.Fatalf("expired lesson at 1200 was not filtered: %+v %v", expired, err)
+	}
+}
