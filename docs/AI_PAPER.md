@@ -1,0 +1,40 @@
+# 100 USDT paper operations
+
+From the repository root on macOS or Linux, export only the model credential `OPENCODE_GO_API_KEY` in the launch environment. The script does not source shell files. The provider receives market summaries, simulated account context and selected research or memory content. Keep secrets out of those inputs.
+
+```sh
+./scripts/ai-paper
+```
+
+This builds the Go binary and starts the supervisor in the foreground. In a second terminal use these commands.
+
+```sh
+./scripts/ai-paper status
+./scripts/ai-paper halt
+```
+
+Status shows the last committed hourly report. Check its timestamp and the foreground process separately. Ctrl-C requests ordinary shutdown. The halt command places a persistent HALT file. The supervisor checks once a second, signals the worker and allows ten seconds before killing it. Simulated positions remain in SQLite. No external orders exist. After reviewing the incident and confirming both processes have stopped, an operator may archive HALT and run the same start command. Never remove an unexplained halt to force a restart.
+
+For a separate deterministic check without a model key, run `go run ./cmd/tetik ai-paper --once --dir var/ai-check`. Keep each configuration in its own directory. A legacy JSON checkpoint is refused. Preserve the old run separately.
+
+## What each close does
+
+* Each arm starts with 100 USDT. The static 65/35 slow Kyle and broad trend portfolio, Dynamic Math MoE and AI receive the same public snapshot. The feed ranks up to 40 contracts by default and retains held symbols. It requires BTC, sufficient closed history, funding and lot filters. Execution uses simulated taker costs. Forward maker mode is refused.
+* The model sees the dynamic weights and can inspect the portfolio, market, experts, causal episodes and advisory notes. The allocation preview runs the rebalance function on a copy. Later changes to cash billing can change sizing. DeepSeek V4.1 Flash high handles normal reviews. A stop review, regime change or drawdown alert invokes DeepSeek and Muse Ember 1.1 max. A model has up to nine calls per review. The worker bounds a whole update to 15 minutes.
+* Ordinary reviews wait for the longer of the configured interval (24 hours by default) and the model request (12–336 hours). Event reviews have a 12-hour cooldown. Failures select cash with a 12-hour retry. The forward cap is 1,000 wakes per AI arm. Exhaustion denies further allocations when the next review is due. This limits calls, not dollar spend.
+* Paper limits include 2.4x gross, tier-dependent concentration, non-widening stops up to 20%, a 12% daily equity loss halt and a persistent 22% drawdown halt. These are simulation parameters. The signed BTC envelope is separate. A stop blocks new exposure on that bar. A hard halt cannot be reset by a new UTC day.
+* `llm_list_usd` tracks list valuation, `llm_allowance_usd` tracks provider allowance and `llm_cost_usd` is the marginal cash deduction. Explicit provider cost takes precedence. Recognized subscription coverage without explicit cost charges no marginal cash. Other unpriced cash usage falls back to list cost when available. Subscription overhead is excluded.
+
+## Recovery and evidence
+
+The launcher uses `var/ai-paper-v1`. A single writer holds an advisory file lock. In `memory.sqlite`, the latest serialized arena and checksum in `paper_checkpoint_v1`, the append-only hourly report with net position transitions in `paper_steps_v1`, and model memory commit together. The worker regenerates `report.json` after a restart. An identical hour makes no new call. Preserve the entire directory when stopped. For a running database use SQLite's backup API. Protect local files as sensitive.
+
+A network failure retries with bounded requests and later polling. Missing hours are processed in order for protection and funding only, with a maximum advance of 24 hours. Missing evidence, corrupt state, a conflicting configuration or a larger gap stops the worker. Investigate before restarting. Never synthesize missing bars or edit a checkpoint. The supervisor checks report age after a 20-minute startup grace period and halts on an invalid report or age over 80 minutes. Loss of the supervisor closes the worker's control pipe. A worker failure exits the supervisor for operator review.
+
+## Remaining limitations
+
+* Stops use hourly OHLC and modeled slippage. A gap through a stop, queue priority, latency, partial fills, mark-price funding, changes in margin tiers and real protective order acknowledgement require additional evidence. Reconciliation covers simulator state and order counts only.
+* The research book retains floating-point arithmetic and exchange filter snapshots. The equity consistency tolerance is below one micro-USDT. This is insufficient for a production ledger. The AI paper policy is separate from the signed BTC guard.
+* LLM calls run synchronously inside the hourly update. SQLite cannot roll back a provider charge if a process dies before commit. Check provider usage after interruption. Missing usage, a dropped response and local call traces cannot establish an exact external invoice.
+* Historical replay uses archived candles, a pre-window liquidity rank, available filter snapshots and prior research knowledge. Forward ranks change. Historical model runs can see research findings derived later than the replay date. They cannot prove out-of-sample returns. Use a fresh forward cohort.
+* There is no automatic restart on persistent faults, external paging, unattended multi-month acceptance evidence, or live authorization. See [ADR 0019](adr/0019-ai-paper-isolation.md).

@@ -137,3 +137,17 @@ One path opens a demo position: `runtime.demoEntry` calls `execution.Executor`, 
 ## Next coding task
 
 Finish G00 source inventory, record goldens from Rust, and add Clock/serialization + config parsing as independent tested Go packages. Do not start exchange order submission before the guard and demo safety review.
+
+## Supervised AI paper and comparison evidence
+
+The [paper operations guide](AI_PAPER.md) supersedes the Phase 4 launch instructions for continuous operation. [ADR 0019](adr/0019-ai-paper-isolation.md) keeps the multi-symbol experiment isolated from signed execution. The previous research benchmarks predate changes to selection, billing, stop handling, exposure limits, wake scheduling and fill simulation.
+
+The forward worker now commits portfolio state, expert prices, a reconciliation record and memory in one SQLite transaction. It compares a DeepSeek-led paper arm against static and dynamic references. Unknown or ineligible expert allocations are refused. The paper supervisor can stop the worker independently and supplies no exchange signing credentials.
+
+On 2026-12-29 two local deterministic replays produced identical summary output over 2,928 hourly steps. The static arm ended at 144.3474 simulated USDT with 9.4002% maximum drawdown. Dynamic Math MoE ended at 116.1581 with 16.1154% maximum drawdown. Neither liquidated. These numbers describe one historical simulation and do not establish an AI advantage.
+
+```sh
+go run ./cmd/tetik ai-arena --start 2026-08-01 --end 2026-11-30 --step-hours 1 --max-symbols 40 --muse=false --deepseek=false --council=false
+```
+
+The replay requires the local research archive. The live provider smoke included one DeepSeek and Muse council review on a separate three-day historical sample and one-hour public paper comparisons. Single-close results measure initial exposure and fees. No long-duration soak or production approval is implied.
