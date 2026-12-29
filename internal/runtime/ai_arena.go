@@ -107,7 +107,7 @@ func runAIArena(ctx context.Context, args []string, out io.Writer) error {
 		ts := ds.Times[i]
 		view, highs, lows, fundDelta, ok := ds.BuildCausalView(ts, *stepHours)
 		if !ok {
-			continue
+			return fmt.Errorf("incomplete historical view at %d", ts)
 		}
 		err := ar.Step(ctx, view, highs, lows, fundDelta, func(armID, trigger string, tr aitrader.TurnResult) {
 			fmt.Fprintf(out, "  [WAKE] %s | %s | trigger=%s | calls=%d | list_cost=$%.5f | fallback=%v | cash=%.0f%%\n",
@@ -359,7 +359,7 @@ func applyPaper(ctx context.Context, dir string, ar *arena.Arena, client *llm.Cl
 			v.Prices[sym], hi[sym], lo[sym], fund[sym] = b.Close, b.High, b.Low, b.FundingRate
 			v.Betas[sym], v.Vols7d[sym] = a.TrailingBeta, a.TrailingVol7d
 			if sym == "BTCUSDT" {
-				v.BTCRegime = classifyPaperBTCRegime(a.Bars)
+				v.BTCRegime = arena.ClassifyBTCRegime(a.Bars)
 			}
 			v.Assets = append(v.Assets, a)
 		}
@@ -395,30 +395,6 @@ func applyPaper(ctx context.Context, dir string, ar *arena.Arena, client *llm.Cl
 		return err
 	}
 	return json.NewEncoder(out).Encode(rep)
-}
-
-func classifyPaperBTCRegime(bars []moe.HourlyFlowBar) string {
-	n := len(bars)
-	if n < 720 {
-		return "range_chop"
-	}
-	cNow := bars[n-1].Close
-	var sNow, sPrev float64
-	for i := n - 200; i < n; i++ {
-		sNow += bars[i].Close
-	}
-	sNow /= 200
-	for i := n - 272; i < n-72; i++ {
-		sPrev += bars[i].Close
-	}
-	sPrev /= 200
-	if cNow > sNow*1.02 && sNow > sPrev {
-		return "bull_trend"
-	}
-	if cNow < sNow*0.98 && sNow < sPrev {
-		return "bear_trend"
-	}
-	return "range_chop"
 }
 
 // The forward configuration has one AI arm. A review includes all of its

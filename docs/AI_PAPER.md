@@ -38,3 +38,22 @@ A network failure retries with bounded requests and later polling. Missing hours
 * LLM calls run synchronously inside the hourly update. SQLite cannot roll back a provider charge if a process dies before commit. Check provider usage after interruption. Missing usage, a dropped response and local call traces cannot establish an exact external invoice.
 * Historical replay uses archived candles, a pre-window liquidity rank, available filter snapshots and prior research knowledge. Forward ranks change. Historical model runs can see research findings derived later than the replay date. They cannot prove out-of-sample returns. Use a fresh forward cohort.
 * There is no automatic restart on persistent faults, external paging, unattended multi-month acceptance evidence, or live authorization. See [ADR 0019](adr/0019-ai-paper-isolation.md).
+
+## Reproducing the hourly reference comparison
+
+Use the local research archive and filter snapshot. The dates select UTC candle open dates. Each decision is timestamped at the end of its last closed hour. Historical and forward views share the same BTC trend and volatility classifier. Both test held positions against consecutive hourly bars, use the first stop crossing, and apply modeled slippage to the worse of trigger and opening price.
+
+```sh
+go run ./cmd/tetik ai-arena --start 2026-08-01 --end 2026-11-30 \
+  --step-hours 1 --max-symbols 40 --dir var/close-replay-1 \
+  --deepseek=false --muse=false --council=false
+```
+
+Two local runs produced byte-identical arena_report.json files for 2,928 hours. SHA-256 was `b857572e56d03280087c2db92f3293f86d647beb6b18bfaa2667a339aa769bf7`. The filter snapshot was fetched on 2026-12-29. Input archives are local and are not distributed with the code.
+
+| Arm | Final USDT from 100 | Maximum drawdown | Fees and slippage USDT |
+| --- | ---: | ---: | ---: |
+| Static | 138.3149 | 10.9356% | 21.6017 |
+| Dynamic Math MoE | 102.9649 | 17.3767% | 14.9338 |
+
+This supersedes earlier open-time labels and stop estimates. Neither run invoked a model. These results cannot quantify the incremental value of AI or support a live promotion.

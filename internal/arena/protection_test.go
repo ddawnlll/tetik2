@@ -31,7 +31,7 @@ func TestPreviewProtectionAndHalt(t *testing.T) {
 	if err := a.Step(context.Background(), v, nil, nil, nil, nil); err == nil || len(arm.Positions) != 1 || a.StepsCompleted != 0 {
 		t.Fatal("missing evidence changed book")
 	}
-	a.markAndProtect(arm, v, map[string]float64{"A": 11}, map[string]float64{"A": 8}, map[string]float64{"A": .001}, "day")
+	a.markAndProtect(arm, v, map[string]float64{"A": 11}, map[string]float64{"A": 8}, map[string]float64{"A": .001}, "day", map[string][]moe.HourlyFlowBar{"A": {{Open: 10, Low: 8, High: 11}}})
 	a.rebalanceArm(arm, v, sigs)
 	if arm.StopOutsCount != 1 || arm.FundingNetUSD >= 0 || len(arm.Positions) != 0 {
 		t.Fatal("stop/funding/reentry")
@@ -43,7 +43,7 @@ func TestPreviewProtectionAndHalt(t *testing.T) {
 	}
 	arm.EquityUSD = 100
 	v.AsOfMS++
-	a.markAndProtect(arm, v, nil, nil, nil, "tomorrow")
+	a.markAndProtect(arm, v, nil, nil, nil, "tomorrow", nil)
 	a.rebalanceArm(arm, v, sigs)
 	if arm.DailyLossHalted || !arm.HardHalted || len(arm.Positions) > 0 {
 		t.Fatal("hard halt reset")
@@ -80,5 +80,22 @@ func TestReconcileRejectsUnexplainedPositionAndCash(t *testing.T) {
 	arm.EquityUSD++
 	if err := arm.reconcile(); err == nil {
 		t.Fatal("unexplained equity")
+	}
+}
+
+func TestFirstCrossedHourAndGapSlippage(t *testing.T) {
+	bars := []moe.HourlyFlowBar{{Open: 100, Low: 91, High: 109}, {Open: 80, Low: 75, High: 120}, {Open: 60, Low: 59, High: 62}}
+	if px, hit := stopExecution(bars, 1, 90, .01); !hit || px != 79.2 {
+		t.Fatal(px, hit)
+	}
+	if px, hit := stopExecution(bars, -1, 110, 0); !hit || px != 110 {
+		t.Fatal(px, hit)
+	}
+	bars[1].Open = 120
+	if px, hit := stopExecution(bars, -1, 110, .01); !hit || px != 121.2 {
+		t.Fatal(px, hit)
+	}
+	if _, hit := stopExecution(bars, -1, 121, 0); hit {
+		t.Fatal("unreached stop")
 	}
 }

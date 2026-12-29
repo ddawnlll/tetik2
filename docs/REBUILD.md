@@ -159,3 +159,5 @@ The replay requires the local research archive. The live provider smoke included
 The AI paper supervisor now also owns an exclusive watch.lock. The read-only ai-watch --status command probes both owners and checks HALT and report freshness. See [paper operations](AI_PAPER.md).
 
 Forward model review intent is synced before provider I/O and checked against the committed wake on restart. The model client no longer repeats ambiguous gateway failures. See [recovery limitations](AI_PAPER.md).
+
+AI replay timestamps now denote closed hours. Both adapters use the same BTC shock and trend classification. Stop evaluation requires contiguous position history and prices gaps at the first adverse crossing. See [the updated deterministic comparison](AI_PAPER.md#reproducing-the-hourly-reference-comparison).

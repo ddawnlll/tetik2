@@ -336,8 +336,28 @@ func (a *Arena) step(ctx context.Context, view experts.MarketView, highs, lows, 
 	if a.Config.UseLLM && (a.client == nil || a.mem == nil) {
 		return fmt.Errorf("missing AI dependencies")
 	}
+	windows := make(map[string][]moe.HourlyFlowBar)
+	for _, asset := range view.Assets {
+		if n := len(asset.Bars); a.Config.StepHours > 0 && n >= a.Config.StepHours {
+			windows[asset.Symbol] = asset.Bars[n-a.Config.StepHours:]
+		}
+	}
 	for _, arm := range a.Arms {
 		for sym := range arm.Positions {
+			bars := windows[sym]
+			if len(bars) == 0 {
+				return fmt.Errorf("missing protection bars for %s", sym)
+			}
+			hi, lo := bars[0].High, bars[0].Low
+			for i, b := range bars {
+				if b.OpenMS != view.AsOfMS-int64(len(bars)-i)*3600000 || !(b.Low > 0 && b.Low <= min(b.Open, b.Close) && b.High >= max(b.Open, b.Close)) {
+					return fmt.Errorf("invalid protection bar for %s", sym)
+				}
+				hi, lo = max(hi, b.High), min(lo, b.Low)
+			}
+			if highs[sym] != hi || lows[sym] != lo || view.Prices[sym] != bars[len(bars)-1].Close {
+				return fmt.Errorf("inconsistent protection window for %s", sym)
+			}
 			px := view.Prices[sym]
 			_, known := fundingDelta[sym]
 			if !(px > 0 && highs[sym] >= px && lows[sym] > 0 && lows[sym] <= px && known && arm.Stops[sym] > 0) {
@@ -377,7 +397,7 @@ func (a *Arena) step(ctx context.Context, view experts.MarketView, highs, lows, 
 	for _, armID := range a.ArmOrder() {
 		arm := a.Arms[armID]
 		// Mark-to-market, intra-bar High/Low stops, funding, liquidation check!
-		a.markAndProtect(arm, view, highs, lows, fundingDelta, dateUTC)
+		a.markAndProtect(arm, view, highs, lows, fundingDelta, dateUTC, windows)
 		a.refresh(arm, view)
 		if arm.Liquidated {
 			arm.TotalSteps++
@@ -602,7 +622,21 @@ func (a *Arena) evaluateWakeTrigger(arm *ArmState, asOfMS int64, regimeChanged b
 	return ""
 }
 
-func (a *Arena) markAndProtect(arm *ArmState, view experts.MarketView, highs, lows, fundingDelta map[string]float64, dayUTC string) {
+// stopExecution uses the first crossed hour. A gap through the trigger
+// executes at the adverse open before applying the configured slippage.
+func stopExecution(bars []moe.HourlyFlowBar, qty, stop, slip float64) (float64, bool) {
+	for _, b := range bars {
+		if qty > 0 && b.Low <= stop {
+			return min(b.Open, stop) * (1 - slip), true
+		}
+		if qty < 0 && b.High >= stop {
+			return max(b.Open, stop) * (1 + slip), true
+		}
+	}
+	return 0, false
+}
+
+func (a *Arena) markAndProtect(arm *ArmState, view experts.MarketView, highs, lows, fundingDelta map[string]float64, dayUTC string, windows map[string][]moe.HourlyFlowBar) {
 	if arm.CurrentDayUTC != "" && arm.CurrentDayUTC != dayUTC && arm.DayOpenEquityUSD > 0 {
 		dr := arm.EquityUSD/arm.DayOpenEquityUSD - 1.0
 		arm.DailyReturns = append(arm.DailyReturns, dr)
@@ -638,15 +672,7 @@ func (a *Arena) markAndProtect(arm *ArmState, view experts.MarketView, highs, lo
 		}
 
 		// Intra-bar catastrophic hard stop check (tighter allowed by AI, never wider than 20%).
-		stopped := false
-		stopPx := 0.0
-		if pos.Qty > 0 && lo <= stop {
-			stopped = true
-			stopPx = math.Min(pos.LastMarkPrice, stop) * (1.0 - stopSlip)
-		} else if pos.Qty < 0 && hi >= stop {
-			stopped = true
-			stopPx = math.Max(pos.LastMarkPrice, stop) * (1.0 + stopSlip)
-		}
+		stopPx, stopped := stopExecution(windows[sym], pos.Qty, stop, stopSlip)
 		if stopped {
 			pnl := pos.Qty * (stopPx - pos.LastMarkPrice)
 			fee := math.Abs(pos.Qty*stopPx) * advCostRate(view.ADV30[sym], a.Config)

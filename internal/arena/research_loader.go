@@ -77,6 +77,9 @@ func LoadResearchDataset(dataDir string, maxSymbols int, startMS, endMS int64) (
 			return nil, err
 		}
 		const recSize = 128
+		if len(raw)%recSize != 0 {
+			return nil, errors.New("partial hourly archive record")
+		}
 		n := len(raw) / recSize
 		var out []rawHourBar
 		buf := make([]rawHourBar, n)
@@ -181,14 +184,15 @@ func LoadResearchDataset(dataDir string, maxSymbols int, startMS, endMS int64) (
 		ds.Symbols = append(ds.Symbols, c.sym)
 		ds.Bars[c.sym] = c.brs
 		m := make(map[int64]int, len(c.brs))
+		// The hour ending at a decision instant is the newest observable bar.
 		for i, b := range c.brs {
-			m[b.OpenMS] = i
+			m[b.OpenMS+3600000] = i
 		}
 		ds.ByTS[c.sym] = m
 	}
 	for _, b := range btcBars {
 		if b.OpenMS >= startMS && (endMS == 0 || b.OpenMS <= endMS) {
-			ds.Times = append(ds.Times, b.OpenMS)
+			ds.Times = append(ds.Times, b.OpenMS+3600000)
 		}
 	}
 	return ds, nil
@@ -197,6 +201,9 @@ func LoadResearchDataset(dataDir string, maxSymbols int, startMS, endMS int64) (
 // BuildCausalView constructs a strictly causal MarketView ending at asOfMS
 // (with exact intra-bar High/Low and settled funding over the prior stepHours).
 func (ds *ResearchDataset) BuildCausalView(asOfMS int64, stepHours int) (experts.MarketView, map[string]float64, map[string]float64, map[string]float64, bool) {
+	if stepHours < 1 || stepHours > 24 {
+		return experts.MarketView{}, nil, nil, nil, false
+	}
 	btcIdx, ok := ds.ByTS["BTCUSDT"][asOfMS]
 	if !ok || btcIdx < 725 {
 		return experts.MarketView{}, nil, nil, nil, false
@@ -220,6 +227,7 @@ func (ds *ResearchDataset) BuildCausalView(asOfMS int64, stepHours int) (experts
 	fundDelta := make(map[string]float64)
 	var btcFlowTail []moe.HourlyFlowBar
 
+symbols:
 	for _, sym := range ds.Symbols {
 		idx, ok := ds.ByTS[sym][asOfMS]
 		if !ok || idx < 725 {
@@ -231,6 +239,9 @@ func (ds *ResearchDataset) BuildCausalView(asOfMS int64, stepHours int) (experts
 		var winHi, winLo float64
 		for k := 0; k < 726; k++ {
 			b := src[idx-725+k]
+			if b.OpenMS != asOfMS-int64(726-k)*3600000 || !(b.Low > 0 && b.Low <= min(b.Open, b.Close) && b.High >= max(b.Open, b.Close)) {
+				continue symbols
+			}
 			hasSpot := !math.IsNaN(b.SpotQV) && b.SpotQV > 0 && !math.IsNaN(b.SpotTakerQV)
 			fr := b.FundingRate
 			if math.IsNaN(fr) {
@@ -324,13 +335,17 @@ func (ds *ResearchDataset) BuildCausalView(asOfMS int64, stepHours int) (experts
 		betas[sym] = beta
 		vols[sym] = vol7
 		adv[sym] = sumQV / 30.0
-		fundLast[sym] = last.FundingRate
+		for _, b := range tail[1:] {
+			if b.FundingRate != 0 {
+				fundLast[sym] = b.FundingRate
+			}
+		}
 		fundDelta[sym] = fd
 	}
 	if len(btcFlowTail) < 725 || len(assets) < 10 {
 		return experts.MarketView{}, nil, nil, nil, false
 	}
-	reg := classifyRegimeFromBars(btcFlowTail)
+	reg := ClassifyBTCRegime(btcFlowTail)
 	return experts.MarketView{
 		AsOfMS:         asOfMS,
 		BTCRegime:      reg,
@@ -345,9 +360,10 @@ func (ds *ResearchDataset) BuildCausalView(asOfMS int64, stepHours int) (experts
 	}, highs, lows, fundDelta, true
 }
 
-func classifyRegimeFromBars(bars []moe.HourlyFlowBar) string {
+// ClassifyBTCRegime applies the same closed-hour regime criteria to both feeds.
+func ClassifyBTCRegime(bars []moe.HourlyFlowBar) string {
 	n := len(bars)
-	if n < 720 {
+	if n < 721 {
 		return "range_chop"
 	}
 	cNow := bars[n-1].Close

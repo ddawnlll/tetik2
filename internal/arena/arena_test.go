@@ -65,6 +65,10 @@ func TestArenaDeterministicAndDualLLMAccounting(t *testing.T) {
 			pxs[sym] = lastPx
 			his[sym] = lastPx * 1.01
 			los[sym] = lastPx * 0.99
+			for _, b := range bars[len(bars)-cfg.StepHours:] {
+				his[sym] = max(his[sym], b.High)
+				los[sym] = min(los[sym], b.Low)
+			}
 			betas[sym] = 1.0
 			vols[sym] = 0.45
 			adv[sym] = 5_000_000.0
