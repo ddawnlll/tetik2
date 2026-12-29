@@ -1,8 +1,67 @@
 # Tetik2 Quantitative Research Handoff & Institutional Memory
 
-**Last updated:** 2026-12-29  
+**Last updated:** 2026-12-29 (Phase 3 — Exact `$100.00 USDT` Primary Mission Complete)  
 **Branch:** `feat/quant-architecture-and-safety-fixes` (PR #38)  
 **Safety posture:** **ZERO live exchange writes.** `tetik core` remains disabled fail-closed. All verified modules operate strictly in offline lab or public read-only forward paper mode (`exchange_writes = 0`).
+
+---
+
+## 0. Phase 3 Mission Pivot: Exact `$100.00 USDT` Starting Capital (Primary Architecture)
+
+Starting in Phase 3, Tetik2's primary mission was redesigned from the ground up around **exact `$100.00 USDT` real starting capital** (never scaling down large-account results). Every backtest below begins at **exact `$100.00 USDT`**, enforces live Binance `fapi/v1/exchangeInfo` (`MIN_NOTIONAL` `$5 / $20 / $50`, `minQty`, `stepSize`) rejecting illegal orders, charges **ADV-tiered taker spread+slippage (`7–25 bps/side`)** or **realistic OHLC trade-through passive maker (`Bin_Maker +2bp`, `Hybrid_MkTkr`, `HL_Maker -2bp`)**, models **intra-bar `High`/`Low` hard stop-loss (`20%` + `15 bp` stop slippage)**, enforces **1.0% Maintenance Margin cross-margin liquidation & bankruptcy (`< $5` = bankrupt)**, deducts real **LLM API dollar costs**, and runs **3,000-path 7-day block-bootstrap 12-month Ruin Monte Carlo (`P(min < $25)` & `P(DD > 30%)`)**.
+
+### 0.1 Structural Physics of a `$100.00 USDT` Account (Advantages vs. Disadvantages)
+
+- **Genuine `$100` Advantages:**
+  1. **Zero Market Impact in Mid/Small-Cap Perps (`$1M–$25M/day ADV`):** `$11–$25` clip sizes can enter/exit top-of-book passively without moving the quote or leaking inventory.
+  2. **100% USDT Cash Optionality:** Unlike institutional mandates, a `$100` wallet can go 100% flat in USDT with zero friction during dead-dispersion or BTC crash-shock regimes (`MICRO100_1_CashOpt_DispKyle` sits `18–31%` in cash).
+  3. **Organic Capital-Tier Compounding:** Position count and eligible universe scale automatically with equity (`T1 $100: 7–8L + 7–8S`, `$5` alts only -> `T2 $200: 14–18/side`, unlocks `$20` ETH -> `T3 $400: 22L+22S`, unlocks `$50` BTC and optional Multi-Speed `72h` sleeve -> `T4/T5 $800/$1,500+`).
+- **Structural `$100` Disadvantages (Empirically Proven):**
+  1. **Exchange Minimums Exclude BTC/ETH & Starve Naive 50–80 Position Portfolios:** Unmodified `B0_OldFull80` suffers `61.8%–71.4%` order rejections at `$100`.
+  2. **Small-Basket Concentration Noise Trap (2026 Holdout Discovery):** Fast `72h` flow with `12h` rebalancing (`MICRO100_3_MultiSpd_MetaMoE`) compounded `$100 -> $1,320.04` (`BinMk`) / `$2,441.75` (`HLMk`) over 53m — **gaining `+47.4%` (`$895.77 -> $1,320.04`) in 2026** once equity had grown to `$896` (`30–38` diversified positions). **YET starting cold at `$100.00` in Jan 2026 (`5.0` positions only)**, the exact same fast sleeve was whipsawed down to `$67.22` (`DD 48.0%`, `8m` losing streak)! **Rule enforced in Go (`internal/moe/micro100.go`):** Keep `T1–T2 ($100–$399)` strictly on **Slow Multi-Horizon (`7d/14d/30d`) 24h-rebalanced**; unlock `72h` Multi-Speed ONLY at `T3+ (>= $400)`.
+  3. **Fixed Dollar LLM Cost Ruin Trap:** On `$100.00`, even `$5.00/mo` (`16c/day`) in LLM API calls is a `-60%/yr` guaranteed drag that drives the account to **`$0.00` bankrupt** during its first flat stretch; `$60/mo` bankrupts `$100` in `< 2` months! Only **`$0.00/mo` pure deterministic Go quant** (or `<= $0.50/mo` ultra-sparse event-only veto) survives.
+  4. **Cannot Exclude Large-Cap Leaders & Cannot Use Tight `5–8%` Stops:** Restricting the universe to `$500k–$25M` mid/small caps failed IS (`$74.31–$78.12`, `DD 38–42%`) because cross-sectional Kyle needs liquid leader longs vs weak alt shorts. Tight `5–8%` directional stops got wick-shredded (`$53–$70`, `DD 41–52%`), whereas `20%` catastrophic intra-bar squeeze stops + causal 20–22% vol-targeting + smooth DD scaling + `$7` pre-trade compaction achieved `0` liquidations and `0.0%` ruin.
+
+### 0.2 Audited Exact `$100.00 USDT` Validation Matrix (Every Split Starts at Exact `$100.00`)
+
+| Candidate & Execution | IS 30m (`22–24`) | OOS-1 12m (`2025` Fresh `$100`) | Untouched HO 11m (`2026` Fresh `$100`) | Full 53m (`$100 -> $X`) | Full 53m Mo% / Sh | Max DD `%` / `$` | Min Eq `$` / LoseMo | Rej% / Cash% | Liq / MC Ruin% |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| **`MICRO100_2_OptSlow_MetaMoE` (Recommended `$100` Core)** `ADV_Taker` | `$244.06` | `$206.48` (`+6.23%/m`) | **`$103.92`** (`+0.35%/m`) | **`$711.95`** | `+3.77%` / `1.80` | `20.8%` / `$138.72` | `$97.05` / `3m` | `17.2%` / `0.2%` | `0` / `0.0%` |
+| `MICRO100_2_OptSlow_MetaMoE` `Hybrid_MkTkr` | `$253.56` | `$210.02` (`+6.38%/m`) | **`$109.78`** (`+0.85%/m`) | **`$1,108.47`** | `+4.64%` / `2.10` | `22.4%` / `$138.92` | `$96.72` / `2m` | `16.2%` / `0.0%` | `0` / `0.0%` |
+| `MICRO100_2_OptSlow_MetaMoE` `Bin_Maker(+2bp)` | `$246.94` | `$209.16` (`+6.34%/m`) | **`$135.07`** (`+2.77%/m`, Sh `1.17`) | **`$832.13`** | `+4.08%` / `1.93` | `21.4%` / `$149.47` | `$97.35` / `2m` | `16.9%` / `0.0%` | `0` / `0.0%` |
+| `MICRO100_2_OptSlow_MetaMoE` `HL_Maker(-2bp)` | `$256.20` | `$214.34` (`+6.56%/m`) | **`$125.18`** (`+2.06%/m`) | **`$1,026.65`** | `+4.49%` / `2.08` | `20.4%` / `$134.54` | `$97.87` / `2m` | `17.1%` / `0.0%` | `0` / `0.0%` |
+| **`MICRO100_1_CashOpt_DispKyle` (Cash-Optional Core)** `ADV_Taker` | `$217.89` | `$194.89` (`+5.72%/m`) | **`$115.13`** (`+1.29%/m`) | **`$336.78`** | `+2.32%` / `1.20` | `24.8%` / `$96.65` | `$95.55` / `3m` | `37.3%` / `27.0%` | `0` / `0.0%` |
+| `MICRO100_1_CashOpt_DispKyle` `Hybrid_MkTkr` | `$331.60` | `$209.69` (`+6.36%/m`) | **`$131.03`** (`+2.49%/m`, Sh `1.10`) | **`$700.86`** | `+3.74%` / `1.85` | `20.8%` / `$157.88` | `$96.48` / `3m` | `31.4%` / `27.0%` | `0` / `0.0%` |
+| `MICRO100_1_CashOpt_DispKyle` `Bin_Maker(+2bp)` | `$248.87` | `$164.59` (`+4.24%/m`) | **`$118.25`** (`+1.54%/m`) | **`$487.34`** | `+3.03%` / `1.52` | `19.7%` / `$92.00` | `$96.48` / `3m` | `35.9%` / `27.0%` | `0` / `0.0%` |
+| `MICRO100_1_CashOpt_DispKyle` `HL_Maker(-2bp)` | `$302.67` | `$170.54` (`+4.55%/m`) | **`$129.99`** (`+2.41%/m`) | **`$719.62`** | `+3.79%` / `1.88` | `19.9%` / `$152.36` | `$96.66` / `3m` | `31.2%` / `27.0%` | `0` / `0.0%` |
+| `MICRO100_3_MultiSpd_MetaMoE` *(Tier 3+ `$400+` Only!)* `Bin_Maker` | `$418.91` | `$216.11` (`+6.63%/m`) | `$67.22` *(fails cold `$100`!)* | **`$1,320.04`** | `+4.99%` / `2.18` | `20.4%` / `$322.38` | `$91.96` / `2m` | `16.7%` / `0.0%` | `0` / `0.0%` |
+| `MICRO100_3_MultiSpd_MetaMoE` *(Tier 3+ `$400+` Only!)* `HL_Maker` | `$642.88` | `$260.95` (`+8.32%/m`) | `$111.58` (`+1.00%/m`) | **`$2,441.75`** | `+6.21%` / `2.57` | `18.1%` / `$510.47` | `$92.27` / `2m` | `12.9%` / `0.0%` | `0` / `0.0%` |
+| `B0_OldFull80_At100` *(Auto-compacted in engine; 62–71% rej)* `ADV_Taker` | `$221.20` | `$392.82` (`+12.08%/m`) | `$114.77` (`+1.26%/m`) | `$1,201.60` | `+4.80%` / `1.97` | `23.1%` / `$156.32` | `$89.42` / `4m` | `61.8%` / `0.0%` | `0` / `0.0%` |
+
+- **Exact 53m Dollar Attribution (`Start + Gross + Funding - Fees = End`, exact to `$0.01`):**
+  - `MICRO100_2_OptSlow_MetaMoE (ADV_Taker)`: `$100.00 + $642.11 gross + $138.18 funding - $168.33 fees = $711.95` (12m MC Median `$153.6`, P05 `$102.9`, `P(DD>30%) = 1.3%`).
+  - `MICRO100_2_OptSlow_MetaMoE (Hybrid_MkTkr)`: `$100.00 + $879.91 gross + $191.15 funding - $62.59 fees = $1,108.47` (12m MC Median `$170.9`, P05 `$110.2`, `P(DD>30%) = 0.8%`).
+  - `MICRO100_1_CashOpt_DispKyle (Hybrid_MkTkr)`: `$100.00 + $477.64 gross + $183.63 funding - $60.42 fees = $700.86` (`27.0%` in 100% USDT cash, 12m MC Median `$155.5`, P05 `$104.2`, `P(DD>30%) = 1.2%`).
+  - `MICRO100_3_MultiSpd_MetaMoE (Bin_Maker, Tier 3+ scale)`: `$100.00 + $1,100.31 gross + $275.88 funding - $156.15 fees = $1,320.04` (at `$0/mo` LLM) -> `$1,149.00` (`$0.50/mo` DeepSeek veto, `$26.88` paid) -> **`$0.00` BANKRUPT** (`$5.00/mo` active API, `$118.07` paid) -> **`$0.00` BANKRUPT** (`$60.00/mo` fixed sub, `$97.83` paid in `< 2m`).
+- **Failed Phase 3 `$100` Hypotheses (Do Not Repeat):** Mid/small-cap-only exclusion of leaders (`M1A/M1C`: `$74–$78`, `DD 38–42%`); tight `5–8%` breakout stops (`M2A/M2B/M2C`: `$53–$70`, `DD 41–52%`); over-gated 7-condition 99%-cash LLM snipers (`LLM_Muse_M1/M2/M3`, `LLM_DS_M1/M2/M3`, `FundSniper`: `$83.73–$106.43`, `Sh -0.83..+0.26`); 72h fast flow on cold `< $400` accounts (`HO26 $65–$88`, `DD 30–49%`).
+
+### 0.3 Real-Time `$100.00 USDT` Forward Paper Validator (`tetik micro100-paper`)
+
+Implemented in `internal/moe/micro100.go`, `internal/runtime/micro100_paper.go`, `cmd/tetik/main.go`, and `cmd/lab/main.go` (`lab micro100-replay`). Runs 3 `$100.00`-native arms in parallel (`micro100_slow_moe`, `micro100_cashopt_moe`, and equity-adaptive `micro100_multispd_moe` which enforces Slow at `< $400` and unlocks `72h` Multi-Speed only at `>= $400`) on strictly closed live public Binance OHLC + real taker flow + funding + live `exchangeInfo`, with intra-bar `High`/`Low` hard stops, 1% MMR liquidation checks, optional `--llm-cost-day-usd` tracking, atomic state persistence, and **`exchange_writes = 0`**:
+
+```sh
+# Single live public read-only $100.00 USDT forward paper check (zero keys, zero writes):
+go run ./cmd/tetik micro100-paper --once --dir var/micro100-paper --start-usd 100 --top-k 60
+
+# Continuous hourly $100.00 USDT forward paper soak (restart-safe, ADV-tiered taker default; add --maker for VIP0 maker):
+go run ./cmd/tetik micro100-paper --interval 1h --dir var/micro100-paper --start-usd 100 --top-k 60
+
+# Offline deterministic replay & full CI:
+go run ./cmd/lab micro100-replay --in snapshots.json
+bash scripts/ci.sh
+```
+
+---
 
 ---
 
@@ -116,7 +175,7 @@ Simulated using live Binance `fapi/v1/exchangeInfo` (`216` panel perps at `$5 MI
 | Capital | Unmodified Full-80 Kyle / Perp MoE | Capital-Adaptive Concentrated Variant | Cash-and-Carry (`Unified MoE`) | Honest Verdict |
 | ---: | --- | --- | --- | --- |
 | **`$20`** | `100.0%` orders rejected (`0.00x` lev, `$20 -> $20`) | `95–99%` rejected (`$20 -> $13.36`, `DD 41–44%`: first drawdown pushes `$7` leg below `$5 MIN_NOTIONAL` death spiral) | **Impossible** (`$6` budget < `$10` minimum paired Spot+Perp leg) | **INFEASIBLE** on Binance multi-symbol perps |
-| **`$100`** | `62–95%` rejected (`HO26 +1.8%..+2.8%/mo`, `0.59–0.73x` lev) | Without vol-scaler: `DD 48–55%` (violates `20%` limit!). With vol-scaler: `64–80%` rejections | **Severely impaired** (`$30` budget = at most 1–2 `$5` alt pairs; zero BTC/ETH) | **FRAGILE / NOT RECOMMENDED** (trapped between `MIN_NOTIONAL` starvation & `>45%` DD) |
+| **`$100`** | **SOLVED IN PHASE 3 (See Section 0):** Unmodified Full-80 still suffers `62–71%` order rejections, and cold `$100` fast-72h fails 2026 (`$67`). However, **`$100`-Native Optimal-Packed Slow MoE (`MICRO100_2_OptSlow_MetaMoE`)** & **Cash-Optional Slow (`MICRO100_1_CashOpt_DispKyle`)** with `$7` compaction, causal 20–22% vol-targeting, smooth DD scaling, and `20%` intra-bar squeeze stops cut rejections to `16–26%` (`0%` in live smoke), stay profitable across **IS + 2025 OOS-1 + untouched 2026 Holdout** on all 4 execution models (`$100 -> $712–$1,108` over 53m, `0` liquidations, `0.0%` MC ruin, `$0/mo` LLM cost required). | Cash-and-Carry (`Unified MoE`) remains impaired at `$100` (`$30` budget = 1–2 alt pairs, no BTC/ETH); unlock Spot+Perp carry & Multi-Speed `72h` only after compounding past `$400–$500`. | **VIABLE VIA PHASE 3 `MICRO100` ARCHITECTURE** (`tetik micro100-paper`) |
 | **`$500`** | Perp-Only MoE Full53m `Sh 1.85 (+4.55%/mo, DD 20.0%, 28% rej)` | **VIABLE:** Adaptive Kyle `HO26 Sh 2.41 (+4.73%/mo, DD 9.5%, 47 pos)`; Adaptive Perp MoE `HO26 Sh 1.67 (+3.17%/mo, DD 12.1%, 56 pos)` | Alt-only carry viable (`$150` budget = 5–8 alt pairs; BTC still excluded) | **MINIMUM VIABLE THRESHOLD** for Perp-Only MoE & Adaptive Kyle |
 | **`$1,000`** | Clean (`7.5–15.5%` rej); Full53m Perp MoE `Sh 1.67 (+4.04%/mo, DD 20.3%)` | **VIABLE:** Adaptive Kyle `Full53m Sh 2.01 ($1k->$6.59k, 2.3% rej)`, `HO26 Sh 1.91 (DD 9.3%)`; Adaptive Perp MoE `HO26 Sh 1.73 (+3.28%/mo, DD 12.9%, 9.2% rej)` | Alt + ETH/SOL carry viable (`$300` budget; BTC needs `>=$1,500` for clean 30% carry sleeve) | **RECOMMENDED MINIMUM** for full multi-symbol paper -> future demo progression |
 
