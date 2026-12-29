@@ -205,3 +205,30 @@ func TestDecisionBudgetAllowsCorrectionAndCash(t *testing.T) {
 		t.Fatal(res)
 	}
 }
+
+func TestPreviewAndCommitShareAllocationBounds(t *testing.T) {
+	reg := experts.NewDefaultRegistry()
+	in := TurnInput{Registry: reg, Signals: map[string]experts.Signal{experts.IDKyleSlowMN: {Valid: true}}, Portfolio: PortfolioSummary{EquityUSD: 100, HardRiskLimits: HardRiskLimits{MaxGrossLeverage: 2.4}}}
+	for _, commit := range []bool{false, true} {
+		extra := ""
+		if commit {
+			extra = `,"thesis":"trend","risk_plan":"tight stop"`
+		}
+		const active = `"expert_weights":{"kyle_slow_mn":1},"cash_pct":0,"target_gross":1`
+		for _, body := range []string{
+			active + `,"target_gross":2`, active + `,"CASH_PCT":100`, active + `,"stop_loss_pct":null`, active + `,"stop_loss_pct":0`, active + `,"used_fallback":false`,
+			`"expert_weights":{"kyle_slow_mn":0,"kyle_slow_mn":1},"cash_pct":0,"target_gross":1`,
+			`"expert_weights":{"kyle_slow_mn":1},"cash_pct":0,"target_gross":0`,
+			`"expert_weights":{"kyle_slow_mn":1},"target_gross":1`,
+			`"expert_weights":{},"cash_pct":100,"target_gross":1`,
+		} {
+			if _, err := decodeAllocation("{"+body+extra+"}", in, commit); err == nil {
+				t.Fatalf("commit=%v accepted %s", commit, body)
+			}
+		}
+		d, err := decodeAllocation("{"+active+`,"stop_loss_pct":0.10`+extra+"}", in, commit)
+		if err != nil || d.TargetGross != 1 || d.StopLossPct != .10 {
+			t.Fatal(d, err)
+		}
+	}
+}

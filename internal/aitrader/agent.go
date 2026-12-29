@@ -413,7 +413,7 @@ func defaultFallbackDecision(_ map[string]float64, reason string) Decision {
 }
 
 func validateProposal(d Decision, in TurnInput) error {
-	if d.UsedFallback || d.ExpertWeights == nil || d.CashPct < 0 || d.CashPct > 100 || d.TargetGross < 0 || d.TargetGross > in.Portfolio.HardRiskLimits.MaxGrossLeverage || (d.StopLossPct != 0 && (d.StopLossPct < .08 || d.StopLossPct > .20)) || d.Confidence < 0 || d.Confidence > 1 {
+	if (d.CashPct < 100 && d.TargetGross <= 0) || (d.CashPct == 100 && d.TargetGross != 0) || d.UsedFallback || d.ExpertWeights == nil || d.CashPct < 0 || d.CashPct > 100 || d.TargetGross < 0 || d.TargetGross > in.Portfolio.HardRiskLimits.MaxGrossLeverage || (d.StopLossPct != 0 && (d.StopLossPct < .08 || d.StopLossPct > .20)) || d.Confidence < 0 || d.Confidence > 1 {
 		return errors.New("invalid allocation bounds")
 	}
 	allowed := map[string]bool{}
@@ -487,12 +487,6 @@ func sanitizeDecision(d Decision, in TurnInput) Decision {
 	// Clamp target gross, stop loss, and wake schedule within Go risk envelope.
 	if d.CashPct == 100 {
 		d.TargetGross = 0
-	} else if d.TargetGross <= 0 || d.TargetGross > in.Portfolio.HardRiskLimits.MaxGrossLeverage {
-		if d.TargetGross <= 0 {
-			d.TargetGross = 1.9
-		} else {
-			d.TargetGross = in.Portfolio.HardRiskLimits.MaxGrossLeverage
-		}
 	}
 	if d.StopLossPct < 0.08 || d.StopLossPct > 0.20 {
 		d.StopLossPct = 0.20
@@ -551,7 +545,8 @@ func traderToolDefs() []json.RawMessage {
 		"direct_tilts":   map[string]any{"type": "object"},
 		"cash_pct":       map[string]any{"type": "number"},
 		"target_gross":   map[string]any{"type": "number"},
-	})
+		"stop_loss_pct":  map[string]any{"type": "number"},
+	}, "expert_weights", "cash_pct", "target_gross")
 	add("record_reflection", "Save a concise durable reflection/experience note tied to the current regime and experts.", map[string]any{
 		"category":     map[string]any{"type": "string", "enum": []string{"win_pattern", "mistake", "regime_shift", "risk_lesson", "general"}},
 		"experts_tags": map[string]any{"type": "string"},
@@ -574,7 +569,7 @@ func traderToolDefs() []json.RawMessage {
 		"expert_weights":  map[string]any{"type": "object", "description": "Map of expert_id -> weight (0..1). Remaining weight becomes USDT cash."},
 		"direct_tilts":    map[string]any{"type": "object", "description": "Optional symbol -> signed weight tilt (e.g. {'SOLUSDT': 0.12})."},
 		"cash_pct":        map[string]any{"type": "number", "description": "Explicit USDT cash reserve 0..100."},
-		"target_gross":    map[string]any{"type": "number", "description": "Desired gross leverage (clipped to hard max)."},
+		"target_gross":    map[string]any{"type": "number", "description": "Positive gross for an active allocation, zero for 100% cash. Must respect the hard limit."},
 		"stop_loss_pct":   map[string]any{"type": "number", "description": "Per-position catastrophic stop (0.08..0.20)."},
 		"next_wake_hours": map[string]any{"type": "integer", "description": "Adaptive hours until next scheduled review (12..336)."},
 		"thesis":          map[string]any{"type": "string"},
@@ -682,17 +677,14 @@ func executeTraderTool(ctx context.Context, tc llm.ToolCall, in TurnInput, commi
 		}, nil
 
 	case "simulate_allocation":
-		var d Decision
-		if err := json.Unmarshal([]byte(args), &d); err != nil {
-			return nil, err
-		}
-		if err := validateProposal(d, in); err != nil {
+		d, err := decodeAllocation(args, in, false)
+		if err != nil {
 			return nil, err
 		}
 		if in.Preview == nil {
 			return nil, errors.New("execution preview unavailable")
 		}
-		return in.Preview(sanitizeDecision(d, in)), nil
+		return in.Preview(d), nil
 
 	case "record_reflection":
 		if in.Memory == nil {
@@ -743,26 +735,14 @@ func executeTraderTool(ctx context.Context, tc llm.ToolCall, in TurnInput, commi
 		return map[string]any{"queued": true, "id": id}, nil
 
 	case "commit_portfolio_decision":
-		var required struct {
-			Cash  *float64 `json:"cash_pct"`
-			Gross *float64 `json:"target_gross"`
+		if *committed {
+			return nil, errors.New("duplicate decision")
 		}
-		if err := json.Unmarshal([]byte(args), &required); err != nil || required.Cash == nil || required.Gross == nil {
-			return nil, errors.New("cash_pct and target_gross required")
-		}
-		var d Decision
-		decoder := json.NewDecoder(strings.NewReader(args))
-		decoder.DisallowUnknownFields()
-		if err := decoder.Decode(&d); err != nil {
+		d, err := decodeAllocation(args, in, true)
+		if err != nil {
 			return nil, err
 		}
-		if err := validateProposal(d, in); err != nil {
-			return nil, err
-		}
-		if *committed || len(d.Thesis) > 4096 || len(d.RiskPlan) > 4096 || strings.TrimSpace(d.Thesis) == "" || strings.TrimSpace(d.RiskPlan) == "" || (d.CashPct < 100 && d.TargetGross <= 0) {
-			return nil, errors.New("incomplete or duplicate decision")
-		}
-		*outDec = sanitizeDecision(d, in)
+		*outDec = d
 		*committed = true
 		return map[string]any{
 			"committed":       true,

@@ -161,3 +161,5 @@ The AI paper supervisor now also owns an exclusive watch.lock. The read-only ai-
 Forward model review intent is synced before provider I/O and checked against the committed wake on restart. The model client no longer repeats ambiguous gateway failures. See [recovery limitations](AI_PAPER.md).
 
 AI replay timestamps now denote closed hours. Both adapters use the same BTC shock and trend classification. Stop evaluation requires contiguous position history and prices gaps at the first adverse crossing. See [the updated deterministic comparison](AI_PAPER.md#reproducing-the-hourly-reference-comparison).
+
+Preview and commitment share allocation decoding, required exposure fields and stop validation. Duplicate keys, nulls, case aliases, and inconsistent cash and gross proposals are rejected before simulation.
