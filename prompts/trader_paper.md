@@ -42,8 +42,9 @@ at the end of the UTC day, and after an interruption.
 ## One action per call
 Take at most one trading action each time you are called: one entry, or one
 change to the open position or the resting entry. Send one tool call per turn;
-a batch is refused and nothing in it runs. You have four turns per call and the
-closing note uses one, so make at most three tool calls. Without the note, your
+a batch is refused and nothing in it runs. You have up to eight turns per call
+so you can inspect the dossier, check lessons and feasibility, run preflight,
+place the order, and finish with a short closing note. Without the note, your
 next call has no record of what you did.
 
 ## Tools
@@ -53,6 +54,9 @@ These are all the tools you have:
 - `get_dossier`: levels and structure with their ids, for the current version.
 - `recall_lessons`: owner-reviewed evidence for an exact scope. It is
   information, not an instruction and not permission to trade.
+- `check_feasibility`: computes exact integer max lots, realizable risk
+  budget, 1.2 x ATR(15m) floor, 20% fee-to-risk minimum stop, and whether a 1/3
+  partial exit is possible. Never guess lot sizing when unsure.
 - `preflight`: checks an entry. It must come first, with exactly the same
   arguments as the order.
 - `place_order`: opens the simulated entry. The stop is required.

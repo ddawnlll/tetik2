@@ -1,6 +1,6 @@
 # config/models.toml
 [providers.opencode-go]
-base_url = "https://opencode.ai/zen/go/v1"
+base_url = "https://opencode.ai/inference/go/openai/v1"
 api_key_env = "OPENCODE_GO_API_KEY"
 monthly_budget_usd = 100.0
 windows = [ { span = "5h", share = 0.20 }, { span = "7d", share = 0.50 }, { span = "30d", share = 1.00 } ]
@@ -21,23 +21,27 @@ provider = "opencode-go"
 context_window = 1_000_000
 compact_at = 300_000                         # budget-driven, see Model layer
 compact_to = 90_000
+max_tokens = 12288                           # includes reasoning_content budget (live high-effort peaked >4074 tokens)
+monthly_quota_usd = 100.0                    # verified from OpenCode Go catalog 2026-12-29
 vision = false                               # verified by the vision exam, card T27
 tools = true
 json_schema = true
 
 [models."muse-ember-1.1"]
 provider = "opencode-go"
-context_window = 1_000_000
+context_window = 1_048_576
 compact_at = 300_000
 compact_to = 90_000
+max_tokens = 16384                           # live effort=max used 1475..5603+ reasoning tokens on real candidates
+monthly_quota_usd = 60.0                     # verified from OpenCode Go catalog 2026-12-29
 vision = false
 tools = true
 json_schema = true
-price_per_mtok = { input = 0.075, output = 0.30, cache_read = 0.003, peak_multiplier = 1.0 }
+price_per_mtok = { input = 0.07, output = 0.35, cache_read = 0.002, peak_multiplier = 1.0 }
 
 [roles]
-trader      = { model = "deepseek-v4.1-flash", effort = "auto", sticky_session = true }
-trader_muse = { model = "muse-ember-1.1", effort = "max", sticky_session = true }
+trader      = { model = "deepseek-v4.1-flash", effort = "high", max_tokens = 12288, sticky_session = true }
+trader_muse = { model = "muse-ember-1.1", effort = "max", max_tokens = 16384, sticky_session = true }
 structure  = { model = "deepseek-v4.1-flash" }
 setup      = { model = "deepseek-v4.1-flash" }
 flow       = { model = "deepseek-v4.1-flash" }

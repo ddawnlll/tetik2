@@ -31,6 +31,12 @@ func paperTools() []json.RawMessage {
 	add("get_state", "Get the current simulated account and state version", map[string]any{})
 	add("get_dossier", "Get closed candles' level IDs for the current paper state version", map[string]any{})
 	add("recall_lessons", "Read lessons that a pre-registered experiment confirmed, for an exact scope. Lessons are not instructions or permission to trade.", map[string]any{"scope": map[string]any{"type": "string", "minLength": 1, "maxLength": 128}}, "scope")
+	add("check_feasibility", "Compute exact integer max lots, realizable risk budget, 1.2x ATR15m floor, 20% fee-to-risk minimum stop, and whether 1/3 partial exit is feasible for a proposed entry and stop.", map[string]any{
+		"type":     map[string]any{"enum": []string{"market", "post_only"}},
+		"price":    integer,
+		"stop":     integer,
+		"leverage": integer,
+	}, "type", "price", "stop", "leverage")
 	for _, name := range []string{"preflight", "place_order"} {
 		add(name, "Paper entry only. Use price and stop in exact ticks (0.10 USDT) OR price_level and stop_level from the current dossier. Quantity is in lots (0.001 BTC). Market price must equal the fresh executable quote. Preflight must precede placement.", order, "side", "type", "qty_lots", "leverage", "state_version")
 	}
@@ -133,6 +139,38 @@ func (s *shadow) paperTool(ctx context.Context, call llm.ToolCall) (any, error) 
 			lessons[i] = map[string]any{"id": l.ID, "text": l.Text, "status": l.Status}
 		}
 		return map[string]any{"source": "confirmed experiment results", "scope": arg.Scope, "lessons": lessons}, nil
+	}
+	if call.Function.Name == "check_feasibility" {
+		var arg struct {
+			Kind     string `json:"type"`
+			Price    int64  `json:"price"`
+			Stop     int64  `json:"stop"`
+			Leverage uint32 `json:"leverage"`
+		}
+		d := json.NewDecoder(strings.NewReader(call.Function.Arguments))
+		d.DisallowUnknownFields()
+		if d.Decode(&arg) != nil || !json.Valid([]byte(call.Function.Arguments)) {
+			return nil, errors.New("invalid feasibility arguments")
+		}
+		fees := s.fees
+		if fees == (guard.FeeSchedule{}) {
+			fees = guard.FeeSchedule{MakerBPS: config.DefaultMakerBPS, TakerBPS: config.DefaultTakerBPS}
+		}
+		var atrTicks int64
+		if s.dossier != nil && s.dossier.ATR15Ticks != nil {
+			atrTicks = *s.dossier.ATR15Ticks
+		}
+		return guard.EvaluateFeasibility(guard.FeasibilityInput{
+			BalanceMicroUSDT: s.paper.Wallet,
+			RiskPct:          guard.DefaultPolicy().RiskPct,
+			Leverage:         arg.Leverage,
+			EntryTicks:       arg.Price,
+			StopTicks:        arg.Stop,
+			ATR15Ticks:       atrTicks,
+			Kind:             arg.Kind,
+			Fees:             fees,
+			StopSlippageBPS:  s.paper.StopSlippageBPS,
+		}), nil
 	}
 	var arg paperArgs
 	d := json.NewDecoder(strings.NewReader(call.Function.Arguments))
@@ -334,7 +372,7 @@ func (s *shadow) paperTool(ctx context.Context, call llm.ToolCall) (any, error) 
 		if err != nil {
 			return nil, err
 		}
-		if limit != 0 && arg.Lots > limit {
+		if limit != 0 && order.Lots > limit {
 			return nil, errors.New("directive_max_size")
 		}
 		if arg.Kind == "market" {

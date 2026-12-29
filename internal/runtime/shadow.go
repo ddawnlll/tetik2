@@ -32,6 +32,7 @@ type shadow struct {
 	now                                  func() time.Time
 	client                               *llm.Client
 	model, role, reasoningEffort         string
+	maxTokens                            int
 	candidateMode                        bool
 	responseFormat                       json.RawMessage
 	trader, root, checkpoint, statusPath string
@@ -291,16 +292,44 @@ func (s *shadow) wake(ctx context.Context, rows []candle) error {
 		}
 	}
 	s.dossier, s.dossierVersion = &dossier, s.paper.Version
-	observation := map[string]any{"wake_id": wakeID, "wake_reason": reason, "observe_only": !s.paperActions, "symbol": "BTCUSDT", "state": s.status(ctx), "candles_1m": rows, "indicators_1m": observationIndicators(rows), "dossier": dossier}
+	observation := map[string]any{"wake_id": wakeID, "wake_reason": reason, "observe_only": !s.paperActions, "symbol": "BTCUSDT", "now_ms": now.UnixMilli(), "state": s.status(ctx), "candles_1m": rows, "indicators_1m": observationIndicators(rows), "dossier": dossier}
 	if haveQuote {
 		observation["quote"] = bq.Market
+	}
+	if (s.paperActions || s.candidateMode) && haveQuote && dossier.ATR15Ticks != nil && *dossier.ATR15Ticks > 0 {
+		ref := bq.Market.Last
+		minDist := (*dossier.ATR15Ticks*6 + 4) / 5
+		if minDist > 0 && ref > minDist {
+			fees := s.fees
+			if fees == (guard.FeeSchedule{}) {
+				fees = guard.FeeSchedule{MakerBPS: config.DefaultMakerBPS, TakerBPS: config.DefaultTakerBPS}
+			}
+			frep := guard.EvaluateFeasibility(guard.FeasibilityInput{
+				BalanceMicroUSDT: s.paper.Wallet,
+				RiskPct:          guard.DefaultPolicy().RiskPct,
+				Leverage:         guard.MaxLeverage,
+				EntryTicks:       ref,
+				StopTicks:        ref - minDist,
+				ATR15Ticks:       *dossier.ATR15Ticks,
+				Kind:             "post_only",
+				Fees:             fees,
+				StopSlippageBPS:  s.paper.StopSlippageBPS,
+			})
+			observation["feasibility_min_stop"] = frep
+		}
 	}
 	candidateID := fmt.Sprintf("BTCUSDT-%d-%d", wakeID, latest.At)
 	var allowedFields map[string]bool
 	if s.candidateMode {
 		var fieldList []string
 		allowedFields, fieldList = candidateAllowedFields(dossier, observation)
+		if _, ok := observation["feasibility_min_stop"]; ok {
+			allowedFields["feasibility_min_stop"] = true
+			fieldList = append(fieldList, "feasibility_min_stop")
+			slices.Sort(fieldList)
+		}
 		observation["candidate_id"] = candidateID
+		observation["suggested_expiry_ms"] = now.Add(time.Hour).UnixMilli()
 		observation["allowed_evidence_field_ids"] = fieldList
 	}
 	paperActions := s.paperActions
@@ -352,9 +381,17 @@ func (s *shadow) wake(ctx context.Context, rows []candle) error {
 	unlock()
 
 	mutatedThisWake := false
-	maxTurns := 4
+	maxTurns := 8
 	if candidateMode {
 		maxTurns = 1
+	}
+	maxTokens := s.maxTokens
+	if maxTokens <= 0 {
+		if effort == "max" {
+			maxTokens = 16384
+		} else {
+			maxTokens = 12288
+		}
 	}
 	for turn := 0; turn < maxTurns; turn++ {
 		if turn > 0 {
@@ -373,7 +410,7 @@ func (s *shadow) wake(ctx context.Context, rows []candle) error {
 		req := llm.Request{
 			Model:           modelName,
 			Messages:        requestMessages,
-			MaxTokens:       1200,
+			MaxTokens:       maxTokens,
 			Tools:           tools,
 			ReasoningEffort: effort,
 		}
@@ -515,8 +552,22 @@ func (s *shadow) wake(ctx context.Context, rows []candle) error {
 	return nil
 }
 
-// recordUsage stores the cost of one billed reply. A non-empty reason means the
-// cost cannot be measured.
+func usdToMicro(v float64) int64 {
+	if math.IsNaN(v) || math.IsInf(v, 0) || v <= 0 {
+		return 0
+	}
+	scaled := v * 1_000_000
+	if scaled >= float64(math.MaxInt64) {
+		return math.MaxInt64
+	}
+	return int64(math.Round(scaled))
+}
+
+// recordUsage stores the cost of one billed reply. When the gateway supplies
+// real OpenCode Go billing metadata (usage.opencode / usage.cost), it records
+// actual quota allowance separately from cash cost (0 while inside Go quota)
+// instead of double-counting subscription usage as marginal cash spend.
+// A non-empty reason means the cost cannot be measured.
 func (s *shadow) recordUsage(ctx context.Context, now time.Time, reply llm.Reply, effectivePrompt string) (string, error) {
 	prices := s.prices
 	if prices.Input == 0 && prices.Output == 0 {
@@ -534,6 +585,30 @@ func (s *shadow) recordUsage(ctx context.Context, now time.Time, reply llm.Reply
 	if err != nil {
 		return "invalid_usage", nil
 	}
+	cashCost := cost
+	listCost := cost
+	allowance := cost
+	billingSource := "estimated_list"
+	if used.OpenCode != nil {
+		if used.OpenCode.BillingSource != "" {
+			billingSource = used.OpenCode.BillingSource
+		}
+		if used.OpenCode.ListCost > 0 {
+			listCost = usdToMicro(used.OpenCode.ListCost)
+		}
+		if used.OpenCode.Allowance > 0 {
+			allowance = usdToMicro(used.OpenCode.Allowance)
+			cost = allowance
+		}
+		if used.Cost != nil {
+			cashCost = usdToMicro(*used.Cost)
+		} else if billingSource == "go" {
+			cashCost = 0
+		}
+	} else if used.Cost != nil {
+		cashCost = usdToMicro(*used.Cost)
+		billingSource = "provider_reported"
+	}
 	tx, err := s.db.SQL().BeginTx(ctx, nil)
 	if err != nil {
 		return "", err
@@ -549,7 +624,23 @@ func (s *shadow) recordUsage(ctx context.Context, now time.Time, reply llm.Reply
 	if _, err = tx.ExecContext(ctx, `INSERT INTO llm_steps(role,model,provider,prompt_sha,input_tokens,cache_hit_tokens,output_tokens,cost_micro_usd,latency_ms) VALUES (?,?,?,?,?,?,?,?,?)`, roleName, reply.Model, "opencode-go", fmt.Sprintf("%x", sha256.Sum256([]byte(effectivePrompt))), used.Input, cached, used.Output, cost, reply.Latency.Milliseconds()); err != nil {
 		return "", err
 	}
-	return "", tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return "", err
+	}
+	if used.OpenCode != nil || used.OutputDetails.Reasoning > 0 || used.Cost != nil {
+		detail, _ := json.Marshal(map[string]any{
+			"role":                 roleName,
+			"model":                reply.Model,
+			"billing_source":       billingSource,
+			"reasoning_tokens":     used.OutputDetails.Reasoning,
+			"list_cost_micro_usd":  listCost,
+			"allowance_micro_usd":  allowance,
+			"cash_cost_micro_usd":  cashCost,
+			"quota_cost_micro_usd": cost,
+		})
+		_, _ = s.db.AppendEvent(ctx, now.UnixMilli(), "shadow_usage_detail", detail)
+	}
+	return "", nil
 }
 
 // delayModel pauses model calls after a provider error. It must not use the

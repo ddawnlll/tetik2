@@ -44,6 +44,7 @@ type SweepFlowCandidate struct {
 	RetestEntry          int64  `json:"retest_entry_e8"`
 	Stop                 int64  `json:"stop_e8"`
 	Target2R             int64  `json:"target_2r_e8"`
+	Target3R             int64  `json:"target_3r_e8"`
 	HoldMS               int64  `json:"hold_ms"`
 	SweepTakerDelta      int64  `json:"sweep_taker_delta"`
 	SweepVolumeRatioPPM  int64  `json:"sweep_volume_ratio_ppm"`
@@ -199,6 +200,7 @@ func ScanSweepFlow(symbol string, bars []Bar, oiDeltaPPM *int64, cfg SweepFlowCo
 						RetestEntry:          sweepBar.High,
 						Stop:                 stop,
 						Target2R:             satAdd(lastBar.Close, satMul(dist, 2)),
+						Target3R:             satAdd(lastBar.Close, satMul(dist, 3)),
 						HoldMS:               holdMS,
 						SweepTakerDelta:      sweepDelta,
 						SweepVolumeRatioPPM:  volRatioPPM,
@@ -246,6 +248,7 @@ func ScanSweepFlow(symbol string, bars []Bar, oiDeltaPPM *int64, cfg SweepFlowCo
 						RetestEntry:          sweepBar.Low,
 						Stop:                 stop,
 						Target2R:             target2R,
+						Target3R:             max(satSub(lastBar.Close, satMul(dist, 3)), 0),
 						HoldMS:               holdMS,
 						SweepTakerDelta:      sweepDelta,
 						SweepVolumeRatioPPM:  volRatioPPM,

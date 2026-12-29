@@ -574,22 +574,22 @@ func TestPaperIgnoresPreEntryFundingLinksLimitWakeIDAndSuppressesFillBarMFE(t *t
 func TestModelPricingLoadedPerRoleMuseVsDeepSeek(t *testing.T) {
 	t.Setenv("OPENCODE_GO_API_KEY", "test-key")
 	cfgDir := filepath.Join("..", "..", "config")
-	dsModel, dsEffort, dsPrices, _, err := modelFromConfigForRole(cfgDir, "trader")
+	dsModel, dsEffort, dsMaxTokens, dsPrices, _, err := modelFromConfigForRole(cfgDir, "trader")
 	if err != nil {
 		t.Fatal(err)
 	}
-	museModel, museEffort, musePrices, _, err := modelFromConfigForRole(cfgDir, "trader_muse")
+	museModel, museEffort, museMaxTokens, musePrices, _, err := modelFromConfigForRole(cfgDir, "trader_muse")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if dsModel != "deepseek-v4.1-flash" || dsEffort != "auto" || dsPrices.Input != 150_000 || dsPrices.Output != 600_000 || dsPrices.PeakMultiplier != 2 {
-		t.Fatalf("unexpected deepseek config: %s %s %+v", dsModel, dsEffort, dsPrices)
+	if dsModel != "deepseek-v4.1-flash" || dsEffort != "high" || dsMaxTokens != 12288 || dsPrices.Input != 150_000 || dsPrices.Output != 600_000 || dsPrices.PeakMultiplier != 2 {
+		t.Fatalf("unexpected deepseek config: %s %s max=%d %+v", dsModel, dsEffort, dsMaxTokens, dsPrices)
 	}
-	if museModel != "muse-ember-1.1" || museEffort != "max" || musePrices.Input != 75_000 || musePrices.Output != 300_000 || musePrices.PeakMultiplier != 1 {
-		t.Fatalf("unexpected muse config: %s %s %+v", museModel, museEffort, musePrices)
+	if museModel != "muse-ember-1.1" || museEffort != "max" || museMaxTokens != 16384 || musePrices.Input != 70_000 || musePrices.Output != 350_000 || musePrices.Cache != 2_000 || musePrices.PeakMultiplier != 1 {
+		t.Fatalf("unexpected muse config: %s %s max=%d %+v", museModel, museEffort, museMaxTokens, musePrices)
 	}
 
-	// Verify shadow.recordUsage bills Muse at Muse prices even during DeepSeek peak UTC hours!
+	// Verify shadow.recordUsage bills Muse at live OpenCode Go Muse prices even during DeepSeek peak UTC hours!
 	dir := t.TempDir()
 	db, err := ledger.Open(t.Context(), filepath.Join(dir, "ledger.sqlite"))
 	if err != nil {
@@ -608,9 +608,46 @@ func TestModelPricingLoadedPerRoleMuseVsDeepSeek(t *testing.T) {
 	if err := db.SQL().QueryRow(`SELECT cost_micro_usd FROM llm_steps LIMIT 1`).Scan(&cost); err != nil {
 		t.Fatal(err)
 	}
-	// 10,000 * 75,000 / 1e6 + 1,000 * 300,000 / 1e6 = 750 + 300 = 1,050 micro-USD ($0.00105).
+	// 10,000 * 70,000 / 1e6 + 1,000 * 350,000 / 1e6 = 700 + 350 = 1,050 micro-USD ($0.00105).
 	if cost != 1_050 {
 		t.Fatalf("muse cost = %d, want 1050 (DeepSeek peak would be 4200)", cost)
+	}
+
+	// Verify real OpenCode Go gateway billing metadata overrides estimated list cost
+	// and separates quota allowance from cash cost (0 while covered by Go subscription).
+	zeroCash := 0.0
+	reply2 := llm.Reply{Model: dsModel}
+	reply2.Usage.Input = 78
+	reply2.Usage.Output = 371
+	reply2.Usage.OutputDetails.Reasoning = 156
+	reply2.Usage.Cost = &zeroCash
+	reply2.Usage.OpenCode = &llm.OpenCodeBilling{
+		BillingSource: "go",
+		ListCost:      0.0002343,
+		Allowance:     0.00014058,
+	}
+	if reason, err := s.recordUsage(t.Context(), peakNow, reply2, "sys"); err != nil || reason != "" {
+		t.Fatalf("recordUsage opencode billing failed: reason=%q err=%v", reason, err)
+	}
+	var recordedAllowance int64
+	if err := db.SQL().QueryRow(`SELECT cost_micro_usd FROM budget ORDER BY rowid DESC LIMIT 1`).Scan(&recordedAllowance); err != nil {
+		t.Fatal(err)
+	}
+	if recordedAllowance != 141 {
+		t.Fatalf("recorded quota allowance = %d, want 141 micro-USD", recordedAllowance)
+	}
+	events, err := db.Events(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var detailJSON string
+	for _, ev := range events {
+		if ev.Kind == "shadow_usage_detail" {
+			detailJSON = string(ev.JSON)
+		}
+	}
+	if !strings.Contains(detailJSON, `"cash_cost_micro_usd":0`) || !strings.Contains(detailJSON, `"reasoning_tokens":156`) || !strings.Contains(detailJSON, `"billing_source":"go"`) {
+		t.Fatalf("unexpected shadow_usage_detail: %s", detailJSON)
 	}
 }
 

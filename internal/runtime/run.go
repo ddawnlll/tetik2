@@ -219,7 +219,7 @@ func runShadow(ctx context.Context, args []string, out io.Writer) error {
 	if os.Getenv("KASA_TOKEN") == "" {
 		return errors.New("KASA_TOKEN is required")
 	}
-	model, effort, prices, client, err := modelFromConfigForRole(*config, *role)
+	model, effort, maxTokens, prices, client, err := modelFromConfigForRole(*config, *role)
 	if err != nil {
 		return err
 	}
@@ -355,6 +355,7 @@ func runShadow(ctx context.Context, args []string, out io.Writer) error {
 		model:           model,
 		role:            *role,
 		reasoningEffort: effort,
+		maxTokens:       maxTokens,
 		candidateMode:   *candidateMode,
 		responseFormat:  responseFormat,
 		trader:          trader,
@@ -383,7 +384,8 @@ func readCheckpoint(path string) ([]byte, error) {
 }
 
 func modelFromConfig(dir string) (string, string, llm.Prices, *llm.Client, error) {
-	return modelFromConfigForRole(dir, "trader")
+	model, effort, _, prices, client, err := modelFromConfigForRole(dir, "trader")
+	return model, effort, prices, client, err
 }
 
 type priceTOML struct {
@@ -412,15 +414,17 @@ func (p priceTOML) toLLMPrices() llm.Prices {
 	}
 }
 
-func modelFromConfigForRole(dir, role string) (string, string, llm.Prices, *llm.Client, error) {
+func modelFromConfigForRole(dir, role string) (string, string, int, llm.Prices, *llm.Client, error) {
 	var cfg struct {
 		Roles map[string]struct {
-			Model  string `toml:"model"`
-			Effort string `toml:"effort"`
+			Model     string `toml:"model"`
+			Effort    string `toml:"effort"`
+			MaxTokens int    `toml:"max_tokens"`
 		} `toml:"roles"`
 		Models map[string]struct {
-			Provider string     `toml:"provider"`
-			Price    *priceTOML `toml:"price_per_mtok"`
+			Provider  string     `toml:"provider"`
+			MaxTokens int        `toml:"max_tokens"`
+			Price     *priceTOML `toml:"price_per_mtok"`
 		} `toml:"models"`
 		Providers map[string]struct {
 			Base     string     `toml:"base_url"`
@@ -431,21 +435,21 @@ func modelFromConfigForRole(dir, role string) (string, string, llm.Prices, *llm.
 	}
 	blob, err := os.ReadFile(filepath.Join(dir, "models.toml"))
 	if err != nil {
-		return "", "", llm.Prices{}, nil, err
+		return "", "", 0, llm.Prices{}, nil, err
 	}
 	if err = toml.Unmarshal(blob, &cfg); err != nil {
-		return "", "", llm.Prices{}, nil, err
+		return "", "", 0, llm.Prices{}, nil, err
 	}
 	roleCfg := cfg.Roles[role]
 	model := roleCfg.Model
 	modelCfg := cfg.Models[model]
 	provider := modelCfg.Provider
 	if model == "" || provider != "opencode-go" {
-		return "", "", llm.Prices{}, nil, errors.New("shadow requires the budgeted opencode-go trader provider")
+		return "", "", 0, llm.Prices{}, nil, errors.New("shadow requires the budgeted opencode-go trader provider")
 	}
 	p := cfg.Providers[provider]
 	if os.Getenv(p.Key) == "" {
-		return "", "", llm.Prices{}, nil, errors.New("model provider credential missing")
+		return "", "", 0, llm.Prices{}, nil, errors.New("model provider credential missing")
 	}
 	var prices llm.Prices
 	if modelCfg.Price != nil {
@@ -453,8 +457,21 @@ func modelFromConfigForRole(dir, role string) (string, string, llm.Prices, *llm.
 	} else if p.Price != nil {
 		prices = p.Price.toLLMPrices()
 	}
-	client, err := llm.New(p.Base, p.Key, 45*time.Second, max(1, p.Parallel))
-	return model, roleCfg.Effort, prices, client, err
+	maxTokens := roleCfg.MaxTokens
+	if maxTokens <= 0 {
+		maxTokens = modelCfg.MaxTokens
+	}
+	if maxTokens <= 0 {
+		if normalizedEffort(roleCfg.Effort) == "max" {
+			maxTokens = 16384
+		} else {
+			maxTokens = 12288
+		}
+	}
+	// 90s client timeout accommodates high/max reasoning models (e.g. Muse Ember 1.1 Max)
+	// safely because asyncWake never blocks the 5s candle/breaker protection loop.
+	client, err := llm.New(p.Base, p.Key, 90*time.Second, max(1, p.Parallel))
+	return model, roleCfg.Effort, maxTokens, prices, client, err
 }
 
 type scenarioEvidence struct {

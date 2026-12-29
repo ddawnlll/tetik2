@@ -18,12 +18,15 @@ import (
 	"time"
 )
 
-// Message is one wire-format chat message, including optional tool results.
+// Message is one wire-format chat message, including optional tool results and
+// provider reasoning fields that multi-turn thinking models require echoed back.
 type Message struct {
-	Role       string     `json:"role"`
-	Content    string     `json:"content"`
-	ToolCalls  []ToolCall `json:"tool_calls,omitempty"`
-	ToolCallID string     `json:"tool_call_id,omitempty"`
+	Role             string          `json:"role"`
+	Content          string          `json:"content"`
+	ReasoningContent string          `json:"reasoning_content,omitempty"`
+	ReasoningDetails json.RawMessage `json:"reasoning_details,omitempty"`
+	ToolCalls        []ToolCall      `json:"tool_calls,omitempty"`
+	ToolCallID       string          `json:"tool_call_id,omitempty"`
 }
 
 // FunctionCall contains the provider's original JSON argument string.
@@ -49,6 +52,14 @@ type Request struct {
 	MaxTokens       int               `json:"max_tokens,omitempty"`
 }
 
+// OpenCodeBilling holds real subscription/allowance accounting returned by the
+// OpenCode Go gateway on every completion.
+type OpenCodeBilling struct {
+	BillingSource string  `json:"billing_source"`
+	ListCost      float64 `json:"list_cost"`
+	Allowance     float64 `json:"allowance"`
+}
+
 // Reply contains the assistant turn and provider-reported usage.
 type Reply struct {
 	Model   string `json:"model"`
@@ -62,7 +73,12 @@ type Reply struct {
 		InputDetails struct {
 			Cached uint64 `json:"cached_tokens"`
 		} `json:"prompt_tokens_details"`
-		CacheHit uint64 `json:"prompt_cache_hit_tokens"`
+		OutputDetails struct {
+			Reasoning uint64 `json:"reasoning_tokens"`
+		} `json:"completion_tokens_details"`
+		CacheHit uint64           `json:"prompt_cache_hit_tokens"`
+		Cost     *float64         `json:"cost,omitempty"`
+		OpenCode *OpenCodeBilling `json:"opencode,omitempty"`
 	} `json:"usage"`
 	Latency time.Duration `json:"-"`
 }

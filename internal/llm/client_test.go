@@ -171,6 +171,56 @@ func TestClientWireContractToolTurnsTruncationAndModelDrift(t *testing.T) {
 	}
 }
 
+func TestClientPreservesReasoningFieldsAndOpenCodeBilling(t *testing.T) {
+	var echoed map[string]any
+	var call atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if call.Add(1) == 2 {
+			echoed = body
+			fmt.Fprint(w, `{"model":"deepseek-v4.1-flash","choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"done"}}],"usage":{"prompt_tokens":20,"completion_tokens":5,"cost":0,"opencode":{"billing_source":"go","list_cost":0.0002,"allowance":0.00012}}}`)
+			return
+		}
+		fmt.Fprint(w, `{"model":"deepseek-v4.1-flash","choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","content":"","reasoning_content":"step-by-step thought","tool_calls":[{"id":"c1","type":"function","function":{"name":"get_state","arguments":"{}"}}]}}],"usage":{"prompt_tokens":10,"completion_tokens":15,"completion_tokens_details":{"reasoning_tokens":9},"cost":0,"opencode":{"billing_source":"go","list_cost":0.0002343,"allowance":0.00014058}}}`)
+	}))
+	defer server.Close()
+	t.Setenv("TEST_MODEL_KEY", "fixture-key")
+	client, err := New(server.URL+"/v1", "TEST_MODEL_KEY", 2*time.Second, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r1, err := client.Complete(t.Context(), Request{Model: "deepseek-v4.1-flash", ReasoningEffort: "high", Messages: []Message{{Role: "user", Content: "check"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg1 := r1.Choices[0].Message
+	if msg1.ReasoningContent != "step-by-step thought" {
+		t.Fatalf("reasoning_content lost: %+v", msg1)
+	}
+	if r1.Usage.OutputDetails.Reasoning != 9 || r1.Usage.OpenCode == nil || r1.Usage.OpenCode.BillingSource != "go" || r1.Usage.Cost == nil || *r1.Usage.Cost != 0 {
+		t.Fatalf("OpenCode billing/reasoning usage lost: %+v", r1.Usage)
+	}
+	if _, err := client.Complete(t.Context(), Request{
+		Model: "deepseek-v4.1-flash",
+		Messages: []Message{
+			{Role: "user", Content: "check"},
+			msg1,
+			{Role: "tool", ToolCallID: "c1", Content: "{}"},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	msgs, _ := echoed["messages"].([]any)
+	if len(msgs) != 3 {
+		t.Fatalf("expected 3 echoed messages, got %d", len(msgs))
+	}
+	asst, _ := msgs[1].(map[string]any)
+	if asst["reasoning_content"] != "step-by-step thought" {
+		t.Fatalf("reasoning_content not echoed back: %#v", asst)
+	}
+}
+
 func TestClientWireContractRetriesAndErrors(t *testing.T) {
 	t.Setenv("TEST_MODEL_KEY", "fixture-key")
 
