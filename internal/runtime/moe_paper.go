@@ -31,6 +31,8 @@ type multiSymbolPublicFeed struct {
 	fapiBase string
 	spotBase string
 	client   *http.Client
+	strict   bool
+	held     []string
 }
 
 func newMultiSymbolPublicFeed(fapiBase, spotBase string) *multiSymbolPublicFeed {
@@ -201,6 +203,15 @@ func (f *multiSymbolPublicFeed) FetchSnapshot(ctx context.Context, topK int, now
 			seen[r.sym] = true
 		}
 	}
+	for _, sym := range f.held {
+		if _, ok := futFilters[sym]; !ok {
+			return snap, fmt.Errorf("missing held symbol %s", sym)
+		}
+		if !seen[sym] {
+			selected = append(selected, sym)
+			seen[sym] = true
+		}
+	}
 	if !seen["BTCUSDT"] {
 		return snap, errors.New("BTCUSDT unavailable in public futures exchangeInfo")
 	}
@@ -257,6 +268,9 @@ func (f *multiSymbolPublicFeed) FetchSnapshot(ctx context.Context, topK int, now
 
 	assets := make([]moe.AssetFlowSnapshot, 0, len(results))
 	for _, r := range results {
+		if f.strict && r.err != nil {
+			return snap, fmt.Errorf("public history %s: %w", r.sym, r.err)
+		}
 		if r.err != nil || len(r.bars) < 725 {
 			continue
 		}
@@ -338,6 +352,9 @@ func (f *multiSymbolPublicFeed) fetchSymbolBars(ctx context.Context, symbol stri
 		})
 	}
 	if len(bars) < 725 {
+		if f.strict && len(kRows) < 725 && len(bars) >= len(kRows)-1 {
+			return nil, nil
+		}
 		return nil, errors.New("too few closed hourly klines")
 	}
 
@@ -346,12 +363,21 @@ func (f *multiSymbolPublicFeed) fetchSymbolBars(ctx context.Context, symbol stri
 		FundingRate string `json:"fundingRate"`
 		FundingTime int64  `json:"fundingTime"`
 	}
-	if err := f.getJSON(ctx, fmt.Sprintf("%s/fapi/v1/fundingRate?symbol=%s&limit=35", f.fapiBase, symbol), &fundRows); err == nil {
+	fundErr := f.getJSON(ctx, fmt.Sprintf("%s/fapi/v1/fundingRate?symbol=%s&limit=35", f.fapiBase, symbol), &fundRows)
+	if f.strict && (fundErr != nil || len(fundRows) == 0) {
+		return nil, errors.New("missing funding history")
+	}
+	var latest int64
+	if fundErr == nil {
 		for _, fr := range fundRows {
 			rate, err := strconv.ParseFloat(fr.FundingRate, 64)
-			if err != nil {
+			if err != nil || math.IsNaN(rate) || math.IsInf(rate, 0) || fr.FundingTime <= 0 {
+				if f.strict {
+					return nil, errors.New("invalid funding history")
+				}
 				continue
 			}
+			latest = max(latest, fr.FundingTime)
 			hrMS := ((fr.FundingTime + 1800_000) / 3600_000) * 3600_000
 			if idx, ok := idxByOpen[hrMS]; ok {
 				bars[idx].FundingRate = rate
@@ -359,6 +385,9 @@ func (f *multiSymbolPublicFeed) fetchSymbolBars(ctx context.Context, symbol stri
 		}
 	}
 
+	if f.strict && (latest > nowMS || nowMS-latest > 8*3600000) {
+		return nil, errors.New("stale funding history")
+	}
 	// Optional premium index klines (last 48 hours for carry filter).
 	var premRows [][]json.RawMessage
 	if err := f.getJSON(ctx, fmt.Sprintf("%s/fapi/v1/premiumIndexKlines?symbol=%s&interval=1h&limit=48", f.fapiBase, symbol), &premRows); err == nil {

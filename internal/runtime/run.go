@@ -129,6 +129,8 @@ func Run(ctx context.Context, command string, args []string, out io.Writer) erro
 		return runMicro100Paper(ctx, args, out)
 	case "ai-arena":
 		return runAIArena(ctx, args, out)
+	case "ai-watch":
+		return runAIWatch(ctx, args, out)
 	case "ai-paper":
 		return runAIPaper(ctx, args, out)
 	default:

@@ -176,6 +176,32 @@ func TestRunMoEPaperEndToEndReadOnlyAndRestartSafe(t *testing.T) {
 	if rep2.StepNumber != 2 {
 		t.Fatalf("expected resumed step_number=2, got %d", rep2.StepNumber)
 	}
+	t.Run("AI paper restart and emergency halt", func(t *testing.T) {
+		paperDir := t.TempDir()
+		flags := []string{"--once", "--dir", paperDir, "--top-k", "14", "--fapi-base", srv.URL, "--spot-base", srv.URL}
+		var first, again bytes.Buffer
+		if err := runAIPaper(context.Background(), flags, &first); err != nil {
+			t.Fatal(err)
+		}
+		if err := runAIPaper(context.Background(), flags, &again); err != nil || first.String() != again.String() {
+			t.Fatal("restart mismatch", err)
+		}
+		if err := checkPaperHealth(paperDir, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		if err := checkPaperHealth(paperDir, time.Now().Add(2*time.Hour)); err == nil {
+			t.Fatal("watchdog accepted stale report")
+		}
+		if err := runAIPaper(context.Background(), append(flags, "--top-k", "13"), &again); err == nil {
+			t.Fatal("changed configuration accepted")
+		}
+		if err := os.WriteFile(filepath.Join(paperDir, "HALT"), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := runAIPaper(context.Background(), flags, &again); err == nil {
+			t.Fatal("ignored HALT")
+		}
+	})
 	if signedOrWriteHits.Load() != 0 {
 		t.Fatalf("expected 0 signed/write hits after restart, got %d", signedOrWriteHits.Load())
 	}
