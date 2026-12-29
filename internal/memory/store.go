@@ -17,6 +17,17 @@ import (
 )
 
 const schemaSQL = `
+CREATE TABLE IF NOT EXISTS paper_checkpoint_v1 (
+    singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+    as_of_ms INTEGER NOT NULL,
+    state BLOB NOT NULL,
+    digest BLOB NOT NULL
+);
+CREATE TABLE IF NOT EXISTS paper_steps_v1 (
+    as_of_ms INTEGER PRIMARY KEY,
+    report BLOB NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS knowledge_entries (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     key         TEXT NOT NULL UNIQUE,
@@ -161,7 +172,12 @@ type Hypothesis struct {
 
 // Store wraps the durable SQLite database backing Tetik2's AI Trader memory.
 type Store struct {
-	db   *sql.DB
+	conn *sql.DB
+	db   interface {
+		ExecContext(context.Context, string, ...any) (sql.Result, error)
+		QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+		QueryRowContext(context.Context, string, ...any) *sql.Row
+	}
 	path string
 }
 
@@ -179,7 +195,7 @@ func Open(ctx context.Context, path string) (*Store, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	if _, err := db.ExecContext(ctx, `PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;`); err != nil {
+	if _, err := db.ExecContext(ctx, `PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000;`); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
@@ -187,7 +203,7 @@ func Open(ctx context.Context, path string) (*Store, error) {
 		_ = db.Close()
 		return nil, err
 	}
-	s := &Store{db: db, path: path}
+	s := &Store{conn: db, db: db, path: path}
 	if err := s.seedDefaultKnowledge(ctx); err != nil {
 		_ = db.Close()
 		return nil, err
@@ -200,7 +216,7 @@ func (s *Store) Close() error {
 	if s == nil || s.db == nil {
 		return nil
 	}
-	return s.db.Close()
+	return s.conn.Close()
 }
 
 // SearchKnowledge returns matching entries from Tetik2's durable Phase 1–3
@@ -252,7 +268,7 @@ func (s *Store) RecordEpisode(ctx context.Context, ep Episode) (int64, error) {
 // ResolveEpisode attaches the realized dollar outcome to a previously open episode.
 func (s *Store) ResolveEpisode(ctx context.Context, id int64, resolvedMS int64, equityAfter float64, lesson string) error {
 	var eqBefore float64
-	if err := s.db.QueryRowContext(ctx, `SELECT equity_before FROM trade_episodes WHERE id=?`, id).Scan(&eqBefore); err != nil {
+	if err := s.db.QueryRowContext(ctx, `SELECT equity_before FROM trade_episodes WHERE id=? AND resolved_ms=0 AND decision_ms<?`, id, resolvedMS).Scan(&eqBefore); err != nil {
 		return err
 	}
 	pnl := equityAfter - eqBefore
@@ -539,7 +555,7 @@ func (s *Store) seedDefaultKnowledge(ctx context.Context) error {
 			Evidence: "Enforced outside LLM control by Go arena/paper engine.",
 		},
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.conn.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}

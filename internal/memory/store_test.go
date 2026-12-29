@@ -86,3 +86,46 @@ func TestMemoryStorePersistenceCausalRecallAndEvolution(t *testing.T) {
 		t.Fatalf("expected 1 persisted hypothesis, got %+v err=%v", hyps, err)
 	}
 }
+
+func TestPaperCheckpointRollbackAndCorruption(t *testing.T) {
+	ctx := context.Background()
+	st, err := Open(ctx, filepath.Join(t.TempDir(), "test.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	fail := true
+	step := func(tx *Store) (any, any, error) {
+		if _, err := tx.AddReflection(ctx, Reflection{TraderID: "arm", CreatedMS: 1, Content: "test"}); err != nil {
+			return nil, nil, err
+		}
+		if fail {
+			return nil, nil, context.Canceled
+		}
+		return "state", "report", nil
+	}
+	if err = st.CommitPaper(ctx, 0, 1, step); err != context.Canceled {
+		t.Fatal(err)
+	}
+	refs, err := st.RecallReflections(ctx, "arm", 2, 10)
+	if err != nil || len(refs) != 0 {
+		t.Fatal("partial transaction", refs, err)
+	}
+	fail = false
+	if err = st.CommitPaper(ctx, 0, 1, step); err != nil {
+		t.Fatal(err)
+	}
+	if err = st.CommitPaper(ctx, 0, 1, step); err == nil {
+		t.Fatal("duplicate step")
+	}
+	ms, raw, err := st.PaperState(ctx)
+	if ms != 1 || string(raw) != `"state"` || err != nil {
+		t.Fatal(ms, string(raw), err)
+	}
+	if _, err = st.db.ExecContext(ctx, "UPDATE paper_checkpoint_v1 SET state='{}'"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = st.PaperState(ctx); err == nil {
+		t.Fatal("corruption accepted")
+	}
+}
