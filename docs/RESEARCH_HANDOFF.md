@@ -1,8 +1,72 @@
 # Tetik2 Quantitative Research Handoff & Institutional Memory
 
-**Last updated:** 2026-12-29 (Phase 3 — Exact `$100.00 USDT` Primary Mission Complete)  
+**Last updated:** 2026-12-29 (Phase 4 — Autonomous AI Trader, Persistent Expert Registry, Causal SQLite Memory & Real-LLM `$100.00` Arena Complete)  
 **Branch:** `feat/quant-architecture-and-safety-fixes` (PR #38)  
-**Safety posture:** **ZERO live exchange writes.** `tetik core` remains disabled fail-closed. All verified modules operate strictly in offline lab or public read-only forward paper mode (`exchange_writes = 0`).
+**Safety posture:** **ZERO live exchange writes.** `tetik core` remains disabled fail-closed. All verified modules operate strictly in offline lab, event-driven replay (`tetik ai-arena`), or public read-only forward paper mode (`tetik ai-paper`, `tetik micro100-paper`, `exchange_writes = 0`).
+
+---
+
+## 0A. Phase 4 Pivot: True Autonomous AI Trader, Dynamic Expert Registry & Real-LLM `$100.00` Arena
+
+To align Tetik2 with its core vision—an autonomous, tool-using, experience-accumulating AI trader that dynamically orchestrates strategies rather than running one frozen formula—we built four modular Go packages (`internal/experts`, `internal/memory`, `internal/aitrader`, `internal/arena`) plus `tetik ai-arena` and `tetik ai-paper`:
+
+1. **Dynamic Persistent Expert Registry (`internal/experts/`):**
+   - Registers 9 independent strategy experts behind a unified `Expert` interface with continuous causal shadow-equity, Sharpe, drawdown, win-rate, and per-regime tracking (`bull_trend`, `bear_trend`, `range_chop`, `high_vol_shock`).
+   - **23-Month Real Causal Shadow Leaderboard (`2025-01-01..2026-11-30`, 100 symbols, ADV-taker):**
+     - `kyle_slow_mn` (`active`): **`$100 -> $6,480.95` (`+6,381%`, Sh `+3.13`, DD `36.2%`)**
+     - `rs_leaders_mom` (`experimental`, **NEW**): **`$100 -> $2,084.81` (`+1,985%`, Sh `+2.03`, DD `45.8%`)**
+     - `kyle_fast_72h` (`watch`, `>=$400`): **`$100 -> $818.48` (`+718%`, Sh `+2.82`, DD `42.5%`)**
+     - `broad_trend_60` (`active`): **`$100 -> $210.37` (`+110%`, Sh `+1.90`, DD `55.6%`)**
+     - `funding_crowd_fade` (`experimental`): `$43.27` (`-56.7%`, Sh `+0.34`, DD `86.6%`)
+     - `range_mean_revert` (`falsified` control): `$3.31` (`-96.7%`, Sh `+0.18`)
+     - `low_vol_defensive` (`watch`): `$1.12` (`-98.9%`, Sh `-1.47`)
+   - **Online Dynamic Mathematical MoE (`DynamicMathMoEWeights`):** Smooth Bayesian Sharpe shrinkage across Top-3 non-falsified, capital-eligible experts with online pruning of negative experimental sleeves (`>= 60` steps, `Sharpe < 0`).
+2. **Persistent Causal AI Memory (`internal/memory/`):**
+   - SQLite WAL database pre-seeded with 13 durable Phase 1–3 research knowledge entries (`verified_edge`, `capital_physics`, `risk_rule`, `falsified`).
+   - Tracks `trade_episodes` (strictly causal `resolved_ms <= asOfMS`), append-only `reflections`, evolving `playbook_notes`, and append-only `strategy_hypotheses`.
+3. **Tool-Using Autonomous AI Traders (`internal/aitrader/`):**
+   - Gives **DeepSeek V4.1 Flash (`high`)**, **Muse Ember 1.1 Max (`max`)**, and **Hierarchical AI Council** (DeepSeek Strategist + Muse Risk Skeptic) 14 live tools (`get_portfolio_state`, `get_market_overview`, `scan_symbols`, `inspect_symbol`, `get_expert_catalog`, `get_expert_leaderboard`, `get_expert_signal_detail`, `search_knowledge`, `recall_memory`, `simulate_allocation`, `record_reflection`, `update_playbook`, `propose_hypothesis`, `commit_portfolio_decision`).
+   - Preserves `reasoning_content` across multi-turn tool loops; tracks **real OpenCode Go gateway billing (`usage.opencode.list_cost`, `allowance`)** separately from pure trading equity (`EquityGrossOfLLMUSD` vs `EquityNetOfLLMUSD`). Hard capital/leverage/MIN_NOTIONAL/stop/liquidation limits stay strictly outside LLM authority in Go.
+
+### 0A.1 Deterministic Benchmarks (`real_llm_used = false`, Exact `$100.00` Start, ADV-Taker)
+
+| Window | `algo_optslow_baseline` | **`dynamic_math_moe`** | Key Finding |
+| --- | ---: | ---: | --- |
+| **23m (`2025-01..2026-11`)** | `$641.25` (Sh `2.78`, DD `16.5%`, `195` stops) | **`$693.25` (Sh `3.27`, DD `17.2%`, `181` stops)** | **`+$51.99` & `+0.49` Sharpe!** Auto-promoted `rs_leaders_mom` & `kyle_fast_72h` after `$400+` |
+| **HO 2026 (`2026-01..2026-11`, Fresh `$100`)** | `$125.28` (Sh `1.01`, DD `22.2%`, `85` stops) | `$112.19` (Sh `0.59`, **DD `21.4%`, `56` stops**) | Lower DD & 34% fewer stop-outs |
+| **53m (`2022-07..2026-11`, Fresh `$100`)** | `$217.17` (DD `22.2%`, `183` stops, latched) | **`$219.63`** (DD `22.4%`, **`126` stops**, latched) | 31% fewer stop-outs; both safely latched at 22% hard DD cap |
+
+### 0A.2 REAL-LLM Event-Driven Arena (`real_llm_used = true`, `2026-08-01..2026-11-30`, Exact `$100.00` Start, Maker Mode)
+
+**15/15 wakes succeeded with `llm_fallbacks = 0` (`129` real API calls total, `< $0.10` real billed cost total!):**
+
+| Architecture | Type | End Net `$` | Gross-of-LLM `$` | Alpha vs Algo | Sharpe | MaxDD `%` / `$` | Cash% | Calls / Real Cost `$` / Fallbacks |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| **`dynamic_math_moe`** | Deterministic | **`$106.07`** | `$106.07` | **`+$0.82`** | `0.51` | `13.59%` / `$14.24` | `5.7%` | `0` / `$0.0000` / `0` |
+| **`algo_optslow_baseline`** | Deterministic | **`$105.25`** | `$105.25` | `—` | **`0.60`** | `19.91%` / `$24.32` | `15.6%` | `0` / `$0.0000` / `0` |
+| `ai_hybrid_council` *(DS+Muse)* | **REAL LLM** | `$91.28` | `$91.35` | `-$13.91` | `-1.02` | **`12.15%` / `$12.63`** | `14.8%` | `76` / **`$0.0645`** / `0` |
+| `ai_muse_manager` *(Max)* | **REAL LLM** | `$89.74` | `$89.75` | `-$15.50` | `-1.87` | `15.95%` / `$16.56` | `75.4%` | `31` / **`$0.0111`** / `0` |
+| `ai_deepseek_manager` *(High)* | **REAL LLM** | `$89.14` | `$89.16` | `-$16.09` | `-2.06` | `14.43%` / `$14.78` | `68.9%` | `22` / **`$0.0180`** / `0` |
+
+- **Honest Scientific Insights from Real-LLM Run:**
+  1. **Event-driven LLM token cost is tiny — NOT the blocker:** Real DeepSeek cost **`$0.0180`** (5 wakes, `22` calls), real Muse cost **`$0.0111`** (5 wakes, `31` calls), and real Council cost **`$0.0645`** (5 wakes, `76` calls) — `~$0.05–$0.20/mo`, NOT `$5–$60/mo`!
+  2. **Decision Alpha & Behavioral Biases are the real gap:** All 3 AI arms avoided `broad_trend_60` (anchoring on `AntiRegimes: ["range_chop"]`), tightened stops (`10–12%` by Muse, contradicting Phase 3 knowledge), raised cash to `40–50%` during the August pullback, exhausted `max-wakes=5` on `08-05..08-16`, and missed the Sep–Nov rebound.
+  3. **Genuine Downside Control & Autonomous Research:** `ai_hybrid_council` achieved the **lowest MaxDD (`12.15%`) of all 5 arms**, while DeepSeek autonomously **discovered the `simulate_allocation` vs realized T1 book discrepancy** (`1.404x` intended vs `0.746x` realized), saved **8 concrete playbook notes**, and queued a **falsifiable volatility-capped `kyle_slow_mn` hypothesis** (`>250%` ann vol / `>+100bp/7d` funding pre-filter).
+
+### 0A.3 Commands (`exchange_writes = 0`)
+
+```sh
+# Deterministic 23-month comparison (Algo vs DynamicMathMoE):
+go run ./cmd/tetik ai-arena --use-llm=false --start 2025-01-01 --end 2026-11-30 --max-symbols 100 --deepseek=false --muse=false --council=false
+
+# Real-LLM event-driven $100.00 arena (requires OPENCODE_GO_API_KEY in env):
+go run ./cmd/tetik ai-arena --use-llm=true --start 2026-08-01 --end 2026-11-30 --max-symbols 80 --wake-hours 504 --max-wakes 5 --maker=true
+
+# Real-time public read-only $100.00 forward paper arena (zero live writes):
+go run ./cmd/tetik ai-paper --once --dir var/ai-paper --top-k 40 --use-llm=false
+```
+
+---
 
 ---
 
