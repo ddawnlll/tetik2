@@ -1,0 +1,150 @@
+package aitrader
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"tetik/internal/experts"
+	"tetik/internal/llm"
+	"tetik/internal/memory"
+	"tetik/internal/moe"
+)
+
+func TestRunTurnMultiToolCallingRealBillingAndMemoryPersistence(t *testing.T) {
+	t.Setenv("TEST_LLM_KEY", "dummy-local-test-key")
+	var callNum atomic.Int32
+	var sawReasoningEcho atomic.Bool
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req llm.Request
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		step := callNum.Add(1)
+		if step == 2 {
+			for _, m := range req.Messages {
+				if m.Role == "assistant" && m.ReasoningContent == "checking leaderboard and memory first" {
+					sawReasoningEcho.Store(true)
+				}
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"model": "deepseek-v4.1-flash",
+				"choices": []map[string]any{{
+					"finish_reason": "tool_calls",
+					"message": map[string]any{
+						"role":    "assistant",
+						"content": "",
+						"tool_calls": []map[string]any{
+							{
+								"id":   "call_ref",
+								"type": "function",
+								"function": map[string]any{
+									"name":      "record_reflection",
+									"arguments": `{"category":"regime_shift","experts_tags":"kyle_slow_mn","content":"Keeping slow Kyle primary with 20% cash buffer","adjustment":"re-review in 72h"}`,
+								},
+							},
+							{
+								"id":   "call_commit",
+								"type": "function",
+								"function": map[string]any{
+									"name":      "commit_portfolio_decision",
+									"arguments": `{"expert_weights":{"kyle_slow_mn":0.65,"broad_trend_60":0.15},"cash_pct":20,"target_gross":1.8,"next_wake_hours":72,"thesis":"Slow Kyle + Trend with 20% cash","risk_plan":"20% stop + DD throttle","confidence":0.78}`,
+								},
+							},
+						},
+					},
+				}},
+				"usage": map[string]any{
+					"prompt_tokens":     1800,
+					"completion_tokens": 320,
+					"opencode": map[string]any{
+						"billing_source": "go_subscription",
+						"list_cost":      0.000462,
+						"allowance":      0.000462,
+					},
+				},
+			})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"model": "deepseek-v4.1-flash",
+			"choices": []map[string]any{{
+				"finish_reason": "tool_calls",
+				"message": map[string]any{
+					"role":              "assistant",
+					"content":           "",
+					"reasoning_content": "checking leaderboard and memory first",
+					"tool_calls": []map[string]any{
+						{"id": "call_lb", "type": "function", "function": map[string]any{"name": "get_expert_leaderboard", "arguments": `{}`}},
+						{"id": "call_sk", "type": "function", "function": map[string]any{"name": "search_knowledge", "arguments": `{"query":"kyle"}`}},
+					},
+				},
+			}},
+			"usage": map[string]any{
+				"prompt_tokens":     1200,
+				"completion_tokens": 180,
+				"opencode": map[string]any{
+					"billing_source": "go_subscription",
+					"list_cost":      0.000288,
+					"allowance":      0.000288,
+				},
+			},
+		})
+	}))
+	defer srv.Close()
+
+	client, err := llm.New(srv.URL, "TEST_LLM_KEY", 10*time.Second, 2)
+	if err != nil {
+		t.Fatalf("llm.New: %v", err)
+	}
+	mem, err := memory.Open(context.Background(), filepath.Join(t.TempDir(), "mem.sqlite"))
+	if err != nil {
+		t.Fatalf("memory.Open: %v", err)
+	}
+	defer mem.Close()
+
+	reg := experts.NewDefaultRegistry()
+	baseMS := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC).UnixMilli()
+	view := experts.MarketView{
+		AsOfMS:    baseMS,
+		BTCRegime: "range_chop",
+		EquityUSD: 100.0,
+		Assets:    []moe.AssetFlowSnapshot{},
+		Prices:    map[string]float64{"SOLUSDT": 150},
+		Betas:     map[string]float64{"SOLUSDT": 1.2},
+	}
+	sigs := reg.SignalMap(view)
+	res := RunTurn(context.Background(), client, DefaultDeepSeekSpec(), TurnInput{
+		TraderID:    "ai_deepseek",
+		Trigger:     "scheduled_review",
+		View:        view,
+		Registry:    reg,
+		Signals:     sigs,
+		MathWeights: map[string]float64{experts.IDKyleSlowMN: 0.8, experts.IDCashReserve: 0.2},
+		Portfolio: PortfolioSummary{
+			EquityUSD: 100, StartUSD: 100, PeakEquityUSD: 100, CapitalTier: "T1_$100_Micro",
+			HardRiskLimits: HardRiskLimits{MaxGrossLeverage: 2.4, MaxSingleWeight: 0.28, CatastrophicStop: 0.20, DailyLossBreaker: 0.12, HardMaxDDHalt: 0.22, MaintMarginRate: 0.01},
+		},
+		Memory: mem,
+	})
+	if res.Decision.UsedFallback {
+		t.Fatalf("expected committed AI decision, got fallback: %s", res.Error)
+	}
+	if !sawReasoningEcho.Load() {
+		t.Errorf("expected reasoning_content echoed across multi-turn tool call")
+	}
+	if res.TotalCostUSD <= 0.0007 {
+		t.Errorf("expected real summed list_cost > 0.0007, got %.6f", res.TotalCostUSD)
+	}
+	if res.Decision.CashPct != 20 || res.Decision.NextWakeHours != 72 {
+		t.Errorf("unexpected decision: %+v", res.Decision)
+	}
+	refs, err := mem.RecallReflections(context.Background(), "ai_deepseek", baseMS+1000, 5)
+	if err != nil || len(refs) != 1 {
+		t.Fatalf("expected 1 persisted AI reflection, got %+v err=%v", refs, err)
+	}
+}

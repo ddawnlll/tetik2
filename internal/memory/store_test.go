@@ -1,0 +1,88 @@
+package memory
+
+import (
+	"context"
+	"path/filepath"
+	"testing"
+)
+
+func TestMemoryStorePersistenceCausalRecallAndEvolution(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "ai_memory.sqlite")
+	st, err := Open(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	// Verify default Phase 1-3 research knowledge seeded cleanly.
+	allK, err := st.SearchKnowledge(ctx, "kyle", "", 10)
+	if err != nil || len(allK) < 2 {
+		t.Fatalf("expected seeded kyle knowledge entries, got %d err=%v", len(allK), err)
+	}
+	fals, err := st.SearchKnowledge(ctx, "", "falsified", 10)
+	if err != nil || len(fals) < 4 {
+		t.Fatalf("expected seeded falsified entries, got %d err=%v", len(fals), err)
+	}
+
+	// Record episode at T=1000, resolve at T=2000; recall at T=1500 must NOT see future outcome!
+	id1, err := st.RecordEpisode(ctx, Episode{
+		TraderID: "deepseek", DecisionMS: 1000, Regime: "range_chop",
+		EquityBefore: 100.0, Experts: map[string]float64{"kyle_slow_mn": 0.8, "cash_reserve": 0.2},
+		CashPct: 20, Thesis: "High dispersion in chop", RiskPlan: "20% stop",
+	})
+	if err != nil {
+		t.Fatalf("RecordEpisode: %v", err)
+	}
+	if err := st.ResolveEpisode(ctx, id1, 2000, 104.5, "Kyle slow captured spread cleanly"); err != nil {
+		t.Fatalf("ResolveEpisode: %v", err)
+	}
+	early, err := st.RecallEpisodes(ctx, "deepseek", 1500, "", 10)
+	if err != nil {
+		t.Fatalf("RecallEpisodes early: %v", err)
+	}
+	if len(early) != 0 {
+		t.Fatalf("causal leak: episode resolved at 2000 visible at 1500: %+v", early)
+	}
+	later, err := st.RecallEpisodes(ctx, "deepseek", 2500, "range_chop", 10)
+	if err != nil || len(later) != 1 || later[0].OutcomeStatus != "win" || later[0].PnLUSD != 4.5 {
+		t.Fatalf("expected resolved win episode at 2500, got %+v err=%v", later, err)
+	}
+
+	// Reflection, playbook note, hypothesis queue.
+	if _, err := st.AddReflection(ctx, Reflection{
+		TraderID: "deepseek", CreatedMS: 2100, Regime: "range_chop", Category: "win_pattern",
+		ExpertsTags: "kyle_slow_mn", Content: "20% cash buffer prevented shock whipsaw", Adjustment: "keep cash>=15% on low dispersion",
+	}); err != nil {
+		t.Fatalf("AddReflection: %v", err)
+	}
+	if err := st.UpsertPlaybookNote(ctx, "deepseek", PlaybookNote{
+		NoteKey: "chop_cash", Regime: "range_chop", RuleText: "Hold 15-30% cash in low dispersion chop", Confidence: 0.72, Support: 1, UpdatedMS: 2100,
+	}); err != nil {
+		t.Fatalf("UpsertPlaybookNote: %v", err)
+	}
+	if _, err := st.ProposeHypothesis(ctx, Hypothesis{
+		TraderID: "deepseek", CreatedMS: 2100, Statement: "Combine Kyle slow with Funding fade when funding > 30% ann",
+		LogicSummary: "70/30 blend", ExpectedRegime: "bull_trend", FalsificationCondition: "Sharpe < Kyle standalone over 6m OOS",
+	}); err != nil {
+		t.Fatalf("ProposeHypothesis: %v", err)
+	}
+	_ = st.Close()
+
+	// Re-open and confirm persistence!
+	st2, err := Open(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("re-Open: %v", err)
+	}
+	defer st2.Close()
+	refs, err := st2.RecallReflections(ctx, "deepseek", 3000, 5)
+	if err != nil || len(refs) != 1 {
+		t.Fatalf("expected 1 persisted reflection, got %+v err=%v", refs, err)
+	}
+	pb, err := st2.RecallPlaybook(ctx, "deepseek", 3000, 5)
+	if err != nil || len(pb) != 1 {
+		t.Fatalf("expected 1 persisted playbook note, got %+v err=%v", pb, err)
+	}
+	hyps, err := st2.ListHypotheses(ctx, "deepseek", 3000, 5)
+	if err != nil || len(hyps) != 1 || hyps[0].Status != "queued" {
+		t.Fatalf("expected 1 persisted hypothesis, got %+v err=%v", hyps, err)
+	}
+}

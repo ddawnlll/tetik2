@@ -28,6 +28,8 @@ const usage = `Usage: tetik COMMAND [ARGS]
   shadow                      Public observation and offline paper scenarios
   moe-paper                   Read-only multi-symbol forward paper comparator
   micro100-paper              Read-only exact $100.00 USDT forward paper validator
+  ai-arena                    Event-driven historical $100 USDT AI vs MoE arena (opt-in real LLM)
+  ai-paper                    Read-only real-time $100 USDT AI vs MoE forward paper arena
   core                        Production signed mode (disabled)
   watchdog                    Demo-only protective watchdog (explicit opt-in)
 `
@@ -58,7 +60,7 @@ func run(ctx context.Context, prog string, args []string, out io.Writer) error {
 		return radar.Run(ctx, cmd, rest, out)
 	case "replay", "backtest", "gym":
 		return replay.Run(ctx, cmd, rest, out)
-	case "core", "shadow", "watchdog", "moe-paper", "micro100-paper":
+	case "core", "shadow", "watchdog", "moe-paper", "micro100-paper", "ai-arena", "ai-paper":
 		return runtime.Run(ctx, cmd, rest, out)
 	case "doctor", "migrate", "guard", "prompts-check", "sources-sync", "x-inbox", "console", "lessons", "telegram":
 		return operator.Run(ctx, cmd, rest, out)
