@@ -155,3 +155,5 @@ The replay requires the local research archive. The live provider smoke included
 ### Paper tool and protection contract checks
 
 [ADR 0020](adr/0020-paper-refusals.md) maps the 17 former unconditional failures to executable fixtures. CI runs all packages without the refusal exclusion. BTC shadow requires a fresh level-based preflight and validates pending IDs. Replay enforces reduce-only lifetimes and target fills. Execution reports a protection deadline miss separately from an unprotected fill. Review cause tags use an append-only companion table. No signed route was enabled.
+
+The AI paper supervisor now also owns an exclusive watch.lock. The read-only ai-watch --status command probes both owners and checks HALT and report freshness. See [paper operations](AI_PAPER.md).

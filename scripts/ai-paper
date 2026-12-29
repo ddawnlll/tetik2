@@ -10,7 +10,11 @@ case "${1:-start}" in
     (unset OPENCODE_GO_API_KEY; go build -trimpath -o bin/tetik-paper ./cmd/tetik)
     exec bin/tetik-paper ai-watch --use-llm --dir "$dir"
     ;;
- status) cat "$dir/report.json"; if test -e "$dir/HALT"; then echo "HALT active" >&2; fi ;;
+ status)
+    unset OPENCODE_GO_API_KEY
+    if test -x bin/tetik-paper; then exec bin/tetik-paper ai-watch --status --dir "$dir"; fi
+    exec go run ./cmd/tetik ai-watch --status --dir "$dir"
+    ;;
  halt) mkdir -p "$dir"; touch "$dir/HALT" ;;
  *) echo "usage: scripts/ai-paper [start|status|halt]" >&2; exit 2 ;;
 esac

@@ -13,7 +13,7 @@ This builds the Go binary and starts the supervisor in the foreground. In a seco
 ./scripts/ai-paper halt
 ```
 
-Status shows the last committed hourly report. Check its timestamp and the foreground process separately. Ctrl-C requests ordinary shutdown. The halt command places a persistent HALT file. The supervisor checks once a second, signals the worker and allows ten seconds before killing it. Simulated positions remain in SQLite. No external orders exist. After reviewing the incident and confirming both processes have stopped, an operator may archive HALT and run the same start command. Never remove an unexplained halt to force a restart.
+Status emits JSON with the last report, separate supervisor and worker lock probes and the halt state. It exits nonzero unless both exclusive locks are held, HALT is absent and the report passes the watchdog checks. This can occur during startup. Locks identify ownership, not progress. Inspect the report timestamp and arm risk flags separately. Ctrl-C requests ordinary shutdown. The halt command places a persistent HALT file. The supervisor checks once a second, signals the worker and allows ten seconds before killing it. Simulated positions remain in SQLite. No external orders exist. After reviewing the incident and confirming both processes have stopped, an operator may archive HALT and run the same start command. Never remove an unexplained halt to force a restart.
 
 For a separate deterministic check without a model key, run `go run ./cmd/tetik ai-paper --once --dir var/ai-check`. Keep each configuration in its own directory. A legacy JSON checkpoint is refused. Preserve the old run separately.
 

@@ -11,8 +11,6 @@ import (
 	"path/filepath"
 	"time"
 
-	"golang.org/x/sys/unix"
-
 	"tetik/internal/aitrader"
 	"tetik/internal/arena"
 	"tetik/internal/experts"
@@ -190,14 +188,11 @@ func runAIPaper(ctx context.Context, args []string, out io.Writer) error {
 	if err := os.MkdirAll(*dir, 0700); err != nil {
 		return err
 	}
-	lock, err := os.OpenFile(filepath.Join(*dir, "paper.lock"), os.O_CREATE|os.O_RDWR, 0600)
+	lock, err := acquirePaperLock(*dir, "paper.lock")
 	if err != nil {
 		return err
 	}
 	defer lock.Close()
-	if err = unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
-		return fmt.Errorf("paper writer lock: %w", err)
-	}
 	if _, err = os.Stat(filepath.Join(*dir, "state.json")); !os.IsNotExist(err) {
 		return errors.New("legacy JSON state requires separate review; use a fresh paper directory")
 	}
