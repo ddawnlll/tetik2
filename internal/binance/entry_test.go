@@ -1,6 +1,7 @@
 package binance
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -9,10 +10,16 @@ import (
 	"testing"
 	"time"
 
+	"tetik/internal/execution"
 	"tetik/internal/guard"
 )
 
 func TestDemoRestartsWithUncertainEntry(t *testing.T) {
+	t.Run("ambiguous", func(t *testing.T) { exerciseUncertainEntry(t, false) })
+	t.Run("post_only_rejected_5022", func(t *testing.T) { exerciseUncertainEntry(t, true) })
+}
+
+func exerciseUncertainEntry(t *testing.T, rejected bool) {
 	ctx := t.Context()
 	dir := t.TempDir()
 	var posted atomic.Int32
@@ -39,6 +46,11 @@ func TestDemoRestartsWithUncertainEntry(t *testing.T) {
 				posted.Add(1)
 				if q.Get("newClientOrderId") != "ent-one" || q.Get("timeInForce") != "GTX" || q.Get("quantity") != "0.003" || q.Get("side") != "BUY" || q.Get("positionSide") != "BOTH" {
 					t.Error("bad maker parameters")
+				}
+				if rejected {
+					w.WriteHeader(400)
+					fmt.Fprint(w, `{"code":-5022}`)
+					return
 				}
 				w.WriteHeader(503)
 				return
@@ -83,7 +95,7 @@ func TestDemoRestartsWithUncertainEntry(t *testing.T) {
 		t.Fatalf("stale quote allowed: %v", err)
 	}
 	staleQuote.Store(false)
-	if _, err := d.SubmitPostOnly(ctx, "ent-one", o); err == nil || posted.Load() != 1 {
+	if _, err := d.SubmitPostOnly(ctx, "ent-one", o); err == nil || posted.Load() != 1 || errors.Is(err, execution.ErrPostOnlyRejected) != rejected || errors.Is(err, execution.ErrNotSent) {
 		t.Fatalf("did not exercise ambiguous POST: %v, writes=%d", err, posted.Load())
 	}
 	if err := d.CloseJournal(); err != nil {

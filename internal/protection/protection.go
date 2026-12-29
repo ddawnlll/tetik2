@@ -12,6 +12,10 @@ import (
 	"tetik/internal/guard"
 )
 
+// ErrUnprotected signals a failed stop installation even when a subsequent
+// emergency close succeeds. The owner must still reconcile the incident.
+var ErrUnprotected = errors.New("position_unprotected")
+
 // Position is the authoritative open position; Lots is signed.
 type Position struct {
 	Lots, Entry int64
@@ -233,7 +237,7 @@ func ensure(ctx context.Context, x Exchange, p Position, stop, target, mark int6
 		// they fit the new position.
 		if !wellFormed(snap.Position) {
 			side, lots := closeSide(snap.Position.Lots), size(snap.Position.Lots)
-			return errors.Join(errors.New("position changed to an invalid one; reduce-only close sent"), x.Close(ctx, fmt.Sprintf("cl-%x", lots), side, lots))
+			return errors.Join(ErrUnprotected, errors.New("position changed to an invalid one; reduce-only close sent"), x.Close(ctx, fmt.Sprintf("cl-%x", lots), side, lots))
 		}
 		if (snap.Position.Lots > 0) != (p.Lots > 0) {
 			target = 0
@@ -295,7 +299,7 @@ func ensure(ctx context.Context, x Exchange, p Position, stop, target, mark int6
 			return errors.Join(errors.New("requested stop was not confirmed; the known stop was kept"), err, readErr)
 		}
 		closeErr := x.Close(ctx, prefix("cl", p.Entry), side, lots)
-		return errors.Join(errors.New("protective stop placement failed"), err, readErr, closeErr)
+		return errors.Join(ErrUnprotected, errors.New("protective stop placement failed"), err, readErr, closeErr)
 	}
 	if target > 0 && (p.Lots > 0 && target > p.Entry || p.Lots < 0 && target < p.Entry) {
 		_ = install(Trigger{ID: prefix("tp", target), Side: side, Lots: lots, Price: target, ReduceOnly: true}, "tp")

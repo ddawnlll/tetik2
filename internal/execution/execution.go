@@ -25,6 +25,15 @@ type EntryState struct {
 // submission error means that the outcome is unknown.
 var ErrNotSent = errors.New("entry not sent")
 
+// Never substitute market or ordinary limit orders for missing maker support.
+var ErrPostOnlyUnsupported = errors.New("post_only_unsupported")
+var ErrPostOnlyRejected = errors.New("post_only_rejected_5022")
+var ErrProtectionSlow = errors.New("protection_deadline_slow")
+
+// The timing alarm is distinct from the longer cleanup timeout. Keep trying
+// protection even after the alarm threshold has been exceeded.
+const protectionDeadline = 2 * time.Second
+
 // Exchange implements atomic exchange-side post-only submission and idempotent
 // client IDs. Lookup must distinguish a proven absence from an unknown outcome.
 // Halt durably refuses new entries until the owner clears it.
@@ -59,7 +68,11 @@ type Executor struct {
 }
 
 // New creates an executor without making a network call.
-func New(x Exchange, state StateSource, gate *guard.Gate, p *guard.Preflight, now func() time.Time) (*Executor, error) {
+func New(adapter protection.Exchange, state StateSource, gate *guard.Gate, p *guard.Preflight, now func() time.Time) (*Executor, error) {
+	x, ok := adapter.(Exchange)
+	if !ok {
+		return nil, ErrPostOnlyUnsupported
+	}
 	if x == nil || state == nil || gate == nil || p == nil || now == nil {
 		return nil, errors.New("incomplete execution dependencies")
 	}
@@ -128,7 +141,10 @@ func makeCall(o guard.Order) (guard.Call, error) {
 // Enter validates a fresh exact preflight, rejects crossing quotes and submits
 // exactly once. Ambiguous responses are reconciled by client ID, not retried.
 func (e *Executor) Enter(ctx context.Context, id string, o guard.Order, version uint64) error {
-	if !validID(id) || o.Kind != "post_only" && o.Kind != "limit" || o.Direction != 1 && o.Direction != -1 {
+	if !validID(id) {
+		return errors.New("client_id_invalid")
+	}
+	if o.Kind != "post_only" && o.Kind != "limit" || o.Direction != 1 && o.Direction != -1 {
 		return errors.New("invalid post-only entry")
 	}
 	e.mu.Lock()
@@ -193,6 +209,9 @@ func (e *Executor) Enter(ctx context.Context, id string, o guard.Order, version 
 		return errors.Join(errors.New("invalid exchange fill quantity; gate halted"), e.halt(ctx, "invalid fill quantity"))
 	}
 	if entry.FilledLots == 0 {
+		if !entry.Resting {
+			return errors.Join(errors.New("no active entry or fill confirmed"), submitErr, e.halt(ctx, "entry rejected or inactive"))
+		}
 		return nil
 	}
 	return e.protectFill(ctx, id, o, entry)
@@ -215,9 +234,13 @@ func (e *Executor) ProtectFill(ctx context.Context, id string, o guard.Order, en
 func (e *Executor) protectFill(ctx context.Context, id string, o guard.Order, entry EntryState) (err error) {
 	// Critical protection must finish under its own short deadline if the
 	// controller was canceled just after the exchange reported the fill.
+	started := e.now()
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
 	defer cancel()
 	defer func() {
+		if elapsed := e.now().Sub(started); elapsed < 0 || elapsed > protectionDeadline {
+			err = errors.Join(err, fmt.Errorf("%w: elapsed %v", ErrProtectionSlow, elapsed))
+		}
 		if err != nil {
 			err = errors.Join(err, e.halt(ctx, "fill not protected as ordered"))
 		}
@@ -235,13 +258,13 @@ func (e *Executor) protectFill(ctx context.Context, id string, o guard.Order, en
 	p, readErr := e.readFill(ctx, expected)
 	switch {
 	case readErr != nil || p.Lots == 0:
-		return errors.Join(cancelErr, readErr, errors.New("fill not visible in the account; reduce-only close sent"), e.x.Close(ctx, "cl-"+id[len("ent-"):], -o.Direction, entry.FilledLots))
+		return errors.Join(protection.ErrUnprotected, cancelErr, readErr, errors.New("fill not visible in the account; reduce-only close sent"), e.x.Close(ctx, "cl-"+id[len("ent-"):], -o.Direction, entry.FilledLots))
 	case p.Entry <= 0 || p.Leverage == 0 || p.Leverage > guard.MaxLeverage:
 		side, lots := int64(-1), p.Lots
 		if lots < 0 {
 			side, lots = 1, -lots
 		}
-		return errors.Join(cancelErr, errors.New("invalid position after a fill; reduce-only close sent"), e.x.Close(ctx, "cl-"+id[len("ent-"):], side, lots))
+		return errors.Join(protection.ErrUnprotected, cancelErr, errors.New("invalid position after a fill; reduce-only close sent"), e.x.Close(ctx, "cl-"+id[len("ent-"):], side, lots))
 	case !expected(p):
 		return errors.Join(cancelErr, errors.New("unexpected fill direction, size or leverage"), protection.Ensure(ctx, e.x, p, protection.StopFor(p, o.Stop), 0))
 	}
