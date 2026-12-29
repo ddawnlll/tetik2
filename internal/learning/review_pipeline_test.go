@@ -126,6 +126,7 @@ func TestReviewPipelineFullLifecycleAndAppendOnlyTriggers(t *testing.T) {
 
 	// 3. Unblinded review requires valid blind_review_id, matching candidate, non-earlier timestamp, and valid 6-category taxonomy.
 	if _, err := RecordUnblindedReview(ctx, db, UnblindedReview{
+		CauseTags:            []string{"chased_entry", "execution_slippage"},
 		BlindReviewID:        9999,
 		CandidateID:          c1.CandidateID,
 		ErrorCategory:        ErrorFill,
@@ -137,6 +138,7 @@ func TestReviewPipelineFullLifecycleAndAppendOnlyTriggers(t *testing.T) {
 		t.Fatal("unblinded review succeeded without matching blind review")
 	}
 	if _, err := RecordUnblindedReview(ctx, db, UnblindedReview{
+		CauseTags:            []string{"chased_entry", "execution_slippage"},
 		BlindReviewID:        blindID,
 		CandidateID:          c1.CandidateID,
 		ErrorCategory:        ErrorCategory("bad_luck"),
@@ -149,6 +151,7 @@ func TestReviewPipelineFullLifecycleAndAppendOnlyTriggers(t *testing.T) {
 	}
 
 	unblindID, err := RecordUnblindedReview(ctx, db, UnblindedReview{
+		CauseTags:            []string{"chased_entry", "execution_slippage"},
 		BlindReviewID:        blindID,
 		CandidateID:          c1.CandidateID,
 		EpisodeID:            1,
@@ -160,6 +163,16 @@ func TestReviewPipelineFullLifecycleAndAppendOnlyTriggers(t *testing.T) {
 	})
 	if err != nil || unblindID <= 0 {
 		t.Fatalf("unblinded review failed: id=%d err=%v", unblindID, err)
+	}
+
+	var causes string
+	if err := db.SQL().QueryRowContext(ctx, `SELECT cause_tags FROM go_review_causes WHERE review_id=?`, unblindID).Scan(&causes); err != nil || causes != `["chased_entry","execution_slippage"]` {
+		t.Fatal(causes, err)
+	}
+	for _, tags := range [][]string{nil, {}, {"chased_entry", "chased_entry"}, {"unverified_tag"}} {
+		if _, err := reviewCauses(tags); err == nil {
+			t.Fatal("invalid review", tags)
+		}
 	}
 
 	// 4. Hypothesis queue requires all falsifiability & scope fields and NEVER modifies live recallable lessons.
@@ -204,7 +217,7 @@ func TestReviewPipelineFullLifecycleAndAppendOnlyTriggers(t *testing.T) {
 		t.Fatalf("hypothesis queue mutated live lessons: %+v err=%v", liveLessons, err)
 	}
 
-	// 5. Verify append-only triggers reject UPDATE and DELETE on all 5 tables.
+	// 5. Verify append-only triggers reject UPDATE and DELETE on all tables.
 	for _, stmt := range []string{
 		`UPDATE go_candidate_journal SET decision='rejected' WHERE id=1`,
 		`DELETE FROM go_candidate_journal WHERE id=1`,
@@ -214,6 +227,8 @@ func TestReviewPipelineFullLifecycleAndAppendOnlyTriggers(t *testing.T) {
 		`DELETE FROM go_review_blind WHERE id=1`,
 		`UPDATE go_review_unblinded SET error_category='exit' WHERE id=1`,
 		`DELETE FROM go_review_unblinded WHERE id=1`,
+		`UPDATE go_review_causes SET cause_tags='[]' WHERE review_id=1`,
+		`DELETE FROM go_review_causes WHERE review_id=1`,
 		`UPDATE go_hypothesis_queue SET statement='mutated' WHERE id=1`,
 		`DELETE FROM go_hypothesis_queue WHERE id=1`,
 	} {

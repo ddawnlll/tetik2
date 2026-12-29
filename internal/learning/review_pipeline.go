@@ -3,6 +3,7 @@ package learning
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"strings"
 
@@ -81,6 +82,15 @@ CREATE TRIGGER IF NOT EXISTS go_review_unblinded_no_update BEFORE UPDATE ON go_r
 BEGIN SELECT RAISE(ABORT, 'unblinded reviews are append-only'); END;
 CREATE TRIGGER IF NOT EXISTS go_review_unblinded_no_delete BEFORE DELETE ON go_review_unblinded
 BEGIN SELECT RAISE(ABORT, 'unblinded reviews are append-only'); END;
+
+CREATE TABLE IF NOT EXISTS go_review_causes (
+    review_id INTEGER PRIMARY KEY REFERENCES go_review_unblinded(id),
+    cause_tags TEXT NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS go_review_causes_no_update BEFORE UPDATE ON go_review_causes
+BEGIN SELECT RAISE(ABORT, 'review causes are append-only'); END;
+CREATE TRIGGER IF NOT EXISTS go_review_causes_no_delete BEFORE DELETE ON go_review_causes
+BEGIN SELECT RAISE(ABORT, 'review causes are append-only'); END;
 
 CREATE TABLE IF NOT EXISTS go_hypothesis_queue (
     id                      INTEGER PRIMARY KEY,
@@ -173,6 +183,7 @@ type BlindReview struct {
 // UnblindedReview stores Stage 2 post-outcome error classification linked to a
 // prior BlindReview row.
 type UnblindedReview struct {
+	CauseTags            []string      `json:"cause_tags"`
 	ID                   int64         `json:"id,omitempty"`
 	BlindReviewID        int64         `json:"blind_review_id"`
 	CandidateID          string        `json:"candidate_id"`
@@ -375,6 +386,30 @@ func RecordBlindReview(ctx context.Context, db *ledger.DB, r BlindReview) (int64
 	return res.LastInsertId()
 }
 
+// Review causes are retrospective labels only (legacy ADR 0008). They
+// never become entry gates, confirmed lessons or inputs to the risk engine.
+func reviewCauses(tags []string) (string, error) {
+	if len(tags) == 0 {
+		return "", errors.New("review requires a cause tag")
+	}
+	seen := map[string]bool{}
+	for _, tag := range tags {
+		switch tag {
+		case "entry_timing", "chased_entry", "stop_too_tight", "stop_too_wide", "against_htf_bias",
+			"premium_discount_violation", "no_sweep", "no_displacement", "early_exit", "late_exit",
+			"oversized", "overtrading", "fee_drag", "news_shock", "execution_slippage":
+		default:
+			return "", errors.New("unknown review cause")
+		}
+		if seen[tag] {
+			return "", errors.New("duplicate review cause")
+		}
+		seen[tag] = true
+	}
+	raw, err := json.Marshal(tags)
+	return string(raw), err
+}
+
 // RecordUnblindedReview appends a Stage 2 error taxonomy record, enforcing that
 // a matching blind review for the same candidate already exists and preceded it.
 func RecordUnblindedReview(ctx context.Context, db *ledger.DB, r UnblindedReview) (int64, error) {
@@ -401,7 +436,16 @@ func RecordUnblindedReview(ctx context.Context, db *ledger.DB, r UnblindedReview
 	if r.ReviewedAtMS < blindAt {
 		return 0, errors.New("unblinded review cannot precede blind review timestamp")
 	}
-	res, err := db.SQL().ExecContext(ctx, `
+	causes, err := reviewCauses(r.CauseTags)
+	if err != nil {
+		return 0, err
+	}
+	tx, err := db.SQL().BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	res, err := tx.ExecContext(ctx, `
 		INSERT INTO go_review_unblinded
 		(blind_review_id,candidate_id,episode_id,error_category,realized_net_r_ppm,realized_net_micro_usdt,analysis_notes,reviewed_at_ms)
 		VALUES (?,?,?,?,?,?,?,?)`,
@@ -410,7 +454,17 @@ func RecordUnblindedReview(ctx context.Context, db *ledger.DB, r UnblindedReview
 	if err != nil {
 		return 0, err
 	}
-	return res.LastInsertId()
+	id, err := res.LastInsertId()
+	if err != nil {
+		return 0, err
+	}
+	if _, err = tx.ExecContext(ctx, `INSERT INTO go_review_causes(review_id,cause_tags) VALUES(?,?)`, id, causes); err != nil {
+		return 0, err
+	}
+	if err = tx.Commit(); err != nil {
+		return 0, err
+	}
+	return id, nil
 }
 
 // EnqueueHypothesis appends a falsifiable hypothesis to the offline experiment
