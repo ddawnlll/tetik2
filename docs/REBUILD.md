@@ -73,6 +73,10 @@ The Trader sees a lesson only after `tetik lessons import` has read a confirmed 
 
 `lab.EvaluateR3` judges the 72 candidates of plan 004 with one mean per day or week as the unit and Benjamini-Hochberg over the whole family. `lab edge calibrate` measures its false-alarm rate on the settled discovery trades after rotating the labels. It never evaluates the real labels. It must not be run on real data before the owner has checked the Stage A charts.
 
+## Discovery and holdout, Stages C and D (`lab edge discover | holdout`)
+
+`lab edge discover` judges the real labels once, only after Stage B has passed on the same episode digest. Take candidates must also beat 20 random entries per trade in the same symbol, side and month. `lab edge holdout` opens the holdout once, for exactly the survivor list whose hash the owner approved, and never without survivors. The seal is not broken when more than 10% of the holdout signals lack data (limit approved by the owner on 2026-12-23). A run that was interrupted is finished by repeating the same command from the same commit on the same database file. Never replace the database file of an interrupted run. Neither has been run on real data. An agent must not run them without the owner's approval.
+
 ## Paper daily loss limit
 
 The 12% policy loss limit in paper mode compares the result since 00:00 UTC, PnL minus fees, with the balance (`RealizedDay` in the paper checkpoint). It used to compare the lifetime PnL without fees. A checkpoint written before this change starts the current day at zero.

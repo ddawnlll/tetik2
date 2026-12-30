@@ -39,7 +39,7 @@ func VerifyTruncation(ctx context.Context, marketPath, path string, n int) (chec
 	if err != nil {
 		return 0, nil, err
 	}
-	sample, err := armedDiscovery(ctx, db)
+	sample, err := armedSignals(ctx, db, "discovery")
 	if err != nil {
 		return 0, nil, err
 	}
@@ -197,7 +197,7 @@ func WriteReview(ctx context.Context, marketPath, path, dir string) (int, error)
 		return 0, err
 	}
 	defer db.Close()
-	all, err := armedDiscovery(ctx, db)
+	all, err := armedSignals(ctx, db, "discovery")
 	if err != nil {
 		return 0, err
 	}

@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"slices"
 	"strings"
 	"time"
 
@@ -233,33 +234,70 @@ func defaultCommit(commit *string) error {
 	return nil
 }
 
-const edgeUsage = "lab edge calibrate [--db PATH] [--out DIR] [--workers N] [--commit SHA]"
+const edgeUsage = `lab edge calibrate [--db PATH] [--out DIR] [--workers N] [--commit SHA]
+       lab edge discover [--db PATH] [--market PATH] [--plan PATH] [--out DIR] [--commit SHA]
+       lab edge holdout --survivors-sha256 HEX --approved-by NAME [same flags as discover]`
 
-// edgeStages runs the owner-gated stages of plan 004.
+// edgeStages runs the owner-gated stages of plan 004. Discover and holdout can
+// each run only once.
 func edgeStages(args []string) error {
-	if len(args) == 0 || args[0] != "calibrate" {
+	if len(args) == 0 || !slices.Contains([]string{"calibrate", "discover", "holdout"}, args[0]) {
 		return errors.New("usage: " + edgeUsage)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	fs := flag.NewFlagSet("edge calibrate", flag.ContinueOnError)
+	stage := args[0]
+	fs := flag.NewFlagSet("edge "+stage, flag.ContinueOnError)
 	db := fs.String("db", "var/lab/episodes.sqlite", "settled episode database")
 	out := fs.String("out", "docs/lab", "directory for the report, the result and the trial log")
-	workers := fs.Int("workers", 2, "parallel workers")
 	commit := fs.String("commit", "", "git commit (defaults to git rev-parse HEAD)")
-	if err := parseAll(fs, args[1:]); err != nil {
+	command := "lab edge " + strings.Join(args, " ")
+	if stage == "calibrate" {
+		workers := fs.Int("workers", 2, "parallel workers")
+		if err := errors.Join(parseAll(fs, args[1:]), defaultCommit(commit)); err != nil {
+			return err
+		}
+		result, err := lab.Calibrate(ctx, lab.CalibrateConfig{DB: *db, OutDir: *out, Commit: *commit, Command: command, Workers: *workers})
+		if err != nil {
+			return err
+		}
+		fmt.Printf("Stage B verdict: %s (%d of %d rotations, digest %s)\n", result.Verdict, result.FalseAlarms, result.Rotations, result.Digest)
+		if result.Verdict != "PASS" {
+			return errors.New("Stage B failed, so the experiment stops here")
+		}
+		return nil
+	}
+
+	market := fs.String("market", "var/dataset/market.sqlite", "market data of tetik dataset sync")
+	plan := fs.String("plan", "docs/lab/004-plan.md", "approved plan")
+	var survivors, approvedBy *string
+	if stage == "holdout" {
+		survivors = fs.String("survivors-sha256", "", "hash of the approved survivor list in 004-report.md")
+		approvedBy = fs.String("approved-by", "", "owner who approved this list")
+	}
+	if err := errors.Join(parseAll(fs, args[1:]), defaultCommit(commit)); err != nil {
 		return err
 	}
-	if err := defaultCommit(commit); err != nil {
-		return err
-	}
-	result, err := lab.Calibrate(ctx, lab.CalibrateConfig{DB: *db, OutDir: *out, Commit: *commit, Command: "lab edge " + strings.Join(args, " "), Workers: *workers})
+	text, err := os.ReadFile(*plan)
 	if err != nil {
 		return err
 	}
-	fmt.Printf("Stage B verdict: %s (%d of %d rotations, digest %s)\n", result.Verdict, result.FalseAlarms, result.Rotations, result.Digest)
-	if result.Verdict != "PASS" {
-		return errors.New("Stage B failed, so the experiment stops here")
+	cfg := lab.StageConfig{DB: *db, Market: *market, OutDir: *out, PlanSHA256: fmt.Sprintf("%x", sha256.Sum256(text)), Commit: *commit, Command: command}
+	if stage == "discover" {
+		result, err := lab.Discover(ctx, cfg)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("Stage C: %d survivors, list SHA-256 %s\n", len(result.Survivors), result.SurvivorsSHA256)
+		return nil
+	}
+	cfg.SurvivorsSHA256, cfg.ApprovedBy = *survivors, *approvedBy
+	result, err := lab.OpenHoldout(ctx, cfg)
+	if err != nil {
+		return err
+	}
+	for _, r := range result.Results {
+		fmt.Printf("%s: %s\n", r.CandidateID, r.Verdict)
 	}
 	return nil
 }

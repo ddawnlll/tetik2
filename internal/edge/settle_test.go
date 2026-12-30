@@ -553,7 +553,7 @@ func TestSettleStoresWhatSettleReturns(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	signals, err := armedDiscovery(t.Context(), db)
+	signals, err := armedSignals(t.Context(), db, "discovery")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -622,7 +622,7 @@ func TestSettleRefusesOtherInputs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	signals, err := armedDiscovery(t.Context(), db)
+	signals, err := armedSignals(t.Context(), db, "discovery")
 	db.Close()
 	if err != nil {
 		t.Fatal(err)
@@ -686,7 +686,7 @@ func TestSettleChartsShowNothingLater(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	signals, err := armedDiscovery(t.Context(), db)
+	signals, err := armedSignals(t.Context(), db, "discovery")
 	db.Close()
 	if err != nil {
 		t.Fatal(err)

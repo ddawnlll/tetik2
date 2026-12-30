@@ -266,9 +266,14 @@ func settleGroup(signals []Signal, m5 []Bar, funding []Funding, c Costs) ([]Outc
 	return out, nil
 }
 
-// settleWindow is the range of 5m bars that the signals can need. It never
+// settleWindow is the range of 5m bars that discovery signals can need. It never
 // reaches into the holdout: a trade that would is left without data.
 func settleWindow(signals []Signal) (from, to int64) {
+	from, to = neededBars(signals)
+	return from, min(to, holdoutStartMS)
+}
+
+func neededBars(signals []Signal) (from, to int64) {
 	from = math.MaxInt64
 	for _, s := range signals {
 		step := hourMS
@@ -277,7 +282,7 @@ func settleWindow(signals []Signal) (from, to int64) {
 		}
 		from, to = min(from, s.DecisionMS), max(to, s.ExpiresMS+timeExitBars*step)
 	}
-	return from, min(to, holdoutStartMS)
+	return from, to
 }
 
 // fundingEnd is one day after the last bar, because fundingKnown needs the rates
@@ -314,12 +319,22 @@ func SettleAll(ctx context.Context, cfg SettleConfig) error {
 	if err != nil {
 		return err
 	}
-	m, err := openMarket(cfg.Market)
+	params := settleParams{Split: cfg.Split, Costs: Costs{cfg.Fees.MakerBPS, cfg.Fees.TakerBPS, slipBTCBPS, slipAltBPS}}
+	outcomes, data, err := settleSignals(ctx, cfg.Market, signals, &params, settleWindow)
 	if err != nil {
 		return err
 	}
+	return writeOutcomes(ctx, cfg, 2, data, signals, outcomes, params, nil)
+}
+
+// settleSignals settles signals of one split and returns the outcomes with the
+// hash of the prices it read.
+func settleSignals(ctx context.Context, marketPath string, signals []storedSignal, params *settleParams, window func([]Signal) (int64, int64)) (map[int64]Outcome, string, error) {
+	m, err := openMarket(marketPath)
+	if err != nil {
+		return nil, "", err
+	}
 	defer m.db.Close()
-	params := settleParams{Split: cfg.Split, Costs: Costs{cfg.Fees.MakerBPS, cfg.Fees.TakerBPS, slipBTCBPS, slipAltBPS}}
 	outcomes := map[int64]Outcome{}
 	slices.SortStableFunc(signals, func(a, b storedSignal) int { return cmp.Compare(a.Symbol, b.Symbol) })
 	for symbolSignals := range chunksBy(signals, func(s storedSignal) string { return s.Symbol }) {
@@ -328,18 +343,22 @@ func SettleAll(ctx context.Context, cfg SettleConfig) error {
 			plain = append(plain, s.Signal)
 		}
 		symbol := plain[0].Symbol
-		from, to := settleWindow(plain)
+		from, to := window(plain)
 		bars, err := m.bars(ctx, symbol, "5m", m5MS, from, to)
 		if err != nil {
-			return err
+			return nil, "", err
 		}
 		if err := checkBars(symbol, bars); err != nil {
-			return err
+			return nil, "", err
 		}
 		m.hashBars(symbol, "5m", bars)
-		settled, err := m.settled(ctx, symbol, from-dayMS, fundingEnd(to))
+		ratesEnd := fundingEnd(to)
+		if params.Split == "holdout" {
+			ratesEnd = to + dayMS
+		}
+		settled, err := m.settled(ctx, symbol, from-dayMS, ratesEnd)
 		if err != nil {
-			return err
+			return nil, "", err
 		}
 		slices.SortStableFunc(symbolSignals, func(a, b storedSignal) int {
 			return cmp.Or(cmp.Compare(a.Setup, b.Setup), cmp.Compare(a.Timeframe, b.Timeframe))
@@ -351,7 +370,7 @@ func SettleAll(ctx context.Context, cfg SettleConfig) error {
 			}
 			results, err := settleGroup(plain, bars, settled, params.Costs)
 			if err != nil {
-				return err
+				return nil, "", err
 			}
 			for i, o := range results {
 				if o.Fill == "filled" && !fundingKnown(settled, o.OpenedMS, o.ClosedMS) {
@@ -362,7 +381,7 @@ func SettleAll(ctx context.Context, cfg SettleConfig) error {
 			}
 		}
 	}
-	return writeOutcomes(ctx, cfg, m.sha256(), signals, outcomes, params)
+	return outcomes, m.sha256(), nil
 }
 
 // chunksBy yields runs of equal keys.
@@ -406,7 +425,7 @@ func readyToSettle(ctx context.Context, cfg SettleConfig) ([]storedSignal, error
 	if used {
 		return nil, errors.New("edge: this database is already settled")
 	}
-	return armedDiscovery(ctx, db)
+	return armedSignals(ctx, db, "discovery")
 }
 
 // SettledRun returns the plan hash of the settle run, or an error when the
@@ -424,7 +443,9 @@ func SettledRun(ctx context.Context, path string) (string, error) {
 	return plan, nil
 }
 
-func writeOutcomes(ctx context.Context, cfg SettleConfig, datasetHash string, signals []storedSignal, outcomes map[int64]Outcome, params settleParams) error {
+// writeOutcomes stores one settle run in one transaction. before runs first in
+// the same transaction.
+func writeOutcomes(ctx context.Context, cfg SettleConfig, runID int, datasetHash string, signals []storedSignal, outcomes map[int64]Outcome, params settleParams, before func(*sql.Tx) error) error {
 	encoded, err := json.Marshal(params)
 	if err != nil {
 		return fmt.Errorf("edge: %w", err)
@@ -439,7 +460,11 @@ func writeOutcomes(ctx context.Context, cfg SettleConfig, datasetHash string, si
 		return fmt.Errorf("edge: write outcomes: %w", err)
 	}
 	defer tx.Rollback()
-	const runID = 2
+	if before != nil {
+		if err := before(tx); err != nil {
+			return err
+		}
+	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO runs VALUES (?, 'settle', ?, ?, ?, ?, ?)`, runID, cfg.PlanSHA256, datasetHash, cfg.Commit, string(encoded), cfg.Now.UnixMilli()); err != nil {
 		return fmt.Errorf("edge: write run: %w", err)
 	}
@@ -468,9 +493,9 @@ func writeOutcomes(ctx context.Context, cfg SettleConfig, datasetHash string, si
 	return nil
 }
 
-func armedDiscovery(ctx context.Context, db *sql.DB) ([]storedSignal, error) {
+func armedSignals(ctx context.Context, db *sql.DB, split string) ([]storedSignal, error) {
 	rows, err := db.QueryContext(ctx, `SELECT signal_id, symbol, setup_id, timeframe, side, decision_ms, expires_ms, entry_e8, stop_e8, target_e8, atr_e8, evidence_json
-		FROM signals WHERE status = 'armed' AND split = 'discovery' ORDER BY decision_ms, signal_id`)
+		FROM signals WHERE status = 'armed' AND split = ? ORDER BY decision_ms, signal_id`, split)
 	if err != nil {
 		return nil, fmt.Errorf("edge: read signals: %w", err)
 	}
