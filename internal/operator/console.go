@@ -129,7 +129,12 @@ func controlledConsole(token, path string, clock func() time.Time, db *ledger.DB
 
 func consoleWithLedger(token, path string, clock func() time.Time, db, reader *ledger.DB) http.Handler {
 	expected := sha256.Sum256([]byte(token))
+	ui := webUIHandler()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api" && !strings.HasPrefix(r.URL.Path, "/api/") {
+			ui.ServeHTTP(w, r)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")

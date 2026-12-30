@@ -217,56 +217,68 @@ export function SettingsScreen({
               <div class="tk-acc-limits-grid">
                 <div>
                   <div class="tk-lbl-pb">Günlük zarar limiti</div>
-                  <div class="tk-opt-row">
-                    {va.dailyLimits.map((z) => (
-                      <button
-                        key={z.label}
-                        type="button"
-                        class="tk-opt-btn"
-                        disabled={!va.canEdit}
-                        aria-pressed={z.active}
-                        onClick={z.onPick}
-                      >
-                        {z.label}
-                      </button>
-                    ))}
-                  </div>
+                  {va.dailyLimits.length > 0 ? (
+                    <div class="tk-opt-row">
+                      {va.dailyLimits.map((z) => (
+                        <button
+                          key={z.label}
+                          type="button"
+                          class="tk-opt-btn"
+                          disabled={!va.canEdit}
+                          aria-pressed={z.active}
+                          onClick={z.onPick}
+                        >
+                          {z.label}
+                        </button>
+                      ))}
+                    </div>
+                  ) : (
+                    <div class="c-mut">Ölçülmedi</div>
+                  )}
                 </div>
 
                 <div>
                   <div class="tk-lbl-pb">İşlem başına risk</div>
-                  <div class="tk-opt-row">
-                    {va.riskLimits.map((z) => (
-                      <button
-                        key={z.label}
-                        type="button"
-                        class="tk-opt-btn"
-                        disabled={!va.canEdit}
-                        aria-pressed={z.active}
-                        onClick={z.onPick}
-                      >
-                        {z.label}
-                      </button>
-                    ))}
-                  </div>
+                  {va.riskLimits.length > 0 ? (
+                    <div class="tk-opt-row">
+                      {va.riskLimits.map((z) => (
+                        <button
+                          key={z.label}
+                          type="button"
+                          class="tk-opt-btn"
+                          disabled={!va.canEdit}
+                          aria-pressed={z.active}
+                          onClick={z.onPick}
+                        >
+                          {z.label}
+                        </button>
+                      ))}
+                    </div>
+                  ) : (
+                    <div class="c-mut">Ölçülmedi</div>
+                  )}
                 </div>
 
                 <div>
                   <div class="tk-lbl-pb">En yüksek kaldıraç</div>
-                  <div class="tk-opt-row">
-                    {va.leverageLimits.map((z) => (
-                      <button
-                        key={z.label}
-                        type="button"
-                        class="tk-opt-btn"
-                        disabled={!va.canEdit}
-                        aria-pressed={z.active}
-                        onClick={z.onPick}
-                      >
-                        {z.label}
-                      </button>
-                    ))}
-                  </div>
+                  {va.leverageLimits.length > 0 ? (
+                    <div class="tk-opt-row">
+                      {va.leverageLimits.map((z) => (
+                        <button
+                          key={z.label}
+                          type="button"
+                          class="tk-opt-btn"
+                          disabled={!va.canEdit}
+                          aria-pressed={z.active}
+                          onClick={z.onPick}
+                        >
+                          {z.label}
+                        </button>
+                      ))}
+                    </div>
+                  ) : (
+                    <div class="c-mut">Ölçülmedi</div>
+                  )}
                 </div>
               </div>
 

@@ -91,6 +91,10 @@ One path opens a demo position: `runtime.demoEntry` calls `execution.Executor`, 
 - After every complete and successful supervision cycle it renews `var/heartbeat`. No timer does this, so a stuck or failing process looks dead. `watchdog --demo` then cancels the resting `ent-*` orders after 30 seconds and keeps the stops. If the file cannot be written, a new entry is refused, but an open trade is still protected. Start the watchdog first, with the same file.
 - Everything was tested on a local fake exchange only. Nothing was sent to Binance.
 
+## Embedded Web Console (`web/`, `internal/operator/webui.go`)
+
+`tetik console` serves a Preact + TypeScript web interface embedded from `web/dist` via `web/embed.go` so `go build` requires no Node toolchain. Static files and SPA routes (`/`, `/radar`, `/coin/:sym`, `/kaynaklar`, `/masa`, `/gecmis`, `/ayarlar`) open without a token under a strict `default-src 'self'` CSP with locally bundled Libre Franklin fonts and SVG logos; every `/api/*` endpoint continues to require `Authorization: Bearer <KASA_TOKEN>`. The page holds the token in `sessionStorage` only and never accepts or stores Binance API keys. `/?demo` opens the offline reference fixture without network requests; default live mode polls existing endpoints every 5 seconds while visible, dims stale (>90 s) or disconnected values with age, keeps unbacked sections visible but disabled with a reason, and exposes no exchange write paths.
+
 ## Next coding task
 
 Finish G00 source inventory, record goldens from Rust, and add Clock/serialization + config parsing as independent tested Go packages. Do not start exchange order submission before the guard and demo safety review.
