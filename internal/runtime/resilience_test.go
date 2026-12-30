@@ -312,7 +312,7 @@ func TestPaperGapBeyondBackfillExits(t *testing.T) {
 	}
 }
 
-const rigEntry = `{"side":"buy","type":"post_only","qty_lots":1,"leverage":20,"price":699000,"stop":695000,"state_version":%d}`
+const rigEntry = `{"side":"buy","type":"post_only","qty_lots":1,"leverage":20,"price_level":"PX","price_offset_ticks":-1050,"stop_level":"PX","stop_offset_ticks":-5050,"thesis":"test post only htf_ltf_mismatch target_absent","state_version":%d}`
 
 func TestPaperModelFailureRecovers(t *testing.T) {
 	r, ctx := newPaperRig(t)
@@ -426,7 +426,7 @@ func TestPaperMultipleToolCallsRejected(t *testing.T) {
 		}
 	}
 	// Neither call ran, so the preflight permit does not exist either.
-	if _, err := r.s.paperTool(ctx, toolCall("later", "place_order", fmt.Sprintf(rigEntry, r.s.paper.Version))); err == nil || !strings.Contains(err.Error(), "matching preflight") {
+	if _, err := r.s.paperTool(ctx, toolCall("later", "place_order", fmt.Sprintf(rigEntry, r.s.paper.Version))); err == nil || !strings.Contains(err.Error(), "preflight_required") {
 		t.Fatalf("a call of the batch ran: %v", err)
 	}
 }

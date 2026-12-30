@@ -102,14 +102,15 @@ func TestPaperToolRequiresMatchingPreflightAndSurvivesRestart(t *testing.T) {
 		_, err := s.paperTool(ctx, llm.ToolCall{ID: "test", Type: "function", Function: llm.FunctionCall{Name: name, Arguments: args}})
 		return err
 	}
-	const entry = `{"side":"buy","type":"market","qty_lots":1,"leverage":20,"price":700000,"stop":696000,"state_version":1}`
-	if err := call(s, "place_order", entry); err == nil || !strings.Contains(err.Error(), "matching preflight") {
+	setFixtureDossier(s)
+	const entry = `{"side":"buy","type":"market","qty_lots":1,"leverage":20,"price_level":"PX","stop_level":"PX","stop_offset_ticks":-4000,"thesis":"test market entry","state_version":1}`
+	if err := call(s, "place_order", entry); err == nil || !strings.Contains(err.Error(), "preflight_required") {
 		t.Fatalf("unauthorized order: %v", err)
 	}
 	if err := call(s, "preflight", entry); err != nil {
 		t.Fatal(err)
 	}
-	const oversized = `{"side":"buy","type":"market","qty_lots":2,"leverage":20,"price":700000,"stop":696000,"state_version":1}`
+	const oversized = `{"side":"buy","type":"market","qty_lots":2,"leverage":20,"price_level":"PX","stop_level":"PX","stop_offset_ticks":-4000,"thesis":"test market entry","state_version":1}`
 	if err := ledger.SetPaperMaxSize(ctx, db.SQL(), at.UnixMilli(), "0.001", "fixture", nil); err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +133,7 @@ func TestPaperToolRequiresMatchingPreflightAndSurvivesRestart(t *testing.T) {
 	}
 	s.paper = &restored
 	s.gate = guard.New(db.SQL(), &restored, clock)
-	if err := call(s, "place_order", entry); err == nil || !strings.Contains(err.Error(), "stale paper state version") {
+	if err := call(s, "place_order", entry); err == nil || !strings.Contains(err.Error(), "stale_state_version") {
 		t.Fatalf("replayed order: %v", err)
 	}
 	if _, err := db.AppendEvent(ctx, at.UnixMilli(), "human", json.RawMessage(`{"human":{"halt":{}}}`)); err != nil {
@@ -186,4 +187,10 @@ func TestPaperDoesNotFillOnPartiallyObservedSubmissionCandle(t *testing.T) {
 	if err := p.apply(c); err != nil || p.Fills != 2 || p.Position != nil || p.PendingAfter != 0 {
 		t.Fatalf("eligible candle did not fill and stop: %+v, %v", p, err)
 	}
+}
+
+func setFixtureDossier(s *shadow) {
+	s.preflight = &paperPreflight{}
+	s.dossierVersion = s.paper.Version
+	s.dossier = &signals.Dossier{AsOf: s.now().UnixMilli(), Levels: map[string]signals.DossierLevel{"PX": {Ticks: 700000, At: s.now().UnixMilli()}}}
 }

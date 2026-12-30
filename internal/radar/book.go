@@ -1,6 +1,17 @@
 package radar
 
-import "sort"
+import (
+	"math"
+	"math/big"
+	"sort"
+)
+
+// FundingRate is one settled perpetual funding rate event (1e-8 fraction).
+// Positive RateE8 means longs pay and shorts receive.
+type FundingRate struct {
+	AtMS   int64 `json:"at_ms"`
+	RateE8 int64 `json:"rate_e8"`
+}
 
 // Alert is one scored candidate with its paper plan.
 type Alert struct {
@@ -73,6 +84,7 @@ type BookTrade struct {
 	Target          int64      `json:"target_e8"`
 	QtyE8           int64      `json:"qty_e8"`
 	RiskMicro       int64      `json:"risk_micro_usdt"`
+	FundingMicro    int64      `json:"funding_micro_usdt,omitempty"`
 	PnLMicro        int64      `json:"pnl_micro_usdt"`
 	RPPM            int64      `json:"r_ppm"`
 	Reason          ExitReason `json:"reason"`
@@ -100,18 +112,20 @@ func (s Skips) Total() uint32 {
 
 // BookMetrics is the aggregate outcome of the paper book.
 type BookMetrics struct {
-	Trades        uint32 `json:"trades"`
-	Wins          uint32 `json:"wins"`
-	Losses        uint32 `json:"losses"`
-	WinRatePPM    int64  `json:"win_rate_ppm"`
-	NetPnLMicro   int64  `json:"net_pnl_micro_usdt"`
-	NetRPPM       int64  `json:"net_r_ppm_sum"`
-	ExpectancyR   int64  `json:"expectancy_r_ppm"`
-	ProfitFactor  int64  `json:"profit_factor_ppm"`
-	MaxDrawdown   int64  `json:"max_drawdown_ppm"`
-	FinalEquity   int64  `json:"final_equity_micro_usdt"`
-	MaxConcurrent int    `json:"max_concurrent"`
-	AvgHoldMS     int64  `json:"avg_hold_ms"`
+	Trades            uint32 `json:"trades"`
+	Wins              uint32 `json:"wins"`
+	Losses            uint32 `json:"losses"`
+	WinRatePPM        int64  `json:"win_rate_ppm"`
+	NetPnLMicro       int64  `json:"net_pnl_micro_usdt"`
+	TotalFundingMicro int64  `json:"total_funding_micro_usdt,omitempty"`
+	FundingIncluded   bool   `json:"funding_included"`
+	NetRPPM           int64  `json:"net_r_ppm_sum"`
+	ExpectancyR       int64  `json:"expectancy_r_ppm"`
+	ProfitFactor      int64  `json:"profit_factor_ppm"`
+	MaxDrawdown       int64  `json:"max_drawdown_ppm"`
+	FinalEquity       int64  `json:"final_equity_micro_usdt"`
+	MaxConcurrent     int    `json:"max_concurrent"`
+	AvgHoldMS         int64  `json:"avg_hold_ms"`
 }
 
 // BookResult is the output of the opportunity book.
@@ -127,21 +141,32 @@ type openPosition struct {
 }
 
 type walkResult struct {
-	entryMS  int64
-	exitMS   int64
-	exit     int64
-	stop     int64
-	netMicro int64
-	reason   ExitReason
-	maePPM   int64
-	mfePPM   int64
+	entryMS      int64
+	exitMS       int64
+	exit         int64
+	stop         int64
+	fundingMicro int64
+	netMicro     int64
+	reason       ExitReason
+	maePPM       int64
+	mfePPM       int64
 }
 
-// Simulate runs every alert against the bars that followed it.
+// Simulate runs every alert against the bars that followed it without
+// historical funding (Metrics.FundingIncluded is explicitly false).
 //
 // Fills are conservative: a stop wins ties against a target inside the same
 // five-minute bar. A gap fills at the bar open, not at the level.
 func Simulate(alerts []Alert, data map[string][]Bar, cfg BookCfg) BookResult {
+	return SimulateWithFunding(alerts, data, nil, cfg)
+}
+
+// SimulateWithFunding runs every alert against bars and settled perpetual
+// funding rates per symbol. When funding is non-nil, Metrics.FundingIncluded is
+// true and every funding event strictly after entry and at/before exit is
+// settled against remaining open notional in exact integer micro-USDT.
+func SimulateWithFunding(alerts []Alert, data map[string][]Bar, funding map[string][]FundingRate, cfg BookCfg) BookResult {
+	fundingIncluded := funding != nil
 	ordered := append([]Alert(nil), alerts...)
 	sort.SliceStable(ordered, func(i, j int) bool {
 		if ordered[i].Plan.AtMS != ordered[j].Plan.AtMS {
@@ -269,7 +294,11 @@ func Simulate(alerts []Alert, data map[string][]Bar, cfg BookCfg) BookResult {
 			continue
 		}
 
-		outcome := walkForward(bars, fillIndex, entry, qty, plan, plan.CostPPM, cfg.BreakevenAfterRPPM)
+		var symFunding []FundingRate
+		if funding != nil {
+			symFunding = funding[plan.Symbol]
+		}
+		outcome := walkForward(bars, fillIndex, entry, qty, plan, plan.CostPPM, cfg.BreakevenAfterRPPM, symFunding)
 		net := outcome.netMicro
 		equity = satAdd(equity, net)
 		if equity > peak {
@@ -317,6 +346,7 @@ func Simulate(alerts []Alert, data map[string][]Bar, cfg BookCfg) BookResult {
 			Target:          plan.Target,
 			QtyE8:           qty,
 			RiskMicro:       risk,
+			FundingMicro:    outcome.fundingMicro,
 			PnLMicro:        net,
 			RPPM:            rPPM,
 			Reason:          outcome.reason,
@@ -328,17 +358,19 @@ func Simulate(alerts []Alert, data map[string][]Bar, cfg BookCfg) BookResult {
 
 	return BookResult{
 		Trades:  trades,
-		Metrics: aggregateMetrics(trades, equity, maxDrawdown, maxConcurrent),
+		Metrics: aggregateMetrics(trades, equity, maxDrawdown, maxConcurrent, fundingIncluded),
 		Skips:   skips,
 	}
 }
 
-func walkForward(bars []Bar, start int, entry, qty int64, plan TradePlan, costPPM, breakevenAfterRPPM int64) walkResult {
+func walkForward(bars []Bar, start int, entry, qty int64, plan TradePlan, costPPM, breakevenAfterRPPM int64, funding []FundingRate) walkResult {
 	long := plan.Side == Long
 	deadline := satAdd(plan.AtMS, plan.HoldMS)
 	stop := plan.Stop
 	partialPrice, partialShare, hasPartial := plan.Partial()
 	partialDone := !hasPartial
+	var partialExitMS int64
+	var partialQty int64
 	var realized int64
 	remaining := qty
 	exit := bars[start].Close
@@ -379,25 +411,15 @@ func walkForward(bars []Bar, start int, entry, qty int64, plan TradePlan, costPP
 		if adverse < worst {
 			worst = adverse
 		}
-		if favourable > best {
+		// On a passive limit fill bar, pre-fill favorable spikes cannot be credited as MFE.
+		passiveFillBar := offset == 0 && plan.EntryKind == EntryLimit
+		if !passiveFillBar && favourable > best {
 			best = favourable
 		}
 
-		if !partialDone {
-			touched := (long && bar.High >= partialPrice) || (!long && bar.Low <= partialPrice)
-			if touched {
-				part := mulDiv(qty, partialShare, 1_000_000)
-				moved := satSub(partialPrice, entry)
-				if !long {
-					moved = -moved
-				}
-				realized = satAdd(realized, satMul(part, moved))
-				remaining = satSub(remaining, part)
-				stop = entry
-				partialDone = true
-			}
-		}
-
+		// Check stop FIRST (pessimistic ordering: stop beats partial and target
+		// inside the same bar). A partial profit only executes when the bar did
+		// not hit the stop, and arms breakeven for the NEXT bar.
 		stopped := (long && bar.Low <= stop) || (!long && bar.High >= stop)
 		if stopped {
 			if long {
@@ -415,6 +437,32 @@ func walkForward(bars []Bar, start int, entry, qty int64, plan TradePlan, costPP
 			reason = ExitStop
 			break
 		}
+
+		// Conservative fill-bar rule (matching Experiment 004, internal/sim, paper.go,
+		// and livepaper.go): passive limit fills cannot book partial or target on the fill bar.
+		if passiveFillBar {
+			exit = bar.Close
+			exitMS = satAdd(bar.OpenMS, M5MS)
+			continue
+		}
+
+		if !partialDone {
+			touched := (long && bar.High >= partialPrice) || (!long && bar.Low <= partialPrice)
+			if touched {
+				part := mulDiv(qty, partialShare, 1_000_000)
+				moved := satSub(partialPrice, entry)
+				if !long {
+					moved = -moved
+				}
+				realized = satAdd(realized, satMul(part, moved))
+				remaining = satSub(remaining, part)
+				partialQty = part
+				partialExitMS = satAdd(bar.OpenMS, M5MS)
+				armBreakeven = true
+				partialDone = true
+			}
+		}
+
 		reached := (long && bar.High >= plan.Target) || (!long && bar.Low <= plan.Target)
 		if reached {
 			exit = plan.Target
@@ -437,23 +485,64 @@ func walkForward(bars []Bar, start int, entry, qty int64, plan TradePlan, costPP
 	gross := realized / 10_000_000_000
 	notional := mulDiv(entry, qty, 10_000_000_000)
 	cost := mulDiv(notional, costPPM, 1_000_000)
+	entryMS := bars[start].OpenMS
+	var fundingMicro int64
+	for _, f := range funding {
+		if f.AtMS > entryMS && f.AtMS <= exitMS {
+			openQty := qty
+			if partialQty > 0 && partialExitMS > 0 && f.AtMS >= partialExitMS {
+				openQty = satSub(qty, partialQty)
+			}
+			if openQty > 0 {
+				openNotional := mulDiv(entry, openQty, 10_000_000_000)
+				fundingMicro = satAdd(fundingMicro, bookFundingCashflow(openNotional, f.RateE8, plan.Side))
+			}
+		}
+	}
 	return walkResult{
-		entryMS:  bars[start].OpenMS,
-		exitMS:   exitMS,
-		exit:     exit,
-		stop:     stop,
-		netMicro: satSub(gross, cost),
-		reason:   reason,
-		maePPM:   worst,
-		mfePPM:   best,
+		entryMS:      entryMS,
+		exitMS:       exitMS,
+		exit:         exit,
+		stop:         stop,
+		fundingMicro: fundingMicro,
+		netMicro:     satAdd(satSub(gross, cost), fundingMicro),
+		reason:       reason,
+		maePPM:       worst,
+		mfePPM:       best,
 	}
 }
 
-func aggregateMetrics(trades []BookTrade, equity, maxDrawdown int64, maxConcurrent int) BookMetrics {
+// bookFundingCashflow returns exact integer funding cashflow in micro-USDT
+// (negative = payment, positive = receipt), floored toward -inf (conservative).
+func bookFundingCashflow(notionalMicro, rateE8 int64, side Side) int64 {
+	if notionalMicro <= 0 || rateE8 == 0 {
+		return 0
+	}
+	signedRate := -rateE8
+	if side == Short {
+		signedRate = rateE8
+	}
+	num := new(big.Int).Mul(big.NewInt(notionalMicro), big.NewInt(signedRate))
+	den := big.NewInt(100_000_000)
+	q, r := new(big.Int).QuoRem(num, den, new(big.Int))
+	if r.Sign() < 0 {
+		q.Sub(q, big.NewInt(1))
+	}
+	if !q.IsInt64() {
+		if q.Sign() < 0 {
+			return math.MinInt64
+		}
+		return math.MaxInt64
+	}
+	return q.Int64()
+}
+
+func aggregateMetrics(trades []BookTrade, equity, maxDrawdown int64, maxConcurrent int, fundingIncluded bool) BookMetrics {
 	var wins, losses uint32
-	var net, rSum, grossWin, grossLoss, holdSum int64
+	var net, fundingSum, rSum, grossWin, grossLoss, holdSum int64
 	for _, trade := range trades {
 		net = satAdd(net, trade.PnLMicro)
+		fundingSum = satAdd(fundingSum, trade.FundingMicro)
 		rSum = satAdd(rSum, trade.RPPM)
 		holdSum = satAdd(holdSum, satSub(trade.ExitMS, trade.EntryMS))
 		if trade.PnLMicro > 0 {
@@ -473,18 +562,20 @@ func aggregateMetrics(trades []BookTrade, equity, maxDrawdown int64, maxConcurre
 		profitFactor = mulDiv(grossWin, 1_000_000, grossLoss)
 	}
 	return BookMetrics{
-		Trades:        uint32(len(trades)),
-		Wins:          wins,
-		Losses:        losses,
-		WinRatePPM:    mulDiv(int64(wins), 1_000_000, count),
-		NetPnLMicro:   net,
-		NetRPPM:       rSum,
-		ExpectancyR:   rSum / count,
-		ProfitFactor:  profitFactor,
-		MaxDrawdown:   maxDrawdown,
-		FinalEquity:   equity,
-		MaxConcurrent: maxConcurrent,
-		AvgHoldMS:     holdSum / count,
+		Trades:            uint32(len(trades)),
+		Wins:              wins,
+		Losses:            losses,
+		WinRatePPM:        mulDiv(int64(wins), 1_000_000, count),
+		NetPnLMicro:       net,
+		TotalFundingMicro: fundingSum,
+		FundingIncluded:   fundingIncluded,
+		NetRPPM:           rSum,
+		ExpectancyR:       rSum / count,
+		ProfitFactor:      profitFactor,
+		MaxDrawdown:       maxDrawdown,
+		FinalEquity:       equity,
+		MaxConcurrent:     maxConcurrent,
+		AvgHoldMS:         holdSum / count,
 	}
 }
 

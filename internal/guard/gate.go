@@ -101,6 +101,69 @@ func (g *Gate) OnTick(ctx context.Context, b Balance) error {
 	return nil
 }
 
+// CheckDailyBreaker evaluates the 25% daily equity loss breaker on a live tick
+// and durably latches it in guard_state if breached. It returns (true, nil)
+// when the breaker is tripped (either previously or on this tick), and fails
+// closed (true, err) on missing/stale data, missing rollover/restart opening
+// balance, or database errors. Callers should cancel resting entries and block
+// new exposure when tripped or errored, while continuing to protect and manage
+// existing open positions.
+func (g *Gate) CheckDailyBreaker(ctx context.Context, b Balance) (bool, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.halted {
+		return true, nil
+	}
+	if g.fault {
+		return true, errors.New("breaker store unavailable")
+	}
+	if g.db == nil {
+		return true, errors.New("opening balance unavailable")
+	}
+	now := g.now()
+	day := utcDay(now)
+	if day < g.day {
+		return true, errors.New("stale balance day")
+	}
+	var opening int64
+	var tripped bool
+	err := g.db.QueryRowContext(ctx, `SELECT opening_balance_micro_usdt,tripped FROM guard_state WHERE day_utc=?`, day).Scan(&opening, &tripped)
+	if errors.Is(err, sql.ErrNoRows) {
+		if day > g.day {
+			return true, errors.New("rollover tick missing")
+		}
+		var hasHistory bool
+		if herr := g.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM guard_state LIMIT 1)`).Scan(&hasHistory); herr != nil {
+			g.fault = true
+			return true, herr
+		}
+		if hasHistory {
+			// Restarted on a new UTC day without today's opening balance: fail closed.
+			return true, errors.New("opening balance unavailable")
+		}
+		return false, nil
+	}
+	if err != nil {
+		g.fault = true
+		return true, err
+	}
+	if tripped {
+		return true, nil
+	}
+	if !fresh(now, b.Observed) || utcDay(b.Observed) != day {
+		return true, errors.New("stale breaker balance")
+	}
+	n, ok := equity(b)
+	if !ok || opening <= 0 || n < 0 || n < opening && productGE(uint64(opening-n), 4, uint64(opening), 1) {
+		if _, err := g.db.ExecContext(ctx, `UPDATE guard_state SET tripped=1,tripped_at_ms=?,reason_code='daily_loss_breaker' WHERE day_utc=? AND tripped=0`, now.UnixMilli(), day); err != nil {
+			g.fault = true
+			return true, err
+		}
+		return true, nil
+	}
+	return false, nil
+}
+
 // Admit evaluates a proposal, denying when any required source is missing.
 func (g *Gate) Admit(ctx context.Context, c Call, a Account, m Market, p Policy) Verdict {
 	if bypass(c, a) {

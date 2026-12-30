@@ -305,6 +305,14 @@ func placeOrder(sim *FillSim, call RecordedToolCall, stepIndex, callIndex int, a
 			if price == nil {
 				return nil, toolError(stepIndex, callIndex, "limit_order_needs_an_integer_price")
 			}
+			if kind == "post_only" {
+				if mark, ok := sim.Mark(); !ok || mark <= 0 {
+					return nil, toolError(stepIndex, callIndex, "post_only_mark_unavailable")
+				}
+				if sim.crosses(side, *price) {
+					return nil, toolError(stepIndex, callIndex, "post_only_rejected (-2010)")
+				}
+			}
 		default:
 			return nil, toolError(stepIndex, callIndex, "order_type_invalid")
 		}

@@ -12,6 +12,10 @@ import (
 	"tetik/internal/guard"
 )
 
+// ErrUnprotected signals a failed stop installation even when a subsequent
+// emergency close succeeds. The owner must still reconcile the incident.
+var ErrUnprotected = errors.New("position_unprotected")
+
 // Position is the authoritative open position; Lots is signed.
 type Position struct {
 	Lots, Entry int64
@@ -26,8 +30,11 @@ type Trigger struct {
 }
 
 // Snapshot holds one internally consistent account observation.
+// Mark is optional (in ticks); when positive, stop validation also enforces
+// that a protective stop sits on the protective side of Mark.
 type Snapshot struct {
 	Position   Position
+	Mark       int64
 	RegularIDs []string
 	Triggers   []Trigger
 }
@@ -59,8 +66,57 @@ func wellFormed(p Position) bool {
 func losing(p Position, price int64) bool {
 	return price > 0 && (p.Lots > 0 && price < p.Entry || p.Lots < 0 && price > p.Entry)
 }
-func goodStop(p Position, t Trigger) bool {
-	return t.Stop && t.ReduceOnly && t.Side == closeSide(p.Lots) && t.Lots >= size(p.Lots) && losing(p, t.Price)
+func absDiff(a, b int64) int64 {
+	if a > b {
+		return a - b
+	}
+	return b - a
+}
+
+// validStopAt enforces ADR 0009/0018 stop bounds. When mark is zero, only a
+// losing-side stop at or inside the crash stop is accepted (preserving initial
+// entry-time demo semantics). When mark is positive, breakeven and profit-lock
+// stops are also accepted if strictly protective of mark and within the
+// entry's crash-stop distance of mark.
+func validStopAt(p Position, price, mark int64) bool {
+	if !wellFormed(p) || price <= 0 {
+		return false
+	}
+	direction := -closeSide(p.Lots)
+	crash := guard.CrashStop(direction, p.Entry, p.Leverage)
+	if crash <= 0 {
+		return false
+	}
+	if mark <= 0 {
+		return losing(p, price) && direction*(price-crash) >= 0
+	}
+	if direction*(mark-price) <= 0 {
+		return false
+	}
+	bound := absDiff(p.Entry, crash)
+	lockIn := direction*(price-p.Entry) > 0
+	if lockIn {
+		return absDiff(mark, price) <= bound
+	}
+	return absDiff(p.Entry, price) <= bound
+}
+
+// goodStop reports whether an exchange-acknowledged stop trigger protects the
+// entire position at or tighter than the crash stop (including breakeven and
+// profit-locking stops).
+func goodStop(p Position, mark int64, t Trigger) bool {
+	if !wellFormed(p) || !t.Stop || !t.ReduceOnly || t.Side != closeSide(p.Lots) || t.Lots < size(p.Lots) || t.Price <= 0 {
+		return false
+	}
+	direction := -closeSide(p.Lots)
+	crash := guard.CrashStop(direction, p.Entry, p.Leverage)
+	if crash <= 0 || direction*(t.Price-crash) < 0 {
+		return false
+	}
+	if mark > 0 && direction*(mark-t.Price) <= 0 {
+		return false
+	}
+	return true
 }
 
 // Protected reports whether an authoritative stop covers the entire position.
@@ -72,7 +128,7 @@ func Protected(s Snapshot) bool {
 		return false
 	}
 	for _, t := range s.Triggers {
-		if goodStop(s.Position, t) {
+		if goodStop(s.Position, s.Mark, t) {
 			return true
 		}
 	}
@@ -85,6 +141,18 @@ func StopFor(p Position, wanted int64) int64 {
 	direction := -closeSide(p.Lots)
 	crash := guard.CrashStop(direction, p.Entry, p.Leverage)
 	if !losing(p, wanted) || direction*(wanted-crash) < 0 {
+		return crash
+	}
+	return wanted
+}
+
+// StopForAt returns the wanted stop when it satisfies validStopAt for the given
+// mark price (supporting initial, breakeven, and profit-locking stops), and the
+// crash stop otherwise.
+func StopForAt(p Position, wanted, mark int64) int64 {
+	direction := -closeSide(p.Lots)
+	crash := guard.CrashStop(direction, p.Entry, p.Leverage)
+	if !validStopAt(p, wanted, mark) {
 		return crash
 	}
 	return wanted
@@ -121,17 +189,27 @@ const (
 // the account is unreadable, the stop is sent for the position of the caller.
 // A failed target or superseded-order cancellation never removes protection.
 func Ensure(ctx context.Context, x Exchange, p Position, stop, target int64) error {
-	return ensure(ctx, x, p, stop, target, false)
+	return ensure(ctx, x, p, stop, target, 0, false, false)
 }
 
 // Adjust is Ensure for a position that was just seen with a stop. It never closes
 // the position only because the account is unreadable.
 func Adjust(ctx context.Context, x Exchange, p Position, stop, target int64) error {
-	return ensure(ctx, x, p, stop, target, true)
+	return ensure(ctx, x, p, stop, target, 0, true, false)
 }
 
-func ensure(ctx context.Context, x Exchange, p Position, stop, target int64, protected bool) error {
-	if !wellFormed(p) || !losing(p, stop) {
+// AdjustAt adjusts protection using mark price so breakeven and profit-locking
+// stops are accepted under ADR 0009/0018, and refuses to widen any existing
+// authoritative stop on the position.
+func AdjustAt(ctx context.Context, x Exchange, p Position, stop, target, mark int64) error {
+	if mark <= 0 {
+		return errors.New("mark price required for stop adjustment")
+	}
+	return ensure(ctx, x, p, stop, target, mark, true, true)
+}
+
+func ensure(ctx context.Context, x Exchange, p Position, stop, target, mark int64, protected, monotonic bool) error {
+	if !validStopAt(p, stop, mark) {
 		return errors.New("invalid protective stop")
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), stopTimeout+checkTimeout+closeTimeout)
@@ -145,23 +223,44 @@ func ensure(ctx context.Context, x Exchange, p Position, stop, target int64, pro
 		if protected {
 			return fmt.Errorf("position unreadable, the known stop was kept: %w", err)
 		}
-		snap = Snapshot{Position: p}
+		snap = Snapshot{Position: p, Mark: mark}
 	}
 	if snap.Position.Lots == 0 {
 		return errors.New("position closed during protection")
+	}
+	effectiveMark := mark
+	if snap.Mark > 0 {
+		effectiveMark = snap.Mark
 	}
 	if snap.Position != p {
 		// Protect what is really open. The wanted stop and target stay only when
 		// they fit the new position.
 		if !wellFormed(snap.Position) {
 			side, lots := closeSide(snap.Position.Lots), size(snap.Position.Lots)
-			return errors.Join(errors.New("position changed to an invalid one; reduce-only close sent"), x.Close(ctx, fmt.Sprintf("cl-%x", lots), side, lots))
+			return errors.Join(ErrUnprotected, errors.New("position changed to an invalid one; reduce-only close sent"), x.Close(ctx, fmt.Sprintf("cl-%x", lots), side, lots))
 		}
 		if (snap.Position.Lots > 0) != (p.Lots > 0) {
 			target = 0
 		}
 		p = snap.Position
-		stop = StopFor(p, stop)
+		if effectiveMark > 0 {
+			if monotonic && !validStopAt(p, stop, effectiveMark) {
+				return errors.New("stop invalid for changed position at current mark")
+			}
+			stop = StopForAt(p, stop, effectiveMark)
+		} else {
+			stop = StopFor(p, stop)
+		}
+	} else if effectiveMark > 0 && !validStopAt(p, stop, effectiveMark) {
+		return errors.New("stop invalid at current mark")
+	}
+	if monotonic {
+		direction := -closeSide(p.Lots)
+		for _, old := range snap.Triggers {
+			if goodStop(p, effectiveMark, old) && direction*(old.Price-stop) > 0 {
+				return errors.New("stop widening forbidden")
+			}
+		}
 	}
 	lots, side := size(p.Lots), closeSide(p.Lots)
 	prefix := func(kind string, price int64) string { return fmt.Sprintf("%s-%x-%x", kind, lots, price) }
@@ -200,7 +299,7 @@ func ensure(ctx context.Context, x Exchange, p Position, stop, target int64, pro
 			return errors.Join(errors.New("requested stop was not confirmed; the known stop was kept"), err, readErr)
 		}
 		closeErr := x.Close(ctx, prefix("cl", p.Entry), side, lots)
-		return errors.Join(errors.New("protective stop placement failed"), err, readErr, closeErr)
+		return errors.Join(ErrUnprotected, errors.New("protective stop placement failed"), err, readErr, closeErr)
 	}
 	if target > 0 && (p.Lots > 0 && target > p.Entry || p.Lots < 0 && target < p.Entry) {
 		_ = install(Trigger{ID: prefix("tp", target), Side: side, Lots: lots, Price: target, ReduceOnly: true}, "tp")

@@ -49,27 +49,44 @@ func DefaultPlanCfg() PlanCfg {
 	}
 }
 
-// TradePlan is a sized paper trade.
+// TradePlan is a sized paper trade. GrossRPPM and NetRPPM reflect the target
+// scenario geometry ("target_scenario_uncalibrated"), NOT realized win
+// probability or statistical expectancy, until an empirical calibration
+// (Empirical) is explicitly attached.
 type TradePlan struct {
-	Symbol          string    `json:"symbol"`
-	Side            Side      `json:"side"`
-	Strategy        Strategy  `json:"strategy"`
-	AtMS            int64     `json:"at_ms"`
-	Entry           int64     `json:"entry_e8"`
-	EntryKind       EntryKind `json:"entry_kind"`
-	EntryValidMS    int64     `json:"entry_valid_ms"`
-	Stop            int64     `json:"stop_e8"`
-	Target          int64     `json:"target_e8"`
-	PartialPrice    *int64    `json:"partial_price_e8,omitempty"`
-	PartialSharePPM *int64    `json:"partial_share_ppm,omitempty"`
-	QtyE8           int64     `json:"qty_e8"`
-	NotionalMicro   int64     `json:"notional_micro_usdt"`
-	RiskMicro       int64     `json:"risk_micro_usdt"`
-	GrossRPPM       int64     `json:"gross_r_ppm"`
-	CostPPM         int64     `json:"cost_ppm"`
-	FeeRPPM         int64     `json:"fee_r_ppm"`
-	NetRPPM         int64     `json:"net_r_ppm"`
-	HoldMS          int64     `json:"hold_ms"`
+	Symbol          string             `json:"symbol"`
+	Side            Side               `json:"side"`
+	Strategy        Strategy           `json:"strategy"`
+	AtMS            int64              `json:"at_ms"`
+	Entry           int64              `json:"entry_e8"`
+	EntryKind       EntryKind          `json:"entry_kind"`
+	EntryValidMS    int64              `json:"entry_valid_ms"`
+	Stop            int64              `json:"stop_e8"`
+	Target          int64              `json:"target_e8"`
+	PartialPrice    *int64             `json:"partial_price_e8,omitempty"`
+	PartialSharePPM *int64             `json:"partial_share_ppm,omitempty"`
+	QtyE8           int64              `json:"qty_e8"`
+	NotionalMicro   int64              `json:"notional_micro_usdt"`
+	RiskMicro       int64              `json:"risk_micro_usdt"`
+	GrossRPPM       int64              `json:"gross_r_ppm"`
+	CostPPM         int64              `json:"cost_ppm"`
+	FeeRPPM         int64              `json:"fee_r_ppm"`
+	NetRPPM         int64              `json:"net_r_ppm"`
+	RBasis          string             `json:"r_basis"`
+	Calibrated      bool               `json:"calibrated"`
+	Empirical       *EmpiricalEstimate `json:"empirical,omitempty"`
+	HoldMS          int64              `json:"hold_ms"`
+}
+
+// AttachEmpirical attaches historical calibration metrics to the plan without
+// altering its target-scenario geometric fields.
+func (p *TradePlan) AttachEmpirical(est EmpiricalEstimate) {
+	if p == nil {
+		return
+	}
+	copyEst := est
+	p.Empirical = &copyEst
+	p.Calibrated = est.FilledCount > 0
 }
 
 // Partial returns the optional partial exit as price and share.
@@ -251,6 +268,8 @@ func BuildPlan(bars []Bar, candidate *Candidate, cfg PlanCfg) *TradePlan {
 		CostPPM:         totalCostPPM,
 		FeeRPPM:         feeRPPM,
 		NetRPPM:         netRPPM,
+		RBasis:          "target_scenario_uncalibrated",
+		Calibrated:      false,
 		HoldMS:          holdMS,
 	}
 }

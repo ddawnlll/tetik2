@@ -25,7 +25,7 @@ Reference: `ddawnlll/tetik` (`main` `5a54282`, 22 workspace crates). Golden fixt
 | `console` | `internal/operator` | partial | None yet (read-only panels + paper controls; **full Kasa absent**) |
 | `learn` | `internal/learning` | partial | None yet (read-only recall + manual paper create/reinforce; **reviewer automation absent**) |
 | `memory` | `internal/runtime` | partial | None yet (bounded lesson recall only; full memory/compaction absent) |
-| `agent` | none | absent | Explicit failing `TestRustGoldenAbsentRefusals` (`agent/src/tools` refusals + `chased_entry`; **agent Trader loop wired to the desk absent**; condition/tilt entry gate moved to ported in `internal/guard`) |
+| `agent` | `internal/runtime`, `internal/aitrader` | partial | [Paper tool refusal tests and contract differences](adr/0020-paper-refusals.md). Desk integration remains absent. |
 | `desk` | none | absent | None (multi-analyst desk orchestration absent) |
 | `sources` | none | absent | None (external source ingestion/classification/extraction absent) |
 | `chart` | none | absent | None (chart renderer not ported) |

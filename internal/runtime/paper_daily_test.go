@@ -52,7 +52,8 @@ func dailyPreflight(t *testing.T, p *paper, now time.Time) error {
 		t.Fatal(err)
 	}
 	s := &shadow{db: db, paper: p, gate: guard.New(db.SQL(), p, clock), now: clock, checkpoint: filepath.Join(t.TempDir(), "checkpoint.json"), paperActions: true, feed: publicFeed{base: fixture.URL, http: fixture.Client()}}
-	args := fmt.Sprintf(`{"side":"buy","type":"market","qty_lots":1,"leverage":20,"price":700000,"stop":696000,"state_version":%d}`, p.Version)
+	setFixtureDossier(s)
+	args := fmt.Sprintf(`{"side":"buy","type":"market","qty_lots":1,"leverage":20,"price_level":"PX","stop_level":"PX","stop_offset_ticks":-4000,"thesis":"test market entry","state_version":%d}`, p.Version)
 	_, err = s.paperTool(ctx, llm.ToolCall{ID: "test", Type: "function", Function: llm.FunctionCall{Name: "preflight", Arguments: args}})
 	return err
 }

@@ -319,3 +319,53 @@ func TestHaltCancelsEntriesAndKeepsStops(t *testing.T) {
 		t.Fatal(v)
 	}
 }
+
+func TestMakerRequiresSupportAndActiveAcknowledgment(t *testing.T) {
+	x := &script{}
+	// Present an adapter with only the watchdog capability.
+	type managementOnly struct{ protection.Exchange }
+	e, _ := rig(t, x)
+	if _, err := New(managementOnly{x}, e.state, e.gate, e.preflight, e.now); !errors.Is(err, ErrPostOnlyUnsupported) {
+		t.Fatalf("missing maker support: %v", err)
+	}
+	if err := e.Enter(t.Context(), "sl-other", scriptOrder, 3); err == nil || err.Error() != "client_id_invalid" || x.sent.Lots != 0 {
+		t.Fatalf("bad id dispatched: %v", err)
+	}
+	if err := e.Enter(t.Context(), "ent-one", scriptOrder, 3); err == nil || len(x.halts) != 1 {
+		t.Fatalf("inactive acknowledgment accepted: %v", err)
+	}
+}
+
+func TestProtectionAlarmAndClose(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		elapsed time.Duration
+		fail    bool
+		want    error
+	}{
+		{"on_deadline", 2 * time.Second, false, nil},
+		{"protection_deadline_slow", 2001 * time.Millisecond, false, ErrProtectionSlow},
+		{"position_unprotected", time.Second, true, protection.ErrUnprotected},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			x := &script{sent: scriptOrder, snaps: []protection.Snapshot{{Position: protection.Position{Lots: 4, Entry: 700000, Leverage: 20}}}}
+			if tc.fail {
+				x.stopErr = errors.New("stop refused")
+			}
+			e, _ := rig(t, x)
+			start := e.now()
+			clock := start
+			e.now = func() time.Time { v := clock; clock = start.Add(tc.elapsed); return v }
+			err := e.ProtectFill(t.Context(), "ent-one", scriptOrder, EntryState{FilledLots: 4})
+			if !errors.Is(err, tc.want) || (len(x.halts) > 0) != (tc.want != nil) {
+				t.Fatalf("err=%v halts=%v", err, x.halts)
+			}
+			if tc.fail && (len(x.triggers) != 2 || len(x.closed) != 1 || x.closed[0] != -4) {
+				t.Fatalf("emergency close: %+v", x.log)
+			}
+			if !tc.fail && (len(x.triggers) != 1 || len(x.closed) > 0) {
+				t.Fatalf("lost protection: %+v", x.log)
+			}
+		})
+	}
+}

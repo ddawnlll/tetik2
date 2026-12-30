@@ -140,8 +140,11 @@ func TestDossierCandleBodyFlow(t *testing.T) {
 	}
 	last := bars[len(bars)-1].CloseMS
 	d := BuildDossier(last, map[string][]Candle{"1m": bars})
-	if d.Flow == nil || d.Flow.Bars != 30 || d.Flow.CVDLots != 0 {
+	if d.Flow == nil || d.Flow.Bars != 30 || d.Flow.CVDLots != 0 || !d.Flow.Proxy || d.Flow.Method != "candle_body_proxy" || d.Flow.Unit != "base_1e8" {
 		t.Fatalf("bad balanced flow: %+v", d.Flow)
+	}
+	if !slices.Contains(d.Missing, "taker_order_flow") || !slices.Contains(d.Missing, "cvd_divergence") {
+		t.Fatalf("proxy flow did not report missing taker flow / divergence: %v", d.Missing)
 	}
 	zero := append([]Candle(nil), bars...)
 	for i := range zero {
@@ -149,6 +152,56 @@ func TestDossierCandleBodyFlow(t *testing.T) {
 	}
 	if none := BuildDossier(last, map[string][]Candle{"1m": zero}); none.Flow != nil || !slices.Contains(none.Missing, "order_flow") {
 		t.Fatalf("zero volume produced flow: %+v", none)
+	}
+}
+
+func TestDossierRealTakerFlowAndDivergence(t *testing.T) {
+	// 12 closed 1m bars where price makes a lower low in the second half while
+	// aggressive taker buying dominates (bullish CVD divergence), even on red candles!
+	var bars []Candle
+	for i := 0; i < 12; i++ {
+		low := int64(700_000)
+		if i == 2 {
+			low = 699_500 // first-half low
+		}
+		if i == 9 {
+			low = 699_000 // second-half lower low
+		}
+		// Each bar closes slightly red (Close < Open), which the old proxy would call -100 selling,
+		// while real takerBuy=80 out of volume=100 gives true delta = +60 per bar!
+		bars = append(bars, Candle{
+			Open:           700_100,
+			High:           700_200,
+			Low:            low,
+			Close:          700_000,
+			Volume:         100,
+			TakerBuyVolume: 80,
+			HasTakerBuy:    true,
+			Closed:         true,
+			CloseMS:        int64(i+1) * 60_000,
+		})
+	}
+	last := bars[len(bars)-1].CloseMS
+	d := BuildDossier(last, map[string][]Candle{"1m": bars})
+	if d.Flow == nil || d.Flow.Proxy || d.Flow.Method != "taker_volume_delta" || d.Flow.Unit != "base_1e8" {
+		t.Fatalf("expected real taker flow, got %+v", d.Flow)
+	}
+	// 12 bars * (2*80 - 100) = 12 * 60 = +720.
+	if d.Flow.CVDLots != 720 || d.Flow.LastDeltaE8 != 60 {
+		t.Fatalf("wrong taker CVD: %+v", d.Flow)
+	}
+	if d.Flow.Divergence != "bullish" {
+		t.Fatalf("expected bullish divergence, got %q", d.Flow.Divergence)
+	}
+	if slices.Contains(d.Missing, "cvd_divergence") || slices.Contains(d.Missing, "taker_order_flow") {
+		t.Fatalf("real taker flow should clear missing flags: %v", d.Missing)
+	}
+
+	// Invalid takerBuy > Volume must fail closed (return nil flow).
+	bad := slices.Clone(bars)
+	bad[0].TakerBuyVolume = 101
+	if dBad := BuildDossier(last, map[string][]Candle{"1m": bad}); dBad.Flow != nil {
+		t.Fatalf("accepted takerBuy > volume: %+v", dBad.Flow)
 	}
 }
 
@@ -226,5 +279,29 @@ func TestDossierLevelIDsUniqueAcrossTimeframes(t *testing.T) {
 	short := map[string][]Candle{"1h": series["1h"][46:]}
 	if d := BuildDossier(end, short); d.Structure1H != nil || !slices.Contains(d.Missing, "market_structure_1h") || !slices.Contains(d.Missing, "market_structure_4h") {
 		t.Fatalf("structure without ATR: %+v %v", d.Structure1H, d.Missing)
+	}
+}
+
+func TestDossierOrderBookAndProvenance(t *testing.T) {
+	ob := NewOrderBookTop(1_800_000_000_000, 700_000, 700_070, 300_000_000, 100_000_000, true)
+	if ob == nil || ob.SpreadBPS != 1 || ob.ImbalancePPM != 500_000 || !ob.HasDepth {
+		t.Fatalf("unexpected order book snapshot: %+v", ob)
+	}
+	noDepth := NewOrderBookTop(1_800_000_000_000, 700_000, 700_070, 0, 0, false)
+	if noDepth == nil || noDepth.HasDepth || noDepth.SpreadBPS != 1 || noDepth.ImbalancePPM != 0 {
+		t.Fatalf("unexpected depthless order book snapshot: %+v", noDepth)
+	}
+
+	d := BuildDossier(1_800_000_000_000, nil)
+	d.AddOrderBook(noDepth)
+	if !slices.Contains(d.Missing, "order_book_depth") {
+		t.Fatalf("missing order_book_depth limitation: %v", d.Missing)
+	}
+	d.SetProvenance(1_800_000_200_000, "binance_futures_public")
+	if d.Provenance == nil || d.Provenance.EventTimeMS != 1_800_000_000_000 || d.Provenance.ObservedTimeMS != 1_800_000_200_000 || d.Provenance.Source != "binance_futures_public" {
+		t.Fatalf("bad provenance: %+v", d.Provenance)
+	}
+	if !slices.Contains(d.Provenance.QualityFlags, "late_observation") || !slices.Contains(d.Provenance.QualityFlags, "partial_evidence") {
+		t.Fatalf("expected late_observation and partial_evidence flags, got %v", d.Provenance.QualityFlags)
 	}
 }
