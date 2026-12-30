@@ -6,6 +6,8 @@ halted = "Durduruldu"
 
 [console]
 unauthorized = "Yetkisiz istek"
+invalid_credentials = "Kullanıcı adı veya şifre hatalı."
+too_many_attempts = "Çok fazla hatalı giriş denemesi. Biraz bekleyip tekrar dene."
 not_found = "Sayfa bulunamadı."
 listening = "Kasa dinliyor"
 shadow_missing = "Gölge durumu henüz ölçülmedi."

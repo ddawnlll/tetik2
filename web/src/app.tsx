@@ -12,7 +12,7 @@ import { SourcesScreen } from './screens/SourcesScreen';
 import { DeskScreen } from './screens/DeskScreen';
 import { HistoryScreen } from './screens/HistoryScreen';
 import { SettingsScreen } from './screens/SettingsScreen';
-import { apiFetchJson, type ApiShadowView } from './data/api';
+import { apiFetchJson, apiLogin, apiLogout, type ApiShadowView } from './data/api';
 import { useDemoSource } from './data/demoSource';
 import { useLiveSource } from './data/liveSource';
 import type { DemoStateKey } from './data/demoData';
@@ -361,6 +361,33 @@ function LiveApp() {
   const [checking, setChecking] = useState(false);
   const [theme] = useState<ThemeMode>(readInitialTheme);
 
+  const handleLogin = async (username: string, password: string) => {
+    setChecking(true);
+    setAuthError(undefined);
+    const res = await apiLogin(username, password);
+    setChecking(false);
+    if (res.kind === 'ok') {
+      writeSessionToken(res.token);
+      setToken(res.token);
+      return;
+    }
+    if (res.kind === 'invalid') {
+      setAuthError(res.message ?? 'Kullanıcı adı veya şifre hatalı.');
+      return;
+    }
+    if (res.kind === 'rate_limited') {
+      setAuthError(res.message ?? 'Çok fazla hatalı giriş denemesi. Biraz bekleyip tekrar dene.');
+      return;
+    }
+    if (res.kind === 'not_configured') {
+      setAuthError(
+        'Sunucuda kullanıcı adı/şifre tanımlı değil (KASA_USER ve KASA_PASSWORD). Token ile bağlanabilirsin.',
+      );
+      return;
+    }
+    setAuthError(`Sunucuya ulaşılamadı: ${res.error}`);
+  };
+
   const handleSubmitToken = async (candidate: string) => {
     setChecking(true);
     setAuthError(undefined);
@@ -382,19 +409,26 @@ function LiveApp() {
   const handleUnauthorized = () => {
     writeSessionToken('');
     setToken('');
-    setAuthError('Oturum geçersiz veya token değişti.');
+    setAuthError('Oturum süresi doldu veya geçersiz.');
   };
 
   const handleLogout = () => {
+    const active = token;
     writeSessionToken('');
     setToken('');
     setAuthError(undefined);
+    void apiLogout(active);
   };
 
   if (!token) {
     return (
       <div class={`tk${theme === 'light' ? ' light' : ''}`}>
-        <TokenGate error={authError} checking={checking} onSubmit={handleSubmitToken} />
+        <TokenGate
+          error={authError}
+          checking={checking}
+          onLogin={handleLogin}
+          onSubmitToken={handleSubmitToken}
+        />
       </div>
     );
   }

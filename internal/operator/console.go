@@ -2,8 +2,6 @@ package operator
 
 import (
 	"context"
-	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -128,7 +126,10 @@ func controlledConsole(token, path string, clock func() time.Time, db *ledger.DB
 }
 
 func consoleWithLedger(token, path string, clock func() time.Time, db, reader *ledger.DB) http.Handler {
-	expected := sha256.Sum256([]byte(token))
+	return consoleWithAuth(newConsoleAuth(token, "", "", clock), path, clock, db, reader)
+}
+
+func consoleWithAuth(auth *consoleAuth, path string, clock func() time.Time, db, reader *ledger.DB) http.Handler {
 	ui := webUIHandler()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api" && !strings.HasPrefix(r.URL.Path, "/api/") {
@@ -138,12 +139,19 @@ func consoleWithLedger(token, path string, clock func() time.Time, db, reader *l
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
+		if r.URL.Path == "/api/login" {
+			auth.handleLogin(w, r)
+			return
+		}
 		received, valid := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-		actual := sha256.Sum256([]byte(received))
-		if !valid || token == "" || subtle.ConstantTimeCompare(expected[:], actual[:]) != 1 {
+		if !valid || !auth.verifyBearer(received) {
 			w.Header().Set("WWW-Authenticate", `Bearer realm="Kasa"`)
 			w.WriteHeader(http.StatusUnauthorized)
 			_ = json.NewEncoder(w).Encode(map[string]string{"error": i18n.Console("unauthorized")})
+			return
+		}
+		if r.URL.Path == "/api/logout" {
+			auth.handleLogout(w, r, received)
 			return
 		}
 		if db != nil && (r.URL.Path == "/api/halt" || r.URL.Path == "/api/resume") {
@@ -243,8 +251,10 @@ func serve(ctx context.Context, args []string, out io.Writer) error {
 		return errors.New("console requires a numeric loopback bind")
 	}
 	token := os.Getenv("KASA_TOKEN")
-	if token == "" {
-		return errors.New("KASA_TOKEN is required")
+	user := os.Getenv("KASA_USER")
+	password := os.Getenv("KASA_PASSWORD")
+	if err := validateConsoleAuthEnv(token, user, password); err != nil {
+		return err
 	}
 	var db *ledger.DB
 	if *controls != "" {
@@ -268,7 +278,8 @@ func serve(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 	defer listener.Close()
-	srv := &http.Server{Handler: consoleWithLedger(token, *path, time.Now, db, reader), ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 5 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10}
+	auth := newConsoleAuth(token, user, password, time.Now)
+	srv := &http.Server{Handler: consoleWithAuth(auth, *path, time.Now, db, reader), ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 5 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10}
 	stop := context.AfterFunc(ctx, func() {
 		shutdown, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()

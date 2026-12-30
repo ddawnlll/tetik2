@@ -194,6 +194,84 @@ export interface ApiActionResponse {
   restart_required?: boolean;
 }
 
+export interface ApiLoginResponse {
+  token: string;
+  expires_at_ms: number;
+}
+
+export type LoginOutcome =
+  | { kind: 'ok'; token: string; expiresAtMs: number }
+  | { kind: 'invalid'; message?: string }
+  | { kind: 'rate_limited'; message?: string }
+  | { kind: 'not_configured' }
+  | { kind: 'network_error'; error: string };
+
+export async function apiLogin(
+  username: string,
+  password: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<LoginOutcome> {
+  const controller = new AbortController();
+  const timer = globalThis.setTimeout(() => controller.abort(), DEFAULT_TIMEOUT_MS);
+  try {
+    const res = await fetchImpl('/api/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username, password }),
+      cache: 'no-store',
+      signal: controller.signal,
+    });
+    let parsed: { token?: string; expires_at_ms?: number; error?: string } | undefined;
+    try {
+      const text = await res.text();
+      if (text) parsed = JSON.parse(text) as typeof parsed;
+    } catch {
+      parsed = undefined;
+    }
+    if (res.ok && parsed?.token) {
+      return {
+        kind: 'ok',
+        token: parsed.token,
+        expiresAtMs: parsed.expires_at_ms ?? 0,
+      };
+    }
+    if (res.status === 404) return { kind: 'not_configured' };
+    if (res.status === 429) return { kind: 'rate_limited', message: parsed?.error };
+    if (res.status === 401 || res.status === 400) {
+      return { kind: 'invalid', message: parsed?.error };
+    }
+    return { kind: 'network_error', error: `HTTP ${res.status}` };
+  } catch (err) {
+    return {
+      kind: 'network_error',
+      error: err instanceof Error ? err.message : 'Bağlantı hatası',
+    };
+  } finally {
+    globalThis.clearTimeout(timer);
+  }
+}
+
+export async function apiLogout(
+  token: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<void> {
+  if (!token) return;
+  const controller = new AbortController();
+  const timer = globalThis.setTimeout(() => controller.abort(), DEFAULT_TIMEOUT_MS);
+  try {
+    await fetchImpl('/api/logout', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+      cache: 'no-store',
+      signal: controller.signal,
+    });
+  } catch {
+    // best-effort revocation
+  } finally {
+    globalThis.clearTimeout(timer);
+  }
+}
+
 export type FetchOutcome<T> =
   | { kind: 'ok'; status: number; data: T }
   | { kind: 'unauthorized' }
