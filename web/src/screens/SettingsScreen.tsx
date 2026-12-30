@@ -1,9 +1,19 @@
 // Ayarlar (Settings) screen: accounts list, add-account instructions (never accepts API keys), system processes, max_size directive, and theme toggle.
 
 import type { JSX } from 'preact';
+import { useEffect, useState } from 'preact/hooks';
 import { HoldButton } from '../components/HoldButton';
 import type { SettingsScreenData, ThemeMode } from '../data/types';
 import { formatMicroUsdt, microPnlTone, toneClass } from '../lib/format';
+import {
+  getAndroidState,
+  isAndroidApp,
+  requestAndroidNotificationPermission,
+  sendAndroidTestNotification,
+  setAndroidNotificationsEnabled,
+  setAndroidRealtimeService,
+  type AndroidStateSnapshot,
+} from '../lib/platform';
 
 interface SettingsScreenProps {
   mainClass: string;
@@ -19,6 +29,23 @@ export function SettingsScreen({
   onFlipTheme,
 }: SettingsScreenProps) {
   const { newAccount: nw, selectedAccount: va } = data;
+  const android = isAndroidApp();
+  const [androidState, setAndroidState] = useState<AndroidStateSnapshot | null>(() =>
+    android ? getAndroidState() : null,
+  );
+
+  useEffect(() => {
+    if (!android) return;
+    const refresh = () => setAndroidState(getAndroidState());
+    window.__tetikNativeStateChanged = refresh;
+    return () => {
+      if (window.__tetikNativeStateChanged === refresh) {
+        delete window.__tetikNativeStateChanged;
+      }
+    };
+  }, [android]);
+
+  const refreshAndroid = () => setAndroidState(getAndroidState());
 
   const handleNewSubmit = (e: JSX.TargetedEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -369,6 +396,78 @@ export function SettingsScreen({
             ) : null}
           </div>
         </section>
+
+        {android && androidState ? (
+          <section>
+            <h2 class="tk-h2-mb">Bildirimler ve sunucu</h2>
+            <dl class="tk-dl">
+              <div class="tk-dl-row-9">
+                <dt>Sunucu</dt>
+                <dd style={{ overflowWrap: 'anywhere' }}>
+                  {androidState.serverUrl || 'Tanımlı değil'}
+                </dd>
+              </div>
+              <div class="tk-dl-row-9">
+                <dt>İzin</dt>
+                <dd class={androidState.notifications.permissionGranted ? undefined : 'c-dn'}>
+                  {androidState.notifications.permissionGranted ? 'Açık' : 'Kapalı'}
+                </dd>
+              </div>
+            </dl>
+            <div style={{ marginTop: '12px' }}>
+              <label class="tk-check-row">
+                <input
+                  type="checkbox"
+                  checked={androidState.notifications.enabled}
+                  onChange={(e) => {
+                    setAndroidNotificationsEnabled(e.currentTarget.checked);
+                    refreshAndroid();
+                  }}
+                />
+                Bildirimleri aç (arka planda 15 dk’da bir)
+              </label>
+              <label class="tk-check-row">
+                <input
+                  type="checkbox"
+                  checked={androidState.notifications.realtimeService}
+                  disabled={!androidState.notifications.enabled}
+                  onChange={(e) => {
+                    setAndroidRealtimeService(e.currentTarget.checked);
+                    refreshAndroid();
+                  }}
+                />
+                Anlık izleme servisi (30 sn’de bir)
+              </label>
+            </div>
+            {androidState.notifications.lastError ? (
+              <p class="c-dn fs-14" style={{ margin: '8px 0 0' }}>
+                {androidState.notifications.lastError}
+              </p>
+            ) : null}
+            <div class="tk-btn-group" style={{ marginTop: '16px' }}>
+              {!androidState.notifications.permissionGranted ? (
+                <button
+                  type="button"
+                  class="tk-btn"
+                  onClick={() => {
+                    requestAndroidNotificationPermission();
+                  }}
+                >
+                  Bildirim izni ver
+                </button>
+              ) : null}
+              <button
+                type="button"
+                class="tk-btn"
+                onClick={() => {
+                  sendAndroidTestNotification();
+                }}
+              >
+                Test bildirimi
+              </button>
+            </div>
+          </section>
+        ) : null}
       </div>
     </main>
   );

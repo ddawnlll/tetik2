@@ -25,6 +25,13 @@ import {
   SCREEN_ORDER,
   type ScreenId,
 } from './lib/router';
+import {
+  clearAndroidSession,
+  getAndroidState,
+  isAndroidApp,
+  saveAndroidSessionToken,
+  syncNativeTheme,
+} from './lib/platform';
 
 const TOKEN_STORAGE_KEY = 'tetik_kasa_token';
 
@@ -58,6 +65,9 @@ function readInitialDemoState(): DemoStateKey | undefined {
 }
 
 function readSessionToken(): string {
+  if (isAndroidApp()) {
+    return getAndroidState()?.hasSession ? '__native__' : '';
+  }
   try {
     return window.sessionStorage.getItem(TOKEN_STORAGE_KEY) ?? '';
   } catch {
@@ -66,6 +76,10 @@ function readSessionToken(): string {
 }
 
 function writeSessionToken(token: string): void {
+  if (isAndroidApp()) {
+    saveAndroidSessionToken(token === '__native__' ? '' : token);
+    return;
+  }
   try {
     if (token) window.sessionStorage.setItem(TOKEN_STORAGE_KEY, token);
     else window.sessionStorage.removeItem(TOKEN_STORAGE_KEY);
@@ -159,6 +173,23 @@ function useNavigation(fallbackCoin: string, onEnterMasa?: () => void): Navigati
     return () => {
       window.removeEventListener('popstate', onPopState);
       if (leaveTimerRef.current !== null) window.clearTimeout(leaveTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    syncNativeTheme(theme);
+  }, [theme]);
+
+  useEffect(() => {
+    const onNativeNav = (route: string) => {
+      const parsed = parseRoute(route, coinRef.current);
+      navigate(parsed.screen, { coin: parsed.coin }, true);
+    };
+    window.__tetikNativeNavigate = onNativeNav;
+    return () => {
+      if (window.__tetikNativeNavigate === onNativeNav) {
+        delete window.__tetikNativeNavigate;
+      }
     };
   }, []);
 
@@ -355,11 +386,15 @@ function LiveSession({
   );
 }
 
-function LiveApp() {
+function LiveApp({ onOpenDemo }: { onOpenDemo: () => void }) {
   const [token, setToken] = useState<string>(readSessionToken);
   const [authError, setAuthError] = useState<string | undefined>(undefined);
   const [checking, setChecking] = useState(false);
   const [theme] = useState<ThemeMode>(readInitialTheme);
+
+  useEffect(() => {
+    syncNativeTheme(theme);
+  }, [theme]);
 
   const handleLogin = async (username: string, password: string) => {
     setChecking(true);
@@ -367,8 +402,13 @@ function LiveApp() {
     const res = await apiLogin(username, password);
     setChecking(false);
     if (res.kind === 'ok') {
-      writeSessionToken(res.token);
-      setToken(res.token);
+      if (isAndroidApp()) {
+        saveAndroidSessionToken(res.token);
+        setToken('__native__');
+      } else {
+        writeSessionToken(res.token);
+        setToken(res.token);
+      }
       return;
     }
     if (res.kind === 'invalid') {
@@ -391,33 +431,47 @@ function LiveApp() {
   const handleSubmitToken = async (candidate: string) => {
     setChecking(true);
     setAuthError(undefined);
+    if (isAndroidApp()) {
+      saveAndroidSessionToken(candidate);
+    }
     const res = await apiFetchJson<ApiShadowView>('/api/shadow', candidate);
     setChecking(false);
     if (res.kind === 'unauthorized') {
+      if (isAndroidApp()) clearAndroidSession();
       setAuthError('Token geçersiz.');
       return;
     }
     if (res.kind === 'network_error') {
+      if (isAndroidApp()) clearAndroidSession();
       setAuthError(`Sunucuya ulaşılamadı: ${res.error}`);
       return;
     }
     // 200, 404 (missing shadow file), or 503 (unreadable shadow file) all prove the Bearer token passed auth.
-    writeSessionToken(candidate);
-    setToken(candidate);
+    if (isAndroidApp()) {
+      setToken('__native__');
+    } else {
+      writeSessionToken(candidate);
+      setToken(candidate);
+    }
   };
 
   const handleUnauthorized = () => {
-    writeSessionToken('');
+    if (isAndroidApp()) clearAndroidSession();
+    else writeSessionToken('');
     setToken('');
     setAuthError('Oturum süresi doldu veya geçersiz.');
   };
 
   const handleLogout = () => {
     const active = token;
-    writeSessionToken('');
     setToken('');
     setAuthError(undefined);
-    void apiLogout(active);
+    if (isAndroidApp()) {
+      void apiLogout('').finally(() => clearAndroidSession());
+    } else {
+      writeSessionToken('');
+      void apiLogout(active);
+    }
   };
 
   if (!token) {
@@ -428,6 +482,7 @@ function LiveApp() {
           checking={checking}
           onLogin={handleLogin}
           onSubmitToken={handleSubmitToken}
+          onOpenDemo={onOpenDemo}
         />
       </div>
     );
@@ -443,8 +498,9 @@ function LiveApp() {
 }
 
 export function App() {
-  if (isDemoSearch(window.location.search)) {
+  const [demoOverride, setDemoOverride] = useState(() => isDemoSearch(window.location.search));
+  if (demoOverride) {
     return <DemoApp />;
   }
-  return <LiveApp />;
+  return <LiveApp onOpenDemo={() => setDemoOverride(true)} />;
 }

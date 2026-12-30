@@ -1,6 +1,9 @@
-// Typed HTTP client for existing `tetik console` loopback API endpoints.
+// Typed HTTP client for existing `tetik console` loopback / HTTPS remote API endpoints.
 // Never sends orders, never handles Binance API keys, only reads panels
 // and invokes existing --paper-controls endpoints when authorized.
+// Inside the Android app, requests route through native Kotlin (Keystore-backed Bearer token).
+
+import { isAndroidApp, nativeHttpRequest } from '../lib/platform';
 
 export interface ApiShadowOrder {
   Direction: number;
@@ -209,12 +212,40 @@ export type LoginOutcome =
 export async function apiLogin(
   username: string,
   password: string,
-  fetchImpl: typeof fetch = fetch,
+  fetchImpl?: typeof fetch,
 ): Promise<LoginOutcome> {
+  if (!fetchImpl && isAndroidApp()) {
+    const res = await nativeHttpRequest(
+      '/api/login',
+      'POST',
+      JSON.stringify({ username, password }),
+      DEFAULT_TIMEOUT_MS,
+    );
+    if (res.error && res.status === 0) {
+      return { kind: 'network_error', error: res.error };
+    }
+    let parsed: { token?: string; expires_at_ms?: number; error?: string } | undefined;
+    try {
+      if (res.body) parsed = JSON.parse(res.body) as typeof parsed;
+    } catch {
+      parsed = undefined;
+    }
+    if (res.status >= 200 && res.status < 300 && parsed?.token) {
+      return { kind: 'ok', token: parsed.token, expiresAtMs: parsed.expires_at_ms ?? 0 };
+    }
+    if (res.status === 404) return { kind: 'not_configured' };
+    if (res.status === 429) return { kind: 'rate_limited', message: parsed?.error };
+    if (res.status === 401 || res.status === 400) {
+      return { kind: 'invalid', message: parsed?.error };
+    }
+    return { kind: 'network_error', error: `HTTP ${res.status}` };
+  }
+
+  const fetchFn = fetchImpl ?? fetch;
   const controller = new AbortController();
   const timer = globalThis.setTimeout(() => controller.abort(), DEFAULT_TIMEOUT_MS);
   try {
-    const res = await fetchImpl('/api/login', {
+    const res = await fetchFn('/api/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ username, password }),
@@ -253,13 +284,18 @@ export async function apiLogin(
 
 export async function apiLogout(
   token: string,
-  fetchImpl: typeof fetch = fetch,
+  fetchImpl?: typeof fetch,
 ): Promise<void> {
+  if (!fetchImpl && isAndroidApp()) {
+    await nativeHttpRequest('/api/logout', 'POST', undefined, DEFAULT_TIMEOUT_MS);
+    return;
+  }
   if (!token) return;
+  const fetchFn = fetchImpl ?? fetch;
   const controller = new AbortController();
   const timer = globalThis.setTimeout(() => controller.abort(), DEFAULT_TIMEOUT_MS);
   try {
-    await fetchImpl('/api/logout', {
+    await fetchFn('/api/logout', {
       method: 'POST',
       headers: { Authorization: `Bearer ${token}` },
       cache: 'no-store',
@@ -291,12 +327,32 @@ export async function apiFetchJson<T>(
     fetchImpl?: typeof fetch;
   } = {},
 ): Promise<FetchOutcome<T>> {
+  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const method = options.method ?? 'GET';
+
+  if (!options.fetchImpl && isAndroidApp()) {
+    const res = await nativeHttpRequest(path, method, options.body, timeoutMs);
+    if (res.error && res.status === 0) {
+      return { kind: 'network_error', error: res.error };
+    }
+    if (res.status === 401) return { kind: 'unauthorized' };
+    let parsed: T | undefined;
+    try {
+      if (res.body) parsed = JSON.parse(res.body) as T;
+    } catch {
+      parsed = undefined;
+    }
+    if (res.status === 404) return { kind: 'not_found', data: parsed };
+    if (res.status >= 200 && res.status < 300) {
+      if (parsed === undefined) return { kind: 'http_error', status: res.status };
+      return { kind: 'ok', status: res.status, data: parsed };
+    }
+    return { kind: 'http_error', status: res.status, data: parsed };
+  }
+
   const fetchFn = options.fetchImpl ?? fetch;
   const controller = new AbortController();
-  const timer = globalThis.setTimeout(
-    () => controller.abort(),
-    options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
-  );
+  const timer = globalThis.setTimeout(() => controller.abort(), timeoutMs);
   try {
     const headers: Record<string, string> = {
       Authorization: `Bearer ${token}`,
@@ -305,7 +361,7 @@ export async function apiFetchJson<T>(
       headers['Content-Type'] = 'application/json';
     }
     const res = await fetchFn(path, {
-      method: options.method ?? 'GET',
+      method,
       headers,
       body: options.body,
       cache: 'no-store',
@@ -349,12 +405,20 @@ export async function apiFetchJson<T>(
  */
 export async function probePaperControls(
   token: string,
-  fetchImpl: typeof fetch = fetch,
+  fetchImpl?: typeof fetch,
 ): Promise<'enabled' | 'disabled' | 'unauthorized' | 'error'> {
+  if (!fetchImpl && isAndroidApp()) {
+    const res = await nativeHttpRequest('/api/halt', 'GET', undefined, DEFAULT_TIMEOUT_MS);
+    if (res.status === 401) return 'unauthorized';
+    if (res.status === 405) return 'enabled';
+    if (res.status === 404) return 'disabled';
+    return 'error';
+  }
+  const fetchFn = fetchImpl ?? fetch;
   const controller = new AbortController();
   const timer = globalThis.setTimeout(() => controller.abort(), DEFAULT_TIMEOUT_MS);
   try {
-    const res = await fetchImpl('/api/halt', {
+    const res = await fetchFn('/api/halt', {
       method: 'GET',
       headers: { Authorization: `Bearer ${token}` },
       cache: 'no-store',

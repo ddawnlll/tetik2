@@ -1,4 +1,5 @@
 .tk {
+  color-scheme: dark;
   --bg: #1c1d1b;
   --ink: #d6d3ca;
   --hi: #ebe8df;
@@ -13,6 +14,7 @@
 }
 
 .tk.light {
+  color-scheme: light;
   --bg: #e6e8e3;
   --ink: #262822;
   --hi: #161713;

@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { JSX } from 'preact';
+import { triggerHapticConfirm } from '../lib/platform';
 
 const HOLD_DURATION_MS = 1200;
 
@@ -55,6 +56,7 @@ export function HoldButton({
     timerRef.current = window.setTimeout(() => {
       timerRef.current = null;
       setHolding(false);
+      triggerHapticConfirm();
       onCompleteRef.current();
     }, HOLD_DURATION_MS);
   };

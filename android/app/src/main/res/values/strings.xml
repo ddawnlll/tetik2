@@ -1,0 +1,12 @@
+<resources>
+    <string name="app_name">Tetik2</string>
+    <string name="channel_critical_name">Kritik uyarılar</string>
+    <string name="channel_critical_desc">Durdurma, zarar limiti ve bağlantı sorunları</string>
+    <string name="channel_info_name">İşlem ve karar bildirimleri</string>
+    <string name="channel_info_desc">Açılan ve kapanan işlemler ile masa kararları</string>
+    <string name="channel_service_name">Arka plan izleme</string>
+    <string name="channel_service_desc">Anlık bildirim bağlantısının durum satırı</string>
+    <string name="service_notification_title">Tetik2 izleme açık</string>
+    <string name="service_notification_body">Bildirimler 30 saniyede bir denetleniyor.</string>
+    <string name="service_action_stop">Durdur</string>
+</resources>

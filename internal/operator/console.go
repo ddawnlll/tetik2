@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -131,6 +132,7 @@ func consoleWithLedger(token, path string, clock func() time.Time, db, reader *l
 
 func consoleWithAuth(auth *consoleAuth, path string, clock func() time.Time, db, reader *ledger.DB) http.Handler {
 	ui := webUIHandler()
+	devices := newPushRegistry()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api" && !strings.HasPrefix(r.URL.Path, "/api/") {
 			ui.ServeHTTP(w, r)
@@ -151,7 +153,45 @@ func consoleWithAuth(auth *consoleAuth, path string, clock func() time.Time, db,
 			return
 		}
 		if r.URL.Path == "/api/logout" {
+			devices.revokeSession(received)
 			auth.handleLogout(w, r, received)
+			return
+		}
+		if r.URL.Path == "/api/devices" {
+			devices.handleRegister(w, r, received, clock().UnixMilli())
+			return
+		}
+		if id, ok := strings.CutPrefix(r.URL.Path, "/api/devices/"); ok {
+			devices.handleUnregister(w, r, id)
+			return
+		}
+		if r.URL.Path == "/api/notifications" {
+			if r.Method != http.MethodGet {
+				w.Header().Set("Allow", "GET")
+				w.WriteHeader(http.StatusMethodNotAllowed)
+				return
+			}
+			limit := 20
+			if param := r.URL.Query().Get("limit"); param != "" {
+				n, err := strconv.Atoi(param)
+				if err != nil {
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				limit = max(1, min(n, maxNotificationItems))
+			}
+			ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+			defer cancel()
+			payload, err := notificationsPayload(ctx, reader, path, clock(), r.URL.Query().Get("since"), limit)
+			if err != nil {
+				if _, parseErr := parseNotificationCursor(r.URL.Query().Get("since")); parseErr != nil {
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(payload)
 			return
 		}
 		if db != nil && (r.URL.Path == "/api/halt" || r.URL.Path == "/api/resume") {
