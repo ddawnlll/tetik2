@@ -69,6 +69,10 @@ The Trader sees a lesson only after `tetik lessons import` has read a confirmed 
 
 `lab episodes settle --split discovery` simulates every armed discovery signal with pessimistic fills, stores the outcomes, checks the Stage A gates and draws 40 charts to `var/lab/review/`. The charts end at the decision, and `docs/lab/004-stage-a.md` shows counts only. Other splits are refused, and no price after 2025-12-01 is read. A trade that runs into missing data has no result but still blocks later signals until its latest possible exit. An order with a hole before any known fill blocks nothing. A single lost funding settlement is found and gives no result; two lost ones with one between them look like a new funding interval and are not found.
 
+## Rule R3 calibration, Stage B (`lab edge calibrate`)
+
+`lab.EvaluateR3` judges the 72 candidates of plan 004 with one mean per day or week as the unit and Benjamini-Hochberg over the whole family. `lab edge calibrate` measures its false-alarm rate on the settled discovery trades after rotating the labels. It never evaluates the real labels. It must not be run on real data before the owner has checked the Stage A charts.
+
 ## Paper daily loss limit
 
 The 12% policy loss limit in paper mode compares the result since 00:00 UTC, PnL minus fees, with the balance (`RealizedDay` in the paper checkpoint). It used to compare the lifetime PnL without fees. A checkpoint written before this change starts the current day at zero.
