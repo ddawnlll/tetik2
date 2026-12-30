@@ -5,6 +5,12 @@ import { Header } from './components/Header';
 import { SearchModal } from './components/SearchModal';
 import { TokenGate } from './components/TokenGate';
 import { TodayScreen } from './screens/TodayScreen';
+import { RadarScreen } from './screens/RadarScreen';
+import { CoinScreen } from './screens/CoinScreen';
+import { SourcesScreen } from './screens/SourcesScreen';
+import { DeskScreen } from './screens/DeskScreen';
+import { HistoryScreen } from './screens/HistoryScreen';
+import { SettingsScreen } from './screens/SettingsScreen';
 import { useDemoSource } from './data/demoSource';
 import type { DemoStateKey } from './data/demoData';
 import type { AppDataModel, ThemeMode } from './data/types';
@@ -166,13 +172,20 @@ function Shell({
         onWebSearch={model.onWebSearch}
       />
 
-      {screen === 'bugun' ? (
-        <TodayScreen mainClass={mainClass} data={model.today} />
-      ) : (
-        <main class={`${mainClass} tk-today`}>
-          <p class="c-mut">Ekran hazırlanıyor: {screen}</p>
-        </main>
-      )}
+      {screen === 'bugun' ? <TodayScreen mainClass={mainClass} data={model.today} /> : null}
+      {screen === 'radar' ? <RadarScreen mainClass={mainClass} data={model.radar} /> : null}
+      {screen === 'coin' ? <CoinScreen mainClass={mainClass} data={model.coin} /> : null}
+      {screen === 'kaynak' ? <SourcesScreen mainClass={mainClass} data={model.sources} /> : null}
+      {screen === 'masa' ? <DeskScreen mainClass={mainClass} data={model.desk} /> : null}
+      {screen === 'gecmis' ? <HistoryScreen mainClass={mainClass} data={model.history} /> : null}
+      {screen === 'ayar' ? (
+        <SettingsScreen
+          mainClass={mainClass}
+          data={model.settings}
+          theme={theme}
+          onFlipTheme={onFlipTheme}
+        />
+      ) : null}
     </div>
   );
 }
