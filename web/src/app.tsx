@@ -1,4 +1,5 @@
 // Top-level application shell: History API navigation, theme, keyboard shortcuts, overlays.
+// Clean separation between demo mode (/?demo, zero network) and live mode (sessionStorage Bearer token).
 
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { Header } from './components/Header';
@@ -11,7 +12,9 @@ import { SourcesScreen } from './screens/SourcesScreen';
 import { DeskScreen } from './screens/DeskScreen';
 import { HistoryScreen } from './screens/HistoryScreen';
 import { SettingsScreen } from './screens/SettingsScreen';
+import { apiFetchJson, type ApiShadowView } from './data/api';
 import { useDemoSource } from './data/demoSource';
+import { useLiveSource } from './data/liveSource';
 import type { DemoStateKey } from './data/demoData';
 import type { AppDataModel, ThemeMode } from './data/types';
 import {
@@ -22,6 +25,8 @@ import {
   SCREEN_ORDER,
   type ScreenId,
 } from './lib/router';
+
+const TOKEN_STORAGE_KEY = 'tetik_kasa_token';
 
 const DEMO_STATES: ReadonlySet<string> = new Set([
   'karda',
@@ -52,6 +57,23 @@ function readInitialDemoState(): DemoStateKey | undefined {
   return undefined;
 }
 
+function readSessionToken(): string {
+  try {
+    return window.sessionStorage.getItem(TOKEN_STORAGE_KEY) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+function writeSessionToken(token: string): void {
+  try {
+    if (token) window.sessionStorage.setItem(TOKEN_STORAGE_KEY, token);
+    else window.sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
 function isReducedMotion(): boolean {
   return (
     typeof window !== 'undefined' &&
@@ -60,43 +82,124 @@ function isReducedMotion(): boolean {
   );
 }
 
-interface ShellProps {
-  model: AppDataModel;
+interface NavigationController {
   screen: ScreenId;
+  coinSym: string;
   theme: ThemeMode;
   leaving: boolean;
   navigated: boolean;
   dir: 'inr' | 'inl';
   menuOpen: boolean;
   searchOpen: boolean;
-  onToggleMenu: () => void;
-  onOpenSearch: () => void;
-  onCloseSearch: () => void;
-  onNavigate: (screen: ScreenId, extra?: { coin?: string }) => void;
-  onAddAccount: () => void;
-  onManageAccounts: () => void;
-  onFlipTheme: () => void;
+  setMenuOpen: (v: boolean | ((p: boolean) => boolean)) => void;
+  setSearchOpen: (v: boolean) => void;
+  navigate: (nextScreen: ScreenId, extra?: { coin?: string }, push?: boolean) => void;
+  flipTheme: () => void;
 }
 
-function Shell({
-  model,
-  screen,
-  theme,
-  leaving,
-  navigated,
-  dir,
-  menuOpen,
-  searchOpen,
-  onToggleMenu,
-  onOpenSearch,
-  onCloseSearch,
-  onNavigate,
-  onAddAccount,
-  onManageAccounts,
-  onFlipTheme,
-}: ShellProps) {
-  const mainClass = `pad ${leaving ? 'out' : navigated ? dir : ''}`.trim();
-  const rootClass = `tk${theme === 'light' ? ' light' : ''}${navigated ? ' nv' : ''}`;
+function useNavigation(fallbackCoin: string, onEnterMasa?: () => void): NavigationController {
+  const initialRoute = parseRoute(window.location.pathname, fallbackCoin);
+  const [screen, setScreen] = useState<ScreenId>(initialRoute.screen);
+  const [coinSym, setCoinSym] = useState<string>(initialRoute.coin);
+  const [theme, setTheme] = useState<ThemeMode>(readInitialTheme);
+  const [leaving, setLeaving] = useState(false);
+  const [navigated, setNavigated] = useState(false);
+  const [dir, setDir] = useState<'inr' | 'inl'>('inr');
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+
+  const leaveTimerRef = useRef<number | null>(null);
+  const screenRef = useRef(screen);
+  screenRef.current = screen;
+  const coinRef = useRef(coinSym);
+  coinRef.current = coinSym;
+  const masaCbRef = useRef(onEnterMasa);
+  masaCbRef.current = onEnterMasa;
+
+  const navigate = (nextScreen: ScreenId, extra?: { coin?: string }, push = true) => {
+    const from = screenRef.current;
+    const nextCoin = extra?.coin ?? coinRef.current;
+    if (leaveTimerRef.current !== null) window.clearTimeout(leaveTimerRef.current);
+
+    const land = () => {
+      const nextDir: 'inr' | 'inl' =
+        SCREEN_ORDER.indexOf(nextScreen) >= SCREEN_ORDER.indexOf(from) ? 'inr' : 'inl';
+      setScreen(nextScreen);
+      setCoinSym(nextCoin);
+      setLeaving(false);
+      setNavigated(true);
+      setDir(nextDir);
+      setMenuOpen(false);
+      if (push) {
+        const nextUrl = buildPath(nextScreen, nextCoin, window.location.search);
+        if (window.location.pathname + window.location.search !== nextUrl) {
+          window.history.pushState({ screen: nextScreen, coin: nextCoin }, '', nextUrl);
+        }
+      }
+      if (nextScreen !== from) window.scrollTo(0, 0);
+      if (nextScreen === 'masa') {
+        masaCbRef.current?.();
+      }
+    };
+
+    if (nextScreen === from || isReducedMotion()) {
+      land();
+    } else {
+      setLeaving(true);
+      leaveTimerRef.current = window.setTimeout(land, 110);
+    }
+  };
+
+  useEffect(() => {
+    const onPopState = () => {
+      const parsed = parseRoute(window.location.pathname, coinRef.current);
+      navigate(parsed.screen, { coin: parsed.coin }, false);
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => {
+      window.removeEventListener('popstate', onPopState);
+      if (leaveTimerRef.current !== null) window.clearTimeout(leaveTimerRef.current);
+    };
+  }, []);
+
+  const flipTheme = () => {
+    setTheme((prev) => {
+      const next = prev === 'light' ? 'dark' : 'light';
+      try {
+        window.localStorage.setItem('tetik_theme', next);
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
+
+  return {
+    screen,
+    coinSym,
+    theme,
+    leaving,
+    navigated,
+    dir,
+    menuOpen,
+    searchOpen,
+    setMenuOpen,
+    setSearchOpen,
+    navigate,
+    flipTheme,
+  };
+}
+
+interface ShellProps {
+  model: AppDataModel;
+  nav: NavigationController;
+  onAddAccount: () => void;
+  onManageAccounts: () => void;
+}
+
+function Shell({ model, nav, onAddAccount, onManageAccounts }: ShellProps) {
+  const mainClass = `pad ${nav.leaving ? 'out' : nav.navigated ? nav.dir : ''}`.trim();
+  const rootClass = `tk${nav.theme === 'light' ? ' light' : ''}${nav.navigated ? ' nv' : ''}`;
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -106,19 +209,20 @@ function Shell({
       const num = Number(e.key);
       if (num >= 1 && num <= 6) {
         const tab = NAV_TABS[num - 1];
-        if (tab) onNavigate(tab.id);
+        if (tab) nav.navigate(tab.id);
       } else if (e.key === '/') {
         e.preventDefault();
-        onOpenSearch();
+        nav.setMenuOpen(false);
+        nav.setSearchOpen(true);
       } else if (e.key === 'Escape') {
-        if (menuOpen) onToggleMenu();
+        if (nav.menuOpen) nav.setMenuOpen(false);
       } else if (e.key.toLowerCase() === 't') {
-        onFlipTheme();
+        nav.flipTheme();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [menuOpen, onNavigate, onOpenSearch, onToggleMenu, onFlipTheme]);
+  }, [nav.menuOpen]);
 
   return (
     <div class={rootClass}>
@@ -130,11 +234,14 @@ function Shell({
         ) : null}
 
         <Header
-          screen={screen}
-          menuOpen={menuOpen}
-          onToggleMenu={onToggleMenu}
-          onNavigate={(s) => onNavigate(s)}
-          onOpenSearch={onOpenSearch}
+          screen={nav.screen}
+          menuOpen={nav.menuOpen}
+          onToggleMenu={() => nav.setMenuOpen((m) => !m)}
+          onNavigate={(s) => nav.navigate(s)}
+          onOpenSearch={() => {
+            nav.setMenuOpen(false);
+            nav.setSearchOpen(true);
+          }}
           onAddAccount={onAddAccount}
           onManageAccounts={onManageAccounts}
           account={model.headerAccount}
@@ -164,26 +271,26 @@ function Shell({
       ) : null}
 
       <SearchModal
-        open={searchOpen}
+        open={nav.searchOpen}
         coins={model.searchCoins}
         canWebSearch={model.canWebSearchFromModal}
         webSearchDisabledReason={model.webSearchModalReason}
-        onClose={onCloseSearch}
+        onClose={() => nav.setSearchOpen(false)}
         onWebSearch={model.onWebSearch}
       />
 
-      {screen === 'bugun' ? <TodayScreen mainClass={mainClass} data={model.today} /> : null}
-      {screen === 'radar' ? <RadarScreen mainClass={mainClass} data={model.radar} /> : null}
-      {screen === 'coin' ? <CoinScreen mainClass={mainClass} data={model.coin} /> : null}
-      {screen === 'kaynak' ? <SourcesScreen mainClass={mainClass} data={model.sources} /> : null}
-      {screen === 'masa' ? <DeskScreen mainClass={mainClass} data={model.desk} /> : null}
-      {screen === 'gecmis' ? <HistoryScreen mainClass={mainClass} data={model.history} /> : null}
-      {screen === 'ayar' ? (
+      {nav.screen === 'bugun' ? <TodayScreen mainClass={mainClass} data={model.today} /> : null}
+      {nav.screen === 'radar' ? <RadarScreen mainClass={mainClass} data={model.radar} /> : null}
+      {nav.screen === 'coin' ? <CoinScreen mainClass={mainClass} data={model.coin} /> : null}
+      {nav.screen === 'kaynak' ? <SourcesScreen mainClass={mainClass} data={model.sources} /> : null}
+      {nav.screen === 'masa' ? <DeskScreen mainClass={mainClass} data={model.desk} /> : null}
+      {nav.screen === 'gecmis' ? <HistoryScreen mainClass={mainClass} data={model.history} /> : null}
+      {nav.screen === 'ayar' ? (
         <SettingsScreen
           mainClass={mainClass}
           data={model.settings}
-          theme={theme}
-          onFlipTheme={onFlipTheme}
+          theme={nav.theme}
+          onFlipTheme={nav.flipTheme}
         />
       ) : null}
     </div>
@@ -191,121 +298,119 @@ function Shell({
 }
 
 function DemoApp() {
-  const initialRoute = parseRoute(window.location.pathname, 'SOL');
-  const [screen, setScreen] = useState<ScreenId>(initialRoute.screen);
-  const [coinSym, setCoinSym] = useState<string>(initialRoute.coin);
-  const [theme, setTheme] = useState<ThemeMode>(readInitialTheme);
-  const [leaving, setLeaving] = useState(false);
-  const [navigated, setNavigated] = useState(false);
-  const [dir, setDir] = useState<'inr' | 'inl'>('inr');
-  const [menuOpen, setMenuOpen] = useState(false);
-  const [searchOpen, setSearchOpen] = useState(false);
-
-  const leaveTimerRef = useRef<number | null>(null);
-  const screenRef = useRef(screen);
-  screenRef.current = screen;
-  const coinRef = useRef(coinSym);
-  coinRef.current = coinSym;
-
-  const navigate = (nextScreen: ScreenId, extra?: { coin?: string }, push = true) => {
-    const from = screenRef.current;
-    const nextCoin = extra?.coin ?? coinRef.current;
-    if (leaveTimerRef.current !== null) window.clearTimeout(leaveTimerRef.current);
-
-    const land = () => {
-      const nextDir: 'inr' | 'inl' =
-        SCREEN_ORDER.indexOf(nextScreen) >= SCREEN_ORDER.indexOf(from) ? 'inr' : 'inl';
-      setScreen(nextScreen);
-      setCoinSym(nextCoin);
-      setLeaving(false);
-      setNavigated(true);
-      setDir(nextDir);
-      setMenuOpen(false);
-      if (push) {
-        const nextUrl = buildPath(nextScreen, nextCoin, window.location.search);
-        if (window.location.pathname + window.location.search !== nextUrl) {
-          window.history.pushState({ screen: nextScreen, coin: nextCoin }, '', nextUrl);
-        }
-      }
-      if (nextScreen !== from) window.scrollTo(0, 0);
-      if (nextScreen === 'masa') {
-        demo.triggerDeskReplayIfFirst();
-      }
-    };
-
-    if (nextScreen === from || isReducedMotion()) {
-      land();
-    } else {
-      setLeaving(true);
-      leaveTimerRef.current = window.setTimeout(land, 110);
-    }
-  };
-
+  const triggerRef = useRef<() => void>(() => {});
+  const nav = useNavigation('SOL', () => triggerRef.current());
   const demo = useDemoSource({
     initialState: readInitialDemoState(),
-    screen,
-    coinSym,
-    onNavigate: (s, extra) => navigate(s, extra, true),
-    onCloseMenu: () => setMenuOpen(false),
+    screen: nav.screen,
+    coinSym: nav.coinSym,
+    onNavigate: (s, extra) => nav.navigate(s, extra, true),
+    onCloseMenu: () => nav.setMenuOpen(false),
   });
-
-  useEffect(() => {
-    const onPopState = () => {
-      const parsed = parseRoute(window.location.pathname, coinRef.current);
-      navigate(parsed.screen, { coin: parsed.coin }, false);
-    };
-    window.addEventListener('popstate', onPopState);
-    return () => {
-      window.removeEventListener('popstate', onPopState);
-      if (leaveTimerRef.current !== null) window.clearTimeout(leaveTimerRef.current);
-    };
-  }, []);
-
-  const flipTheme = () => {
-    setTheme((prev) => {
-      const next = prev === 'light' ? 'dark' : 'light';
-      try {
-        window.localStorage.setItem('tetik_theme', next);
-      } catch {
-        // ignore
-      }
-      return next;
-    });
-  };
+  triggerRef.current = demo.triggerDeskReplayIfFirst;
 
   return (
     <Shell
       model={demo.model}
-      screen={screen}
-      theme={theme}
-      leaving={leaving}
-      navigated={navigated}
-      dir={dir}
-      menuOpen={menuOpen}
-      searchOpen={searchOpen}
-      onToggleMenu={() => setMenuOpen((m) => !m)}
-      onOpenSearch={() => {
-        setMenuOpen(false);
-        setSearchOpen(true);
-      }}
-      onCloseSearch={() => setSearchOpen(false)}
-      onNavigate={(s, extra) => navigate(s, extra, true)}
+      nav={nav}
       onAddAccount={demo.openAddAccount}
       onManageAccounts={demo.openManageAccounts}
-      onFlipTheme={flipTheme}
+    />
+  );
+}
+
+function LiveSession({
+  token,
+  onUnauthorized,
+  onLogout,
+}: {
+  token: string;
+  onUnauthorized: () => void;
+  onLogout: () => void;
+}) {
+  const nav = useNavigation('BTC');
+  const model = useLiveSource({
+    token,
+    coinSym: nav.coinSym,
+    onNavigate: (s, extra) => nav.navigate(s, extra, true),
+    onUnauthorized,
+    onLogout,
+  });
+
+  return (
+    <Shell
+      model={model}
+      nav={nav}
+      onAddAccount={() => {
+        nav.setMenuOpen(false);
+        model.settings.onStartAdd();
+        nav.navigate('ayar');
+      }}
+      onManageAccounts={() => {
+        nav.setMenuOpen(false);
+        model.settings.newAccount.onCancel();
+        nav.navigate('ayar');
+      }}
+    />
+  );
+}
+
+function LiveApp() {
+  const [token, setToken] = useState<string>(readSessionToken);
+  const [authError, setAuthError] = useState<string | undefined>(undefined);
+  const [checking, setChecking] = useState(false);
+  const [theme] = useState<ThemeMode>(readInitialTheme);
+
+  const handleSubmitToken = async (candidate: string) => {
+    setChecking(true);
+    setAuthError(undefined);
+    const res = await apiFetchJson<ApiShadowView>('/api/shadow', candidate);
+    setChecking(false);
+    if (res.kind === 'unauthorized') {
+      setAuthError('Token geçersiz.');
+      return;
+    }
+    if (res.kind === 'network_error') {
+      setAuthError(`Sunucuya ulaşılamadı: ${res.error}`);
+      return;
+    }
+    // 200, 404 (missing shadow file), or 503 (unreadable shadow file) all prove the Bearer token passed auth.
+    writeSessionToken(candidate);
+    setToken(candidate);
+  };
+
+  const handleUnauthorized = () => {
+    writeSessionToken('');
+    setToken('');
+    setAuthError('Oturum geçersiz veya token değişti.');
+  };
+
+  const handleLogout = () => {
+    writeSessionToken('');
+    setToken('');
+    setAuthError(undefined);
+  };
+
+  if (!token) {
+    return (
+      <div class={`tk${theme === 'light' ? ' light' : ''}`}>
+        <TokenGate error={authError} checking={checking} onSubmit={handleSubmitToken} />
+      </div>
+    );
+  }
+
+  return (
+    <LiveSession
+      token={token}
+      onUnauthorized={handleUnauthorized}
+      onLogout={handleLogout}
     />
   );
 }
 
 export function App() {
-  const demoMode = isDemoSearch(window.location.search);
-  const [theme] = useState<ThemeMode>(readInitialTheme);
-  if (demoMode) {
+  if (isDemoSearch(window.location.search)) {
     return <DemoApp />;
   }
-  return (
-    <div class={`tk${theme === 'light' ? ' light' : ''}`}>
-      <TokenGate onSubmit={() => {}} />
-    </div>
-  );
+  return <LiveApp />;
 }

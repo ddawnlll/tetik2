@@ -1,0 +1,294 @@
+// Typed HTTP client for existing `tetik console` loopback API endpoints.
+// Never sends orders, never handles Binance API keys, only reads panels
+// and invokes existing --paper-controls endpoints when authorized.
+
+export interface ApiShadowOrder {
+  Direction: number;
+  Lots: number;
+  Entry: number;
+  Stop: number;
+  Target: number;
+  Leverage: number;
+  Kind: string;
+}
+
+export interface ApiShadowState {
+  mode?: string;
+  symbol?: string;
+  started_ms?: number;
+  updated_ms?: number;
+  state_version?: number;
+  pending?: ApiShadowOrder | null;
+  feed?: {
+    last_kline_ms?: number;
+    stale?: boolean;
+    gaps?: number;
+  };
+  account?: {
+    wallet_micro_usdt?: number;
+    equity_micro_usdt?: number | null;
+    realized_pnl_micro_usdt?: number;
+    fees_paid_micro_usdt?: number;
+    funding_micro_usdt?: number | null;
+  };
+  position?: {
+    side?: string;
+    qty_lots?: number;
+    entry_ticks?: number;
+    mark_ticks?: number;
+    stop_ticks?: number;
+    target_ticks?: number;
+    leverage?: number;
+    unrealized_micro_usdt?: number;
+  } | null;
+  last_decision?: {
+    at_ms?: number;
+    model?: string;
+    text?: string;
+    truncated?: boolean;
+  } | null;
+  guard?: {
+    halted?: boolean;
+    entries_enabled?: boolean;
+    denials?: unknown;
+    last_denial?: unknown;
+  };
+  counters?: {
+    wakes?: number;
+    tool_calls?: number;
+    llm_calls?: number;
+    llm_errors?: number;
+    model_disabled?: boolean;
+    feed_failures?: number;
+    model_failures?: number;
+    model_retry_at_ms?: number | null;
+    entry_attempts?: number;
+    entries_denied?: unknown;
+  };
+}
+
+export interface ApiShadowView {
+  available: boolean;
+  age_ms: number | null;
+  fresh: boolean;
+  path: string;
+  state: ApiShadowState | null;
+  error: string | null;
+}
+
+export interface ApiStateView {
+  mode: string;
+  halted: boolean;
+  agent: {
+    thread_tokens: number;
+    compact_at: number;
+    budget_level: string;
+    condition: string;
+    last_wake: string;
+    halted: boolean;
+  };
+  position: {
+    side: string | null;
+    lots: number;
+    entry: string | null;
+    stop: string | null;
+    target: string | null;
+    unrealized_micro_usdt: number;
+  } | null;
+  balance_micro_usdt: number;
+  open_episodes: number;
+  unavailable: string[];
+}
+
+export interface ApiSystemView {
+  feed: string;
+  ledger_bytes: number;
+  llm: string;
+  clock_skew_ms: number;
+  event_count: number;
+  last_event: string | null;
+  unavailable: string[];
+}
+
+export interface ApiEpisodeRow {
+  id: number;
+  opened_at: number | null;
+  closed_at: number | null;
+  net_micro_usdt: number | null;
+  setup: string;
+  side: string | null;
+  r_multiple: number | null;
+}
+
+export interface ApiBoardRow {
+  id: number;
+  desk_id: number | null;
+  at: number | null;
+  author: string | null;
+  kind: string | null;
+  round: number | null;
+  body: unknown;
+}
+
+export interface ApiVerdictRow {
+  role: string | null;
+  model: string | null;
+  direction: string | null;
+  p_win: number | null;
+  round: number | null;
+  outcome_hit: number | null;
+}
+
+export interface ApiDeskView {
+  desk: {
+    id: number;
+    trigger_id: string | null;
+    dossier_id: number | null;
+    started_at: number | null;
+    ended_at: number | null;
+    decision: string | null;
+  };
+  board: ApiBoardRow[];
+  verdicts: ApiVerdictRow[];
+}
+
+export interface ApiSourceCardRow {
+  source: string;
+  mode: string | null;
+  calls: number | null;
+  timely_r_mean: number | null;
+  followable_r_mean: number | null;
+  followable_r_lcb: number | null;
+  halflife_s: number | null;
+  deleted_or_edited: number | null;
+  updated_at: number | null;
+}
+
+export interface ApiLearnView {
+  lessons: Array<{
+    id: number;
+    text: string | null;
+    scope: string | null;
+    status: string | null;
+    support: number | null;
+    contradict: number | null;
+  }>;
+  arms: Array<{
+    id: string;
+    description: string | null;
+    started_at: number | null;
+    status: string | null;
+  }>;
+  experiments: Array<{
+    id: number;
+    hypothesis: string | null;
+    metric: string | null;
+    expected: string | null;
+    result: string | null;
+  }>;
+}
+
+export interface ApiActionResponse {
+  command?: string;
+  message?: string;
+  restart_required?: boolean;
+}
+
+export type FetchOutcome<T> =
+  | { kind: 'ok'; status: number; data: T }
+  | { kind: 'unauthorized' }
+  | { kind: 'not_found'; data?: T }
+  | { kind: 'http_error'; status: number; data?: T }
+  | { kind: 'network_error'; error: string };
+
+const DEFAULT_TIMEOUT_MS = 4000;
+
+export async function apiFetchJson<T>(
+  path: string,
+  token: string,
+  options: {
+    method?: 'GET' | 'POST';
+    body?: string;
+    timeoutMs?: number;
+    fetchImpl?: typeof fetch;
+  } = {},
+): Promise<FetchOutcome<T>> {
+  const fetchFn = options.fetchImpl ?? fetch;
+  const controller = new AbortController();
+  const timer = globalThis.setTimeout(
+    () => controller.abort(),
+    options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+  );
+  try {
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${token}`,
+    };
+    if (options.body !== undefined) {
+      headers['Content-Type'] = 'application/json';
+    }
+    const res = await fetchFn(path, {
+      method: options.method ?? 'GET',
+      headers,
+      body: options.body,
+      cache: 'no-store',
+      signal: controller.signal,
+    });
+    if (res.status === 401) {
+      return { kind: 'unauthorized' };
+    }
+    let parsed: T | undefined;
+    try {
+      const text = await res.text();
+      if (text) parsed = JSON.parse(text) as T;
+    } catch {
+      parsed = undefined;
+    }
+    if (res.status === 404) {
+      return { kind: 'not_found', data: parsed };
+    }
+    if (res.ok) {
+      if (parsed === undefined) {
+        return { kind: 'http_error', status: res.status };
+      }
+      return { kind: 'ok', status: res.status, data: parsed };
+    }
+    return { kind: 'http_error', status: res.status, data: parsed };
+  } catch (err) {
+    return {
+      kind: 'network_error',
+      error: err instanceof Error ? err.message : 'Bağlantı hatası',
+    };
+  } finally {
+    globalThis.clearTimeout(timer);
+  }
+}
+
+/**
+ * Probes whether --paper-controls is enabled without mutating state.
+ * In Go console.go:
+ *   - --paper-controls enabled  => GET /api/halt returns 405 Method Not Allowed (Allow: POST)
+ *   - --paper-controls disabled => GET /api/halt returns 404 Not Found
+ */
+export async function probePaperControls(
+  token: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<'enabled' | 'disabled' | 'unauthorized' | 'error'> {
+  const controller = new AbortController();
+  const timer = globalThis.setTimeout(() => controller.abort(), DEFAULT_TIMEOUT_MS);
+  try {
+    const res = await fetchImpl('/api/halt', {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${token}` },
+      cache: 'no-store',
+      signal: controller.signal,
+    });
+    if (res.status === 401) return 'unauthorized';
+    if (res.status === 405) return 'enabled';
+    if (res.status === 404) return 'disabled';
+    return 'error';
+  } catch {
+    return 'error';
+  } finally {
+    globalThis.clearTimeout(timer);
+  }
+}
