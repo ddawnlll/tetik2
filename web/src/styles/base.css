@@ -18,8 +18,7 @@ body {
   transition: background-color 0.3s, color 0.3s;
 }
 
-.tk button,
-.tk input {
+:where(.tk button, .tk input) {
   font: inherit;
   color: inherit;
   background: none;
@@ -29,11 +28,11 @@ body {
   text-align: left;
 }
 
-.tk button {
+:where(.tk button) {
   cursor: pointer;
 }
 
-.tk button:disabled {
+:where(.tk button:disabled) {
   cursor: default;
   color: var(--mut);
 }

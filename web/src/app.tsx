@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { Header } from './components/Header';
 import { SearchModal } from './components/SearchModal';
 import { TokenGate } from './components/TokenGate';
+import { TodayScreen } from './screens/TodayScreen';
 import { useDemoSource } from './data/demoSource';
 import type { DemoStateKey } from './data/demoData';
 import type { AppDataModel, ThemeMode } from './data/types';
@@ -115,24 +116,26 @@ function Shell({
 
   return (
     <div class={rootClass}>
-      {model.isDemo ? (
-        <div class="pad tk-banner" role="status">
-          <span>Örnek veri</span>
-        </div>
-      ) : null}
+      <div class="tk-top-sticky">
+        {model.isDemo ? (
+          <div class="pad tk-banner" role="status">
+            <span>Örnek veri</span>
+          </div>
+        ) : null}
 
-      <Header
-        screen={screen}
-        menuOpen={menuOpen}
-        onToggleMenu={onToggleMenu}
-        onNavigate={(s) => onNavigate(s)}
-        onOpenSearch={onOpenSearch}
-        onAddAccount={onAddAccount}
-        onManageAccounts={onManageAccounts}
-        account={model.headerAccount}
-        accounts={model.accounts}
-        halt={model.halt}
-      />
+        <Header
+          screen={screen}
+          menuOpen={menuOpen}
+          onToggleMenu={onToggleMenu}
+          onNavigate={(s) => onNavigate(s)}
+          onOpenSearch={onOpenSearch}
+          onAddAccount={onAddAccount}
+          onManageAccounts={onManageAccounts}
+          account={model.headerAccount}
+          accounts={model.accounts}
+          halt={model.halt}
+        />
+      </div>
 
       {model.alert ? (
         <div class="pad tk-alert" role="alert">
@@ -163,9 +166,13 @@ function Shell({
         onWebSearch={model.onWebSearch}
       />
 
-      <main class={`${mainClass} tk-today`}>
-        <p class="c-mut">Ekran hazırlanıyor: {screen}</p>
-      </main>
+      {screen === 'bugun' ? (
+        <TodayScreen mainClass={mainClass} data={model.today} />
+      ) : (
+        <main class={`${mainClass} tk-today`}>
+          <p class="c-mut">Ekran hazırlanıyor: {screen}</p>
+        </main>
+      )}
     </div>
   );
 }

@@ -4,6 +4,13 @@
   padding-right: 48px;
 }
 
+.tk-top-sticky {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  background: var(--bg);
+}
+
 .tk-banner {
   padding-top: 6px;
   padding-bottom: 6px;
@@ -17,10 +24,6 @@
 }
 
 .tk-header {
-  position: sticky;
-  top: 0;
-  z-index: 10;
-  background: var(--bg);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -559,6 +562,10 @@
   padding-top: 2px;
   font-size: 14px;
   white-space: nowrap;
+}
+
+.tk-level-r {
+  right: 0;
 }
 
 .tk-px-lbl {
