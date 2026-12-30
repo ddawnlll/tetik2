@@ -2,6 +2,7 @@
 /var/
 /bin/
 /dist/
+/web/node_modules/
 /tetik
 /.env
 /.env.*

@@ -1,0 +1,376 @@
+body {
+  margin: 0;
+  background: #1c1d1b;
+}
+
+.tk {
+  min-height: 100vh;
+  overflow-x: clip;
+  box-sizing: border-box;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: 'Libre Franklin', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  font-size: 15px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums lining-nums;
+  display: flex;
+  flex-direction: column;
+  transition: background-color 0.3s, color 0.3s;
+}
+
+.tk button,
+.tk input {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  text-align: left;
+}
+
+.tk button {
+  cursor: pointer;
+}
+
+.tk button:disabled {
+  cursor: default;
+  color: var(--mut);
+}
+
+.tk button:focus-visible,
+.tk summary:focus-visible {
+  outline: 2px solid var(--hi);
+  outline-offset: 3px;
+}
+
+.tk input:focus-visible {
+  outline: none;
+  box-shadow: inset 0 -2px 0 var(--hi);
+}
+
+.tk input:disabled {
+  color: var(--mut);
+  cursor: default;
+}
+
+.tk .nav {
+  color: var(--mut);
+}
+
+.tk .nav:hover,
+.tk .nav[aria-current] {
+  color: var(--hi);
+}
+
+.tk .nav[aria-current='true'] {
+  box-shadow: inset 0 -2px 0 var(--hi);
+}
+
+.tk .span:hover,
+.tk .span[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+}
+
+.tk .wake:hover i {
+  background: var(--hi) !important;
+}
+
+.tk .mv {
+  transition: top 0.6s ease-out;
+}
+
+.tk .dot {
+  transition: left 0.7s cubic-bezier(0.3, 0.7, 0.2, 1);
+}
+
+.tk .grow {
+  transition: height 0.35s ease-out, width 0.45s ease-out;
+}
+
+.tk .bar {
+  transition: left 0.32s cubic-bezier(0.3, 0.7, 0.2, 1), width 0.32s cubic-bezier(0.3, 0.7, 0.2, 1);
+}
+
+@keyframes tkr {
+  from {
+    opacity: 0;
+    transform: translateX(36px);
+  }
+}
+
+@keyframes tkl {
+  from {
+    opacity: 0;
+    transform: translateX(-36px);
+  }
+}
+
+@keyframes tku {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+@keyframes tkw {
+  from {
+    clip-path: inset(0 100% 0 0);
+  }
+}
+
+@keyframes tkg {
+  from {
+    transform: scaleY(0);
+  }
+}
+
+@keyframes tkx {
+  from {
+    transform: scaleX(0);
+  }
+}
+
+.tk .inr {
+  animation: tkr 0.34s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+.tk .inl {
+  animation: tkl 0.34s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+.tk .out {
+  opacity: 0;
+  transition: opacity 0.11s;
+}
+
+.tk.nv .wipe {
+  animation: tkw 0.7s 0.1s cubic-bezier(0.4, 0, 0.2, 1) backwards;
+}
+
+.tk.nv .up {
+  transform-origin: bottom;
+  animation: tkg 0.45s 0.12s ease-out backwards;
+}
+
+.tk.nv .dw {
+  transform-origin: top;
+  animation: tkg 0.45s 0.12s ease-out backwards;
+}
+
+.tk .pop {
+  animation: tku 0.28s ease-out;
+}
+
+.tk .run {
+  transform-origin: left;
+  animation: tkx 1s linear;
+}
+
+.tk summary {
+  cursor: pointer;
+  color: var(--mut);
+}
+
+.tk summary:hover {
+  color: var(--hi);
+}
+
+.tk pre {
+  margin: 8px 0 0;
+  background: var(--sel);
+  padding: 12px 14px;
+  border-radius: 3px;
+  overflow-x: auto;
+  font: 13px/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.tk .fill {
+  position: absolute;
+  inset: 0;
+  transform: scaleX(0);
+  transform-origin: left;
+  transition: transform 0.15s;
+}
+
+.tk .fill.on {
+  transform: scaleX(1);
+  transition: transform 1.2s linear;
+}
+
+.tk .fill-hold {
+  background: var(--hold);
+}
+
+.tk .fill-sel {
+  background: var(--sel);
+}
+
+.tk table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+.tk th {
+  font-weight: 400;
+  color: var(--mut);
+  text-align: left;
+}
+
+.tk th,
+.tk td {
+  padding: 11px 16px 11px 0;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+
+.tk .n {
+  text-align: right;
+}
+
+.tk tr.on td,
+.tk tr.on th {
+  background: var(--sel);
+}
+
+.tk .row:hover,
+.tk .row[aria-pressed='true'] {
+  background: var(--sel);
+}
+
+/* Color utility classes */
+.tk .c-ink { color: var(--ink); }
+.tk .c-hi { color: var(--hi); }
+.tk .c-mut { color: var(--mut); }
+.tk .c-up { color: var(--up); }
+.tk .c-dn { color: var(--dn); }
+
+.tk .fw-500 { font-weight: 500; }
+.tk .fw-600 { font-weight: 600; }
+.tk .fs-14 { font-size: 14px; }
+.tk .fs-17 { font-size: 17px; }
+.tk .slim { display: none; }
+.tk .sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+/* Markdown component styles */
+.md {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-size: 16px;
+  line-height: 1.55;
+  color: var(--ink);
+  font-family: 'Libre Franklin', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  font-variant-numeric: tabular-nums lining-nums;
+}
+
+.md > * {
+  margin: 0;
+}
+
+.md h3 {
+  font-size: 22px;
+  line-height: 1.25;
+  font-weight: 500;
+  color: var(--hi);
+}
+
+.md b,
+.md .b {
+  font-weight: 600;
+  color: var(--hi);
+}
+
+.md .i {
+  font-style: italic;
+}
+
+.md .c,
+.md pre {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.88em;
+}
+
+.md .c {
+  background: var(--sel);
+  padding: 1px 5px;
+  border-radius: 3px;
+}
+
+.md .l {
+  font-weight: 500;
+  color: var(--hi);
+  border-bottom: 1px dotted var(--ctl);
+}
+
+.md pre {
+  background: var(--sel);
+  padding: 12px 14px;
+  border-radius: 3px;
+  overflow-x: auto;
+  white-space: pre;
+}
+
+.md .q {
+  color: var(--hi);
+  font-size: 1.12em;
+  line-height: 1.45;
+  padding-left: 18px;
+  text-indent: -9px;
+}
+
+.md .li {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  gap: 4px;
+}
+
+.md .li > :first-child {
+  color: var(--mut);
+}
+
+.md .li-mark-hi {
+  color: var(--hi);
+}
+
+.md .li-mark-dn {
+  color: var(--dn);
+}
+
+.md .li-mark-mut {
+  color: var(--mut);
+}
+
+.md table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 0.94em;
+}
+
+.md td {
+  padding: 6px 12px 6px 0;
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+  white-space: normal;
+}
+
+.md .th td {
+  color: var(--mut);
+}
+
+.md .cur {
+  display: inline-block;
+  width: 2px;
+  height: 1em;
+  margin-left: 2px;
+  vertical-align: -0.12em;
+  background: var(--hi);
+}
