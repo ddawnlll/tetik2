@@ -286,3 +286,7 @@ Decided by the owner on 2026-12-23, before any outcome was read.
    ADR 0016, option B.
 4. **Crypto only.** Commodity, stock and index contracts are excluded in every
    quarter. ADR 0016 has the explicit list.
+5. **Previous-day extreme already reached.** A previous-day extreme is a target
+   only if price has not reached it since 00:00 UTC before the decision. Use
+   only 5m bars that closed by the decision. If it was reached, use the next
+   unswept pool, or give no signal. See ADR 0017, option B.
