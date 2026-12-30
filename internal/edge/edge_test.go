@@ -431,6 +431,62 @@ func TestSetupFixtures(t *testing.T) {
 	}
 }
 
+// TestPreviousDayTargetUsesOnlyClosedBars checks ADR 0017 option B through
+// Detect: a bar after the decision must not skip the target, and a 5m bar that
+// closed before it and touched the previous day's high exactly must skip it.
+func TestPreviousDayTargetUsesOnlyClosedBars(t *testing.T) {
+	start := ms(t, "2024-01-01T00:00:00Z")
+	bars := buildBars(setupRows(t, setupFVG), start, hourMS)
+	decision := bars[35].CloseMS
+	atDecision := func(m5 []Bar) (Signal, bool, map[string]int) {
+		all, counts := mustDetect(t, Input{Symbol: "XUSDT", M5: m5}, "1h")
+		for _, s := range all {
+			if s.Setup == setupFVG && s.DecisionMS == decision {
+				return s, true, counts
+			}
+		}
+		return Signal{}, false, counts
+	}
+	base := split(bars)
+	baseline, ok, baseCounts := atDecision(base)
+	if !ok {
+		t.Fatal("the baseline has no signal at the decision")
+	}
+	var ev evidence
+	if err := json.Unmarshal([]byte(baseline.EvidenceJSON), &ev); err != nil || ev.Target != "previous_day" {
+		t.Fatalf("baseline evidence %s: %v", baseline.EvidenceJSON, err)
+	}
+	future := slices.Clone(base)
+	future = append(future, Bar{OpenMS: decision, CloseMS: decision + m5MS, Open: e8(103), High: e8(110), Low: e8(103), Close: e8(103)})
+	got, ok, _ := atDecision(future)
+	if !ok || got.Target != baseline.Target || got.EvidenceJSON != baseline.EvidenceJSON {
+		t.Fatalf("a bar after the decision changed the signal: %+v", got)
+	}
+	touched := slices.Clone(base)
+	touched[24*12].High = e8(110) // hour 24 closes at 01:00; its first 5m bar is closed by then
+	if _, ok, counts := atDecision(touched); ok || counts[countNoTarget] <= baseCounts[countNoTarget] {
+		t.Fatalf("a touched previous-day high left a target: signal %v counts %v", ok, counts)
+	}
+}
+
+func TestPreviousDayTargetAtMidnightIsNotReached(t *testing.T) {
+	start := ms(t, "2023-12-31T12:00:00Z") // bar 35 closes at 2024-01-02T00:00:00Z
+	bars := buildBars(setupRows(t, setupFVG), start, hourMS)
+	decision := bars[35].CloseMS
+	all, _ := mustDetect(t, Input{Symbol: "XUSDT", M5: split(bars)}, "1h")
+	for _, s := range all {
+		if s.Setup != setupFVG || s.DecisionMS != decision {
+			continue
+		}
+		var ev evidence
+		if err := json.Unmarshal([]byte(s.EvidenceJSON), &ev); err != nil || ev.Target != "previous_day" {
+			t.Fatalf("a 00:00 decision skipped the previous-day target: %s (%v)", s.EvidenceJSON, err)
+		}
+		return
+	}
+	t.Fatal("no signal at the 00:00 decision")
+}
+
 // referenceATR is a second, direct Wilder ATR over whole bars.
 func referenceATR(bars []Bar) int64 {
 	var sum, atr int64
@@ -501,6 +557,69 @@ func TestGeometry(t *testing.T) {
 			}
 			if count == "" && (got.entry != e8(100) || got.stop != e8(c.stop) || got.target != e8(c.target) || got.reject != c.reject) {
 				t.Fatalf("got %+v", got)
+			}
+		})
+	}
+}
+
+func TestPreviousDayReached(t *testing.T) {
+	previous := Bar{High: e8(110), Low: e8(90)}
+	for _, tc := range []struct {
+		name      string
+		side      int
+		high, low float64
+		want      bool
+	}{
+		{"long not touched", long, 109.9, 95, false},
+		{"long touched exactly", long, 110, 95, true},
+		{"long above", long, 110.1, 95, true},
+		{"short not touched", short, 105, 90.1, false},
+		{"short touched exactly", short, 105, 90, true},
+		{"short below", short, 105, 89.9, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := previousDayReached(tc.side, previous, e8(tc.high), e8(tc.low)); got != tc.want {
+				t.Fatalf("got %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestPlanSkipsReachedPreviousDayTarget(t *testing.T) {
+	longBase := func() (found, geometryInput) {
+		f := found{setup: setupFVG, side: long, fvg: gap{twiceMid: 2 * e8(100)}, reference: e8(95)}
+		g := geometryInput{close: e8(101), atr: e8(2), atr15: e8(1), dayHigh: e8(110), pools: []pool{{price: -e8(115)}}}
+		return f, g
+	}
+	shortBase := func() (found, geometryInput) {
+		f := found{setup: setupFVG, side: short, fvg: gap{twiceMid: -2 * e8(100)}, reference: -e8(105)}
+		g := geometryInput{close: -e8(99), atr: e8(2), atr15: e8(1), dayHigh: -e8(90), pools: []pool{{price: e8(85)}}}
+		return f, g
+	}
+	for _, tc := range []struct {
+		name   string
+		base   func() (found, geometryInput)
+		change func(*geometryInput)
+		target float64
+		pool   bool
+		count  string
+	}{
+		{"long previous day not touched", longBase, func(g *geometryInput) { g.dayReached = false }, 110, false, ""},
+		{"long touched uses next pool", longBase, func(g *geometryInput) { g.dayReached = true }, 115, true, ""},
+		{"long touched no target left", longBase, func(g *geometryInput) { g.dayReached, g.pools = true, nil }, 0, false, countNoTarget},
+		{"short previous day not touched", shortBase, func(g *geometryInput) { g.dayReached = false }, 90, false, ""},
+		{"short touched uses next pool", shortBase, func(g *geometryInput) { g.dayReached = true }, 85, true, ""},
+		{"short touched no target left", shortBase, func(g *geometryInput) { g.dayReached, g.pools = true, nil }, 0, false, countNoTarget},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, g := tc.base()
+			tc.change(&g)
+			got, count := plan(f, g, testFees)
+			if count != tc.count {
+				t.Fatalf("count %q, want %q", count, tc.count)
+			}
+			if count == "" && (got.target != e8(tc.target) || (got.targetPool != nil) != tc.pool) {
+				t.Fatalf("got %+v, want target %v pool %v", got, tc.target, tc.pool)
 			}
 		})
 	}

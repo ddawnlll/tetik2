@@ -24,15 +24,16 @@ import (
 )
 
 func main() {
-	if len(os.Args) > 1 && os.Args[1] == "episodes" {
-		if err := episodes(os.Args[2:]); err != nil {
+	commands := map[string]func([]string) error{"episodes": episodes, "edge": edgeStages}
+	if len(os.Args) > 1 && commands[os.Args[1]] != nil {
+		if err := commands[os.Args[1]](os.Args[2:]); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
 		return
 	}
 	if len(os.Args) < 2 || os.Args[1] != "stage-b" {
-		fmt.Fprintln(os.Stderr, "usage: lab stage-b [--out DIR] [--trials PATH] [--commit SHA] [--command TEXT] [--workers N] [--determinism-check]\n       "+episodesUsage)
+		fmt.Fprintln(os.Stderr, "usage: lab stage-b [--out DIR] [--trials PATH] [--commit SHA] [--command TEXT] [--workers N] [--determinism-check]\n       "+episodesUsage+"\n       "+edgeUsage)
 		os.Exit(2)
 	}
 	fs := flag.NewFlagSet("stage-b", flag.ExitOnError)
@@ -81,7 +82,7 @@ func main() {
 	}
 }
 
-const episodesUsage = "lab episodes plan|counts|digest [--market PATH] [--db PATH] [--config DIR] [--plan PATH] [--commit SHA] [--out PATH]"
+const episodesUsage = "lab episodes plan|counts|digest|settle [--market PATH] [--db PATH] [--config DIR] [--plan PATH] [--commit SHA] [--out PATH] [--split discovery] [--compare PATH] [--review DIR]"
 
 func episodes(args []string) error {
 	if len(args) == 0 {
@@ -92,11 +93,18 @@ func episodes(args []string) error {
 	fs := flag.NewFlagSet("episodes "+args[0], flag.ContinueOnError)
 	db := fs.String("db", "var/lab/episodes.sqlite", "episode database")
 	switch args[0] {
-	case "plan":
+	case "plan", "settle":
 		market := fs.String("market", "var/dataset/market.sqlite", "market database, opened read-only")
 		dir := fs.String("config", "config", "directory with tetik.toml")
 		plan := fs.String("plan", "docs/lab/004-plan.md", "approved plan, recorded by its hash")
 		commit := fs.String("commit", "", "git commit (defaults to git rev-parse HEAD)")
+		var split, compare, out, review *string
+		if args[0] == "settle" {
+			split = fs.String("split", "", "only discovery is accepted")
+			compare = fs.String("compare", "", "second settled database whose digest must be equal")
+			out = fs.String("out", "docs/lab/004-stage-a.md", "report file")
+			review = fs.String("review", "var/lab/review", "directory for the charts")
+		}
 		if err := parseAll(fs, args[1:]); err != nil {
 			return err
 		}
@@ -108,17 +116,30 @@ func episodes(args []string) error {
 		if err != nil {
 			return err
 		}
-		if *commit == "" {
-			head, err := exec.Command("git", "rev-parse", "HEAD").Output()
-			if err != nil {
-				return fmt.Errorf("git commit: %w", err)
-			}
-			*commit = strings.TrimSpace(string(head))
+		if err := defaultCommit(commit); err != nil {
+			return err
 		}
-		return edge.Plan(ctx, edge.PlanConfig{
-			Market: *market, DB: *db, PlanSHA256: fmt.Sprintf("%x", sha256.Sum256(text)), Commit: *commit, Now: time.Now(),
-			Fees: edge.Fees{MakerBPS: int64(fees.MakerBPS), TakerBPS: int64(fees.TakerBPS)},
-		})
+		hash := fmt.Sprintf("%x", sha256.Sum256(text))
+		rates := edge.Fees{MakerBPS: int64(fees.MakerBPS), TakerBPS: int64(fees.TakerBPS)}
+		if args[0] == "plan" {
+			return edge.Plan(ctx, edge.PlanConfig{Market: *market, DB: *db, PlanSHA256: hash, Commit: *commit, Now: time.Now(), Fees: rates})
+		}
+		if *compare != "" {
+			if err := otherBuild(*db, *compare); err != nil {
+				return err
+			}
+		}
+		if settled, err := edge.SettledRun(ctx, *db); err == nil {
+			if settled != hash || *split != "discovery" {
+				return errors.New("this database is already settled, for another plan or split")
+			}
+			fmt.Println("already settled, checking the gates and writing the report again")
+			return stageA(ctx, *market, *db, *compare, *out, *review)
+		}
+		if err := edge.SettleAll(ctx, edge.SettleConfig{Market: *market, DB: *db, Split: *split, PlanSHA256: hash, Commit: *commit, Now: time.Now(), Fees: rates}); err != nil {
+			return err
+		}
+		return stageA(ctx, *market, *db, *compare, *out, *review)
 	case "counts":
 		out := fs.String("out", "docs/lab/004-counts.md", "report file")
 		if err := parseAll(fs, args[1:]); err != nil {
@@ -141,6 +162,106 @@ func episodes(args []string) error {
 		return nil
 	}
 	return errors.New("usage: " + episodesUsage)
+}
+
+// otherBuild refuses to compare a database with itself.
+func otherBuild(db, compare string) error {
+	first, err := os.Stat(db)
+	if err != nil {
+		return err
+	}
+	second, err := os.Stat(compare)
+	if err != nil {
+		return err
+	}
+	if os.SameFile(first, second) {
+		return errors.New("--compare needs a second database, not the same file")
+	}
+	return nil
+}
+
+// stageA checks the gates of a settled database and writes the report. A failed
+// gate is in the report and is also an error.
+func stageA(ctx context.Context, market, db, compare, out, review string) error {
+	gates := edge.StageAGates{SameDigest: "not checked"}
+	if compare != "" {
+		first, err := edge.Digest(ctx, db)
+		if err != nil {
+			return err
+		}
+		second, err := edge.Digest(ctx, compare)
+		if err != nil {
+			return err
+		}
+		gates.SameDigest = "yes"
+		if first != second {
+			gates.SameDigest = "NO"
+		}
+	}
+	var err error
+	if gates.TruncationChecked, gates.TruncationFailed, err = edge.VerifyTruncation(ctx, market, db, 200); err != nil {
+		return err
+	}
+	if gates.Charts, err = edge.WriteReview(ctx, market, db, review); err != nil {
+		return err
+	}
+	var report strings.Builder
+	if err := edge.WriteStageA(ctx, db, gates, &report); err != nil {
+		return err
+	}
+	if err := os.WriteFile(out, []byte(report.String()), 0o644); err != nil {
+		return err
+	}
+	if gates.SameDigest == "NO" || len(gates.TruncationFailed) > 0 {
+		return errors.New("a Stage A gate failed, see " + out)
+	}
+	if gates.SameDigest != "yes" || gates.TruncationChecked < 200 || gates.Charts < 40 {
+		fmt.Println("Stage A is not complete yet, see the gates in " + out)
+	}
+	return nil
+}
+
+func defaultCommit(commit *string) error {
+	if *commit != "" {
+		return nil
+	}
+	head, err := exec.Command("git", "rev-parse", "HEAD").Output()
+	if err != nil {
+		return fmt.Errorf("git commit: %w", err)
+	}
+	*commit = strings.TrimSpace(string(head))
+	return nil
+}
+
+const edgeUsage = "lab edge calibrate [--db PATH] [--out DIR] [--workers N] [--commit SHA]"
+
+// edgeStages runs the owner-gated stages of plan 004.
+func edgeStages(args []string) error {
+	if len(args) == 0 || args[0] != "calibrate" {
+		return errors.New("usage: " + edgeUsage)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	fs := flag.NewFlagSet("edge calibrate", flag.ContinueOnError)
+	db := fs.String("db", "var/lab/episodes.sqlite", "settled episode database")
+	out := fs.String("out", "docs/lab", "directory for the report, the result and the trial log")
+	workers := fs.Int("workers", 2, "parallel workers")
+	commit := fs.String("commit", "", "git commit (defaults to git rev-parse HEAD)")
+	if err := parseAll(fs, args[1:]); err != nil {
+		return err
+	}
+	if err := defaultCommit(commit); err != nil {
+		return err
+	}
+	result, err := lab.Calibrate(ctx, lab.CalibrateConfig{DB: *db, OutDir: *out, Commit: *commit, Command: "lab edge " + strings.Join(args, " "), Workers: *workers})
+	if err != nil {
+		return err
+	}
+	fmt.Printf("Stage B verdict: %s (%d of %d rotations, digest %s)\n", result.Verdict, result.FalseAlarms, result.Rotations, result.Digest)
+	if result.Verdict != "PASS" {
+		return errors.New("Stage B failed, so the experiment stops here")
+	}
+	return nil
 }
 
 func parseAll(fs *flag.FlagSet, args []string) error {
