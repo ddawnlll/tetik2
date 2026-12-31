@@ -1,4 +1,4 @@
-// Ayarlar (Settings) screen: accounts list, add-account instructions (never accepts API keys), system processes, max_size directive, and theme toggle.
+// Ayarlar (Settings) screen: accounts list, API key status with the setup window, system processes, max_size directive, and theme toggle.
 
 import type { JSX } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
@@ -14,12 +14,17 @@ import {
   setAndroidRealtimeService,
   type AndroidStateSnapshot,
 } from '../lib/platform';
+import { Bell, BellRing, CircleCheck, CircleDashed, KeyRound, LogOut, Moon, Plus, Sun, Trash2, Wallet, X } from 'lucide-preact';
+import { Icon } from '../components/Icon';
+import { BINANCE_DEMO, MODEL_PROVIDERS, type SetupController } from '../data/setup';
 
 interface SettingsScreenProps {
   mainClass: string;
   data: SettingsScreenData;
   theme: ThemeMode;
   onFlipTheme: () => void;
+  setup: SetupController;
+  onOpenSetup: () => void;
 }
 
 export function SettingsScreen({
@@ -27,6 +32,8 @@ export function SettingsScreen({
   data,
   theme,
   onFlipTheme,
+  setup,
+  onOpenSetup,
 }: SettingsScreenProps) {
   const { newAccount: nw, selectedAccount: va } = data;
   const android = isAndroidApp();
@@ -64,6 +71,7 @@ export function SettingsScreen({
               class="tk-btn"
               onClick={data.onStartAdd}
             >
+              <Icon as={Plus} />
               Hesap ekle
             </button>
           </div>
@@ -82,9 +90,7 @@ export function SettingsScreen({
               >
                 <span>
                   {q.type === 'paper' ? (
-                    <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="#85837a">
-                      <path d="M2 3h20v2.5H2zM10.75 3h2.5v18h-2.5zM2 3h2.5v7H2zM19.5 3H22v7h-2.5z" />
-                    </svg>
+                    <Icon as={Wallet} size={22} />
                   ) : (
                     <img src="/logos/binance.svg" alt="" width={22} height={22} />
                   )}
@@ -125,6 +131,7 @@ export function SettingsScreen({
                   </p>
                   <div class="tk-btn-group">
                     <button type="button" class="tk-btn-plain" onClick={nw.onCancel}>
+                      <Icon as={X} />
                       Vazgeç
                     </button>
                   </div>
@@ -185,8 +192,8 @@ export function SettingsScreen({
                     <div>
                       <div class="c-mut">API anahtarı</div>
                       <p style={{ margin: '4px 0 0' }}>
-                        Anahtarı buraya yazma. Tarayıcıya hiç girmez, yalnızca sunucuda durur.
-                        Sunucuda şu iki değişkeni tanımla:
+                        Demo anahtarını Bağlantılar bölümünden gir. Gerçek hesap anahtarı buradan
+                        kabul edilmez. Sunucudaki değişken adları:
                       </p>
                       <pre>{nw.envSnippet}</pre>
                       <p class="c-mut" style={{ margin: '8px 0 0' }}>
@@ -198,9 +205,11 @@ export function SettingsScreen({
 
                   <div class="tk-btn-group">
                     <button type="submit" class="tk-btn">
+                      <Icon as={Plus} />
                       Hesabı ekle
                     </button>
                     <button type="button" class="tk-btn-plain" onClick={nw.onCancel}>
+                      <Icon as={X} />
                       Vazgeç
                     </button>
                   </div>
@@ -329,6 +338,7 @@ export function SettingsScreen({
                 <HoldButton
                   className="tk-del-hold"
                   fillVariant="hold"
+                  icon={Trash2}
                   ariaLabel="Hesabı kaldır, basılı tut"
                   label="Hesabı kaldır, basılı tut"
                   onComplete={va.onDeleteComplete}
@@ -337,6 +347,38 @@ export function SettingsScreen({
             </div>
           )}
         </div>
+      </section>
+
+      <section>
+        <div class="tk-sec-head">
+          <h1 class="tk-sys-h1 tk-sys-h1-flat">Bağlantılar</h1>
+          <button type="button" class="tk-btn" onClick={onOpenSetup}>
+            <Icon as={KeyRound} />
+            Anahtarları ayarla
+          </button>
+        </div>
+        {setup.phase === 'ready' ? (
+          <dl class="tk-dl tk-setup-list">
+            {[...MODEL_PROVIDERS, BINANCE_DEMO].map((c) => {
+              const status = setup.items.find((i) => i.id === c.id);
+              return (
+                <div key={c.id} class="tk-dl-row-9">
+                  <dt>{c.name}</dt>
+                  <dd class={`tk-setup-state ${status?.configured ? 'c-up' : 'c-mut'}`}>
+                    <Icon as={status?.configured ? CircleCheck : CircleDashed} size={16} />
+                    {status?.configured
+                      ? `Kayıtlı${status.hint ? `, sonu ${status.hint}` : ''}`
+                      : 'Girilmedi'}
+                  </dd>
+                </div>
+              );
+            })}
+          </dl>
+        ) : (
+          <p class="c-mut" style={{ margin: '12px 0 0' }}>
+            {setup.phase === 'loading' ? 'Denetleniyor' : setup.reason}
+          </p>
+        )}
       </section>
 
       <h1 class="tk-sys-h1">{data.systemTitle}</h1>
@@ -387,10 +429,12 @@ export function SettingsScreen({
           </p>
           <div class="tk-btn-group">
             <button type="button" class="tk-btn" onClick={onFlipTheme}>
+              <Icon as={theme === 'light' ? Moon : Sun} />
               {theme === 'light' ? 'Koyu tema' : 'Açık tema'}
             </button>
             {data.canLogout && data.onLogout ? (
               <button type="button" class="tk-btn" onClick={data.onLogout}>
+                <Icon as={LogOut} />
                 Oturumu kapat
               </button>
             ) : null}
@@ -453,6 +497,7 @@ export function SettingsScreen({
                     requestAndroidNotificationPermission();
                   }}
                 >
+                  <Icon as={Bell} />
                   Bildirim izni ver
                 </button>
               ) : null}
@@ -463,6 +508,7 @@ export function SettingsScreen({
                   sendAndroidTestNotification();
                 }}
               >
+                <Icon as={BellRing} />
                 Test bildirimi
               </button>
             </div>

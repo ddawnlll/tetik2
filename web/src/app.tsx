@@ -32,8 +32,13 @@ import {
   saveAndroidSessionToken,
   syncNativeTheme,
 } from './lib/platform';
+import { CircleAlert, FlaskConical, TriangleAlert } from 'lucide-preact';
+import { Icon } from './components/Icon';
+import { SetupDialog } from './components/SetupDialog';
+import { useDemoSetup, useLiveSetup, type SetupController } from './data/setup';
 
 const TOKEN_STORAGE_KEY = 'tetik_kasa_token';
+const SETUP_SEEN_KEY = 'tetik_setup_seen';
 
 const DEMO_STATES: ReadonlySet<string> = new Set([
   'karda',
@@ -226,9 +231,24 @@ interface ShellProps {
   nav: NavigationController;
   onAddAccount: () => void;
   onManageAccounts: () => void;
+  setup: SetupController;
 }
 
-function Shell({ model, nav, onAddAccount, onManageAccounts }: ShellProps) {
+function Shell({ model, nav, onAddAccount, onManageAccounts, setup }: ShellProps) {
+  const [setupOpen, setSetupOpen] = useState(false);
+
+  // First run: open the setup window once per browser while no key is stored.
+  useEffect(() => {
+    if (model.isDemo || setup.phase !== 'ready' || setup.items.some((c) => c.configured)) return;
+    try {
+      if (window.localStorage.getItem(SETUP_SEEN_KEY)) return;
+      window.localStorage.setItem(SETUP_SEEN_KEY, '1');
+    } catch {
+      return;
+    }
+    setSetupOpen(true);
+  }, [setup.phase]);
+
   const mainClass = `pad ${nav.leaving ? 'out' : nav.navigated ? nav.dir : ''}`.trim();
   const rootClass = `tk${nav.theme === 'light' ? ' light' : ''}${nav.navigated ? ' nv' : ''}`;
 
@@ -260,7 +280,10 @@ function Shell({ model, nav, onAddAccount, onManageAccounts }: ShellProps) {
       <div class="tk-top-sticky">
         {model.isDemo ? (
           <div class="pad tk-banner" role="status">
-            <span>Örnek veri</span>
+            <span class="tk-setup-state">
+              <Icon as={FlaskConical} size={16} />
+              Örnek veri
+            </span>
           </div>
         ) : null}
 
@@ -283,6 +306,7 @@ function Shell({ model, nav, onAddAccount, onManageAccounts }: ShellProps) {
 
       {model.alert ? (
         <div class="pad tk-alert" role="alert">
+          <Icon as={TriangleAlert} size={20} />
           <strong class="fw-600">{model.alert.title}</strong>
           <span>{model.alert.detail}</span>
         </div>
@@ -297,6 +321,7 @@ function Shell({ model, nav, onAddAccount, onManageAccounts }: ShellProps) {
 
       {model.statusStrip ? (
         <div class="pad tk-status-strip" role="status">
+          <Icon as={CircleAlert} size={16} />
           {model.statusStrip}
         </div>
       ) : null}
@@ -310,6 +335,8 @@ function Shell({ model, nav, onAddAccount, onManageAccounts }: ShellProps) {
         onWebSearch={model.onWebSearch}
       />
 
+      <SetupDialog open={setupOpen} setup={setup} onClose={() => setSetupOpen(false)} />
+
       {nav.screen === 'bugun' ? <TodayScreen mainClass={mainClass} data={model.today} /> : null}
       {nav.screen === 'radar' ? <RadarScreen mainClass={mainClass} data={model.radar} /> : null}
       {nav.screen === 'coin' ? <CoinScreen mainClass={mainClass} data={model.coin} /> : null}
@@ -322,6 +349,8 @@ function Shell({ model, nav, onAddAccount, onManageAccounts }: ShellProps) {
           data={model.settings}
           theme={nav.theme}
           onFlipTheme={nav.flipTheme}
+          setup={setup}
+          onOpenSetup={() => setSetupOpen(true)}
         />
       ) : null}
     </div>
@@ -338,6 +367,7 @@ function DemoApp() {
     onNavigate: (s, extra) => nav.navigate(s, extra, true),
     onCloseMenu: () => nav.setMenuOpen(false),
   });
+  const setup = useDemoSetup();
   triggerRef.current = demo.triggerDeskReplayIfFirst;
 
   return (
@@ -346,6 +376,7 @@ function DemoApp() {
       nav={nav}
       onAddAccount={demo.openAddAccount}
       onManageAccounts={demo.openManageAccounts}
+      setup={setup}
     />
   );
 }
@@ -360,6 +391,7 @@ function LiveSession({
   onLogout: () => void;
 }) {
   const nav = useNavigation('BTC');
+  const setup = useLiveSetup(token, onUnauthorized);
   const model = useLiveSource({
     token,
     coinSym: nav.coinSym,
@@ -372,6 +404,7 @@ function LiveSession({
     <Shell
       model={model}
       nav={nav}
+      setup={setup}
       onAddAccount={() => {
         nav.setMenuOpen(false);
         model.settings.onStartAdd();

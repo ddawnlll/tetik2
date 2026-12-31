@@ -4,6 +4,8 @@ import type { JSX } from 'preact';
 import { CoinIcon } from '../components/CoinIcon';
 import { MarkdownView } from '../components/MarkdownView';
 import type { SourcesScreenData } from '../data/types';
+import { ArrowRight, Bell, BellOff, BellRing, Globe, Search } from 'lucide-preact';
+import { Icon } from '../components/Icon';
 
 interface SourcesScreenProps {
   mainClass: string;
@@ -14,20 +16,7 @@ function PostIcon({ icon, size = 18 }: { icon: 'x' | 'tg' | 'web' | 'none'; size
   if (icon === 'x') return <img src="/logos/x.svg" alt="" width={size} height={size} />;
   if (icon === 'tg') return <img src="/logos/telegram.svg" alt="" width={size} height={size} />;
   if (icon === 'none') return null;
-  return (
-    <svg
-      aria-hidden="true"
-      width={size}
-      height={size}
-      viewBox="0 0 18 18"
-      fill="none"
-      stroke="#85837a"
-      stroke-width="1.5"
-    >
-      <circle cx="9" cy="9" r="7.5" />
-      <path d="M1.5 9h15M9 1.5c5 4.5 5 10.5 0 15c-5-4.5-5-10.5 0-15" />
-    </svg>
-  );
+  return <Icon as={Globe} size={size} />;
 }
 
 const POST_TABS: readonly string[] = ['Son gönderiler', 'Takip ettiklerin', 'İzlediklerin'];
@@ -59,6 +48,7 @@ export function SourcesScreen({ mainClass, data }: SourcesScreenProps) {
               />
             </div>
             <button type="submit" class="tk-btn" disabled={!data.webSearchAvailable}>
+              <Icon as={Search} />
               Bak
             </button>
           </form>
@@ -91,6 +81,7 @@ export function SourcesScreen({ mainClass, data }: SourcesScreenProps) {
                 class="tk-btn tk-self-start"
                 onClick={data.webResult.onToggleFollow}
               >
+                <Icon as={data.webResult.followed ? BellRing : Bell} />
                 {data.webResult.followed ? 'Takipte' : 'Bu konuyu takibe al'}
               </button>
             ) : null}
@@ -170,6 +161,7 @@ export function SourcesScreen({ mainClass, data }: SourcesScreenProps) {
                   disabled={!data.selectedPost.canFollow}
                   onClick={data.selectedPost.onToggleFollow}
                 >
+                  <Icon as={data.selectedPost.followed ? BellRing : Bell} />
                   {data.selectedPost.followed ? 'Takipte' : 'Takibe al'}
                 </button>
                 <button
@@ -177,6 +169,7 @@ export function SourcesScreen({ mainClass, data }: SourcesScreenProps) {
                   class="tk-btn"
                   onClick={data.selectedPost.onOpenCoin}
                 >
+                  <Icon as={ArrowRight} />
                   {data.selectedPost.sym} aç
                 </button>
               </div>
@@ -202,6 +195,7 @@ export function SourcesScreen({ mainClass, data }: SourcesScreenProps) {
               <div key={t.text} class="pop tk-topic-row">
                 <span>{t.text}</span>
                 <button type="button" class="tk-link-btn" onClick={t.onRemove}>
+                  <Icon as={BellOff} size={16} />
                   Bırak
                 </button>
               </div>

@@ -3,12 +3,15 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { JSX } from 'preact';
 import { triggerHapticConfirm } from '../lib/platform';
+import { type LucideIcon } from 'lucide-preact';
+import { Icon } from './Icon';
 
 const HOLD_DURATION_MS = 1200;
 
 interface HoldButtonProps {
   className: string;
   fillVariant?: 'hold' | 'sel';
+  icon?: LucideIcon;
   ariaLabel: string;
   title?: string;
   disabled?: boolean;
@@ -22,6 +25,7 @@ interface HoldButtonProps {
 export function HoldButton({
   className,
   fillVariant = 'hold',
+  icon,
   ariaLabel,
   title,
   disabled = false,
@@ -87,6 +91,11 @@ export function HoldButton({
       onBlur={cancelHold}
     >
       <span class={fillCls} aria-hidden="true" />
+      {icon ? (
+        <span class="tk-btn-rel">
+          <Icon as={icon} />
+        </span>
+      ) : null}
       {shortLabel ? (
         <>
           <span class="wide tk-btn-rel">{holding ? holdingLabel : label}</span>

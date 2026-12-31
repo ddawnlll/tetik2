@@ -2,6 +2,8 @@
 
 import { CoinIcon } from '../components/CoinIcon';
 import type { RadarScreenData } from '../data/types';
+import { ArrowRight, Radar, Star, StarOff } from 'lucide-preact';
+import { Icon } from '../components/Icon';
 
 interface RadarScreenProps {
   mainClass: string;
@@ -22,6 +24,7 @@ export function RadarScreen({ mainClass, data }: RadarScreenProps) {
             aria-current={data.tab === 'candidates' ? 'true' : undefined}
             onClick={() => data.onTabChange('candidates')}
           >
+            <Icon as={Radar} size={16} />
             Adaylar
           </button>
           <button
@@ -31,6 +34,7 @@ export function RadarScreen({ mainClass, data }: RadarScreenProps) {
             aria-current={data.tab === 'watchlist' ? 'true' : undefined}
             onClick={() => data.onTabChange('watchlist')}
           >
+            <Icon as={Star} size={16} />
             İzlediklerin
           </button>
         </div>
@@ -128,6 +132,7 @@ export function RadarScreen({ mainClass, data }: RadarScreenProps) {
                           class="tk-link-btn-sm"
                           onClick={c.onRemove}
                         >
+                          <Icon as={StarOff} size={16} />
                           Bırak
                         </button>
                       </td>
@@ -209,6 +214,7 @@ export function RadarScreen({ mainClass, data }: RadarScreenProps) {
 
             <div class="tk-btn-group">
               <button type="button" class="tk-btn" onClick={sel.onOpen}>
+                <Icon as={ArrowRight} />
                 Coini aç
               </button>
               <button
@@ -217,6 +223,7 @@ export function RadarScreen({ mainClass, data }: RadarScreenProps) {
                 aria-pressed={sel.watched}
                 onClick={sel.onToggleWatch}
               >
+                <Icon as={Star} />
                 {sel.watched ? 'İzleniyor' : 'İzle'}
               </button>
             </div>
@@ -229,9 +236,11 @@ export function RadarScreen({ mainClass, data }: RadarScreenProps) {
             </p>
             <div class="tk-btn-group">
               <button type="button" class="tk-btn" disabled>
+                <Icon as={ArrowRight} />
                 Coini aç
               </button>
               <button type="button" class="tk-btn" disabled>
+                <Icon as={Star} />
                 İzle
               </button>
             </div>

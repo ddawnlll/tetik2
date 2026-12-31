@@ -43,6 +43,8 @@ class ServerConfigTest {
         assertTrue(ServerConfig.isAllowedApiPath("/api/shadow"))
         assertTrue(ServerConfig.isAllowedApiPath("/api/notifications?since=e=1&limit=20"))
         assertTrue(ServerConfig.isAllowedApiPath("/api/desk/42"))
+        assertTrue(ServerConfig.isAllowedApiPath("/api/setup"))
+        assertTrue(ServerConfig.isAllowedApiPath("/api/setup/binance-demo"))
         assertTrue(ServerConfig.isAllowedApiPath("/api/devices/android-123"))
         assertFalse(ServerConfig.isAllowedApiPath("https://evil.example/api/shadow"))
         assertFalse(ServerConfig.isAllowedApiPath("/api/../secret"))
