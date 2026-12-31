@@ -25,7 +25,7 @@ func setupConsole(t *testing.T) (http.Handler, string) {
 		t.Fatal(err)
 	}
 	clock := func() time.Time { return time.UnixMilli(1_700_000_000_000) }
-	return consoleWithSetup(newConsoleAuth("tok", "", "", clock), "missing.json", clock, nil, nil, store), dir
+	return consoleWithSetup(newConsoleAuth("tok", "", "", clock), "missing.json", clock, nil, nil, store, nil), dir
 }
 
 func callSetup(h http.Handler, method, path, token, body string) *httptest.ResponseRecorder {

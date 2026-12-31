@@ -42,7 +42,7 @@ price_per_mtok = { input = 0.07, output = 0.35, cache_read = 0.002, peak_multipl
 [roles]
 trader      = { model = "deepseek-v4.1-flash", effort = "high", max_tokens = 12288, sticky_session = true }
 trader_muse = { model = "muse-ember-1.1", effort = "max", max_tokens = 16384, sticky_session = true }
-structure  = { model = "deepseek-v4.1-flash" }
+structure  = { model = "deepseek-v4.1-flash", effort = "low" }   # `tetik desk` uses this entry for every analyst
 setup      = { model = "deepseek-v4.1-flash" }
 flow       = { model = "deepseek-v4.1-flash" }
 source     = { model = "deepseek-v4.1-flash" }

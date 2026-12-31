@@ -107,6 +107,10 @@ One path opens a demo position: `runtime.demoEntry` calls `execution.Executor`, 
 
 Interface icons come from `lucide-preact` (ISC, exact version), bundled into `web/dist`; coin and brand logos stay local SVG files.
 
+### Radar, desk and news panels
+
+`tetik desk --dir DIR` runs the advisory desk on 4h closes and `tetik news-sync --db FILE --every 10m` archives public RSS headlines. The console shows them with `/api/board`, `/api/desk/{id}` and `/api/posts`. `--radar-report FILE` adds `/api/radar` from the report of `radar live`, and `--market-data` adds `/api/candles`, a cached proxy for public 5m candles. None of these has order authority. See [ADR 0022](adr/0022-advisory-desk-and-news.md) and the units in `deploy/systemd/`.
+
 ## Android Client (`android/`, `docs/android.md`)
 
 A native Kotlin Android app wraps `web/dist` via `WebViewAssetLoader` under the same strict CSP, adds HTTPS-enforced remote server configuration, encrypts the ephemeral session token with Android Keystore (`AES/GCM/NoPadding`), and polls `GET /api/notifications` via `WorkManager` (15 min) plus an opt-in foreground service (30 s) with zero Firebase requirement. `PushProvider.kt` keeps optional cloud push pluggable. See [docs/android.md](android.md).

@@ -131,10 +131,10 @@ func consoleWithLedger(token, path string, clock func() time.Time, db, reader *l
 }
 
 func consoleWithAuth(auth *consoleAuth, path string, clock func() time.Time, db, reader *ledger.DB) http.Handler {
-	return consoleWithSetup(auth, path, clock, db, reader, nil)
+	return consoleWithSetup(auth, path, clock, db, reader, nil, nil)
 }
 
-func consoleWithSetup(auth *consoleAuth, path string, clock func() time.Time, db, reader *ledger.DB, secrets *credentialStore) http.Handler {
+func consoleWithSetup(auth *consoleAuth, path string, clock func() time.Time, db, reader *ledger.DB, secrets *credentialStore, market *marketPanels) http.Handler {
 	ui := webUIHandler()
 	devices := newPushRegistry()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -200,6 +200,9 @@ func consoleWithSetup(auth *consoleAuth, path string, clock func() time.Time, db
 		}
 		if secrets != nil && (r.URL.Path == "/api/setup" || strings.HasPrefix(r.URL.Path, "/api/setup/")) {
 			secrets.serve(w, r)
+			return
+		}
+		if market != nil && market.serve(w, r) {
 			return
 		}
 		if db != nil && (r.URL.Path == "/api/halt" || r.URL.Path == "/api/resume") {
@@ -282,6 +285,8 @@ func serve(ctx context.Context, args []string, out io.Writer) error {
 	path := flags.String("state", os.Getenv("TETIK_SHADOW_STATE"), "shadow status JSON")
 	controls := flags.String("paper-controls", "", "existing isolated Go paper-tools directory for owner halt/resume")
 	readPath := flags.String("db", "", "existing Rust or Go ledger for read-only panels")
+	radarReport := flags.String("radar-report", "", "report file of `radar live` for the read-only radar panel")
+	marketData := flags.Bool("market-data", false, "let the console fetch public candles for charts")
 	secretsDir := flags.String("secrets-dir", "", "private directory where the setup window stores API keys")
 	if err := flags.Parse(args); err != nil {
 		return help(err)
@@ -311,6 +316,14 @@ func serve(ctx context.Context, args []string, out io.Writer) error {
 			return err
 		}
 	}
+	var market *marketPanels
+	if *radarReport != "" || *marketData {
+		base := ""
+		if *marketData {
+			base = "https://fapi.binance.com"
+		}
+		market = newMarketPanels(*radarReport, base, time.Now)
+	}
 	var db *ledger.DB
 	if *controls != "" {
 		db, *path, err = openPaperControls(ctx, *controls)
@@ -334,7 +347,7 @@ func serve(ctx context.Context, args []string, out io.Writer) error {
 	}
 	defer listener.Close()
 	auth := newConsoleAuth(token, user, password, time.Now)
-	srv := &http.Server{Handler: consoleWithSetup(auth, *path, time.Now, db, reader, secrets), ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 5 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10}
+	srv := &http.Server{Handler: consoleWithSetup(auth, *path, time.Now, db, reader, secrets, market), ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 5 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10}
 	stop := context.AfterFunc(ctx, func() {
 		shutdown, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()

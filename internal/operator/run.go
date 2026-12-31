@@ -265,6 +265,8 @@ func Run(ctx context.Context, command string, args []string, out io.Writer) erro
 			return err
 		}
 		return json.NewEncoder(out).Encode(rows)
+	case "news-sync":
+		return runNews(ctx, args, out)
 	case "sources-sync", "x-inbox":
 		return runSources(ctx, command, args, out)
 	default:

@@ -24,6 +24,7 @@ func TestKasaReferenceLedgerPanels(t *testing.T) {
 		INSERT INTO board(id,desk_id,ts_ms,author,type,body_json) VALUES(1,42,700,'fixture','Decision','{"ok":true}');
 		INSERT INTO verdicts(id,desk_id,role,p_win) VALUES(1,42,'analyst',0.5);
 		INSERT INTO source_cards(source,calls) VALUES('fixture-source',4);
+		INSERT INTO ext_posts(source,msg_id,version,posted_ms,text,deleted) VALUES('rss:a','1',1,10,'old',0),('rss:a','1',2,10,'new',0),('rss:a','2',1,20,'gone',0),('rss:a','2',2,20,'gone',1);
 		INSERT INTO lessons VALUES(1,'hypothesis text',NULL,'hypothesis',0,0);
 		INSERT INTO daily_balances(day,close_micro_usd) VALUES('2026-01-01',19000000);`)
 	if err != nil {
@@ -54,6 +55,7 @@ func TestKasaReferenceLedgerPanels(t *testing.T) {
 		{"GET", "/api/desk/42", true, 200, `"role":"analyst"`},
 		{"GET", "/api/desk/43", true, 404, ""},
 		{"GET", "/api/sources", true, 200, `"source":"fixture-source"`},
+		{"GET", "/api/posts", true, 200, `[{"at":10,"id":"1","source":"rss:a","text":"new"}]`},
 		{"GET", "/api/learn", true, 200, `"arms":[],"experiments":[],"lessons":[`},
 		{"GET", "/api/state", true, 200, `"balance_micro_usdt":19000000`},
 		{"GET", "/api/state", true, 200, `"halted":true`},

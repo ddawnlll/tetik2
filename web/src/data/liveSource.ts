@@ -28,7 +28,9 @@ import type {
   SourceCardItem,
 } from './types';
 import {
+  decimalPnlTone,
   formatAgeTR,
+  formatAltPrice,
   formatBytesTR,
   formatDateTimeTR,
   formatDayNumberTR,
@@ -36,12 +38,27 @@ import {
   formatLots,
   formatLotsApi,
   formatMicroUsdt,
+  formatPercent,
   formatSignedDecimal,
   formatTickLevel,
   formatTicks,
   formatTimeTR,
   utcDayIndex,
 } from '../lib/format';
+import {
+  baseSymbol,
+  headlineCoin,
+  percentPpm,
+  RADAR_STALE_MS,
+  radarKind,
+  radarPhase,
+  radarState,
+  sourceName,
+  summarizeCandles,
+  type ApiCandles,
+  type ApiPostRow,
+  type ApiRadarView,
+} from './market';
 import type { ScreenId } from '../lib/router';
 
 export const STALE_THRESHOLD_MS = 90_000;
@@ -58,6 +75,10 @@ export interface LiveSnapshot {
   selectedDeskId: number | null;
   sources: ApiSourceCardRow[] | null;
   learn: ApiLearnView | null;
+  /** null: the endpoint is off or failed. */
+  radar?: ApiRadarView | null;
+  posts?: ApiPostRow[] | null;
+  candles?: Record<string, ApiCandles | null>;
   ledgerAvailable: boolean;
   controlsAvailable: boolean;
   lastSuccessAtMs: number | null;
@@ -70,6 +91,8 @@ export interface LiveUiState {
   radarTab: 'candidates' | 'watchlist';
   selectedEpisodeId: number | null;
   selectedDeskRole: string;
+  selectedRadarSym?: string;
+  selectedPostKey?: string;
   addingAccount: boolean;
   haltMessage: string | null;
   maxSizeLots: number | null;
@@ -82,6 +105,8 @@ export interface LiveActions {
   onSelectEpisode: (id: number) => void;
   onSelectDesk: (id: number) => void;
   onSelectDeskRole: (role: string) => void;
+  onSelectRadar?: (sym: string) => void;
+  onSelectPost?: (key: string) => void;
   onStartAddAccount: () => void;
   onCancelAddAccount: () => void;
   onTriggerHaltOrResume: () => void;
@@ -203,6 +228,7 @@ function roleDisplayName(role: string | null): string {
     news: 'Haber',
     skeptic: 'Şüpheci',
     analyst: 'Analist',
+    desk: 'Masa',
   };
   return map[role.toLowerCase()] ?? role;
 }
@@ -660,7 +686,7 @@ export function buildLiveModel(
       details.push('Henüz ölçülmedi');
     }
     return {
-      name: s.source,
+      name: sourceName(s.source),
       icon: sourceIconFor(s.source),
       mode: sourceModeLabel(s.mode),
       detail: details.join(', '),
@@ -691,10 +717,63 @@ export function buildLiveModel(
   const ledgerMissingReason =
     'Bu bölüm için console --db veya --paper-controls ile başlatılmalı.';
 
-  // Coin screen (live only observes BTCUSDT)
+  // Coin screen: public candles for any coin, position data for BTCUSDT only
   const isBtc = ui.coinSym === 'BTC';
+  const coinMarket = summarizeCandles(snap.candles?.[ui.coinSym]);
   const coinPriceText =
-    isBtc && markTicks !== null ? formatTicks(markTicks, 1) : 'Ölçülmedi';
+    isBtc && markTicks !== null ? formatTicks(markTicks, 1) : (coinMarket?.priceText ?? 'Ölçülmedi');
+  const percentText = (v: number) => formatPercent(v);
+
+  // --- Radar from /api/radar ---
+  const radarView = snap.radar?.available ? snap.radar : null;
+  const radarRows = radarView?.candidates ?? [];
+  const radarAge =
+    radarView?.at_ms !== undefined ? Math.max(0, nowMs - radarView.at_ms) : null;
+  const radarStale = radarAge !== null && radarAge > RADAR_STALE_MS;
+  const radarPick =
+    radarRows.find((r) => baseSymbol(r.candidate.symbol) === ui.selectedRadarSym) ?? radarRows[0];
+  const radarCoin = (sym: string) => radarRows.find((r) => baseSymbol(r.candidate.symbol) === sym);
+  const radarReady = radarRows.filter((r) => r.candidate.state === 'ready').length;
+  const radarUnavailable = radarView
+    ? radarRows.length === 0
+      ? 'Son taramada eşiği geçen aday çıkmadı.'
+      : undefined
+    : snap.radar
+      ? 'İlk tarama henüz bitmedi.'
+      : 'Radar bu sunucuda kapalı: console --radar-report ile başlatılmadı.';
+  const radarFunding = radarCoin(ui.coinSym)?.candidate.snapshot.funding_ppb;
+  const pickMarket = radarPick
+    ? summarizeCandles(snap.candles?.[baseSymbol(radarPick.candidate.symbol)])
+    : null;
+
+  // --- News from /api/posts. Untrusted text: shown as plain text only. ---
+  const newsPosts = (snap.posts ?? []).map((p, i) => {
+    const [title = '', ...rest] = (p.text ?? '').split('\n');
+    const key = `${p.source}/${p.id}`;
+    const sym = headlineCoin(title);
+    return {
+      key,
+      body: rest.join(' '),
+      item: {
+        id: i,
+        who: sourceName(p.source),
+        at: p.at !== null ? formatDateTimeTR(p.at) : '',
+        text: title,
+        sourceIcon: 'web' as const,
+        sym,
+        summary: '',
+        tag: '',
+        selected: false,
+        onPick: () => actions.onSelectPost?.(key),
+        onOpenInSources: () => {
+          actions.onSelectPost?.(key);
+          actions.onNavigate('kaynak');
+        },
+      },
+    };
+  });
+  const pickedPost = newsPosts.find((p) => p.key === ui.selectedPostKey) ?? newsPosts[0];
+  if (pickedPost) pickedPost.item.selected = true;
 
   return {
     isDemo: false,
@@ -730,6 +809,17 @@ export function buildLiveModel(
         watched: false,
         onOpen: () => actions.onNavigate('coin', { coin: 'BTC' }),
       },
+      ...radarRows
+        .filter((r) => baseSymbol(r.candidate.symbol) !== 'BTC')
+        .map(({ candidate: c }) => ({
+          sym: baseSymbol(c.symbol),
+          name: 'Radar adayı',
+          priceText: formatAltPrice(c.snapshot.close / 1e8),
+          change24hText: percentPpm(c.snapshot.ret_24h_ppm),
+          change24hTone: decimalPnlTone(c.snapshot.ret_24h_ppm),
+          watched: false,
+          onOpen: () => actions.onNavigate('coin', { coin: baseSymbol(c.symbol) }),
+        })),
     ],
     canWebSearchFromModal: false,
     webSearchModalReason: 'İnternette arama henüz bağlı değil.',
@@ -749,8 +839,7 @@ export function buildLiveModel(
       orders: liveOrders,
       chart: {
         available: false,
-        unavailableReason:
-          'Gün içi bakiye eğrisi, mum grafiği ve saatlik bakış çizelgesi için sunucu uç noktası henüz bağlı değil.',
+        unavailableReason: 'Gün içi bakiye eğrisi henüz kaydedilmiyor.',
         nowPct: 0,
         eqTopPct: 50,
         eqPath: 'M0 0',
@@ -787,50 +876,100 @@ export function buildLiveModel(
         stopTicks,
         targetTicks,
       },
+      market: summarizeCandles(snap.candles?.BTC),
       reasoning,
     },
     radar: {
       tab: ui.radarTab,
       onTabChange: actions.onSelectRadarTab,
-      title: ui.radarTab === 'watchlist' ? 'İzleme listesi kapalı' : 'Radar henüz bağlı değil',
+      title:
+        ui.radarTab === 'watchlist'
+          ? 'İzleme listesi kapalı'
+          : radarView
+            ? `${radarReady} aday hazır, ${radarRows.length - radarReady} aday izleniyor`
+            : 'Radar sonucu yok',
       subtitle:
         ui.radarTab === 'watchlist'
           ? 'İzleme listesi henüz sunucuda bağlı değil.'
-          : 'Radar tarama sonuçları henüz konsol API’sine bağlı değil.',
-      candidates: [],
+          : radarView && radarAge !== null
+            ? `${radarView.scanned ?? 0} sözleşme tarandı, son tarama ${formatAgeTR(radarAge)} önce.${radarStale ? ' Sonuç eski, tarayıcı durmuş olabilir.' : ''} Radar emir göndermez.`
+            : (radarUnavailable ?? ''),
+      candidates: radarRows.map(({ candidate: c }) => {
+        const sym = baseSymbol(c.symbol);
+        const open = () => actions.onNavigate('coin', { coin: sym });
+        return {
+          sym,
+          side: sideLabel(c.side),
+          kind: radarKind(c.kind),
+          phase: radarPhase(c.phase),
+          r1Text: percentPpm(c.snapshot.ret_1h_ppm),
+          r4Text: percentPpm(c.snapshot.ret_4h_ppm),
+          total: c.total,
+          stateLabel: radarState(c.state),
+          ready: c.state === 'ready' && !radarStale,
+          selected: c === radarPick?.candidate,
+          watched: false,
+          onSelect: () => actions.onSelectRadar?.(sym),
+          onOpen: open,
+          onToggleWatch: () => {},
+        };
+      }),
       watchlist: [],
-      selected: null,
-      unavailableReason: 'Radar tarama sonuçları henüz konsol API’sine bağlı değil.',
+      selected: radarPick
+        ? {
+            sym: baseSymbol(radarPick.candidate.symbol),
+            side: sideLabel(radarPick.candidate.side),
+            kind: radarKind(radarPick.candidate.kind),
+            wickPath: pickMarket?.paths.wick ?? 'M0 0',
+            bodyUpPath: pickMarket?.paths.up ?? 'M0 0',
+            bodyDnPath: pickMarket?.paths.dn ?? 'M0 0',
+            why: `${radarPhase(radarPick.candidate.phase)} evre. 24 saatte ${percentPpm(radarPick.candidate.snapshot.ret_24h_ppm)}, 1 saatte ${percentPpm(radarPick.candidate.snapshot.ret_1h_ppm)}.`,
+            axes: [
+              { name: 'Hareket', value: radarPick.candidate.axes.probability, danger: false },
+              { name: 'Yön', value: radarPick.candidate.axes.direction, danger: false },
+              { name: 'Giriş', value: radarPick.candidate.axes.entry, danger: false },
+              { name: 'Yapılabilirlik', value: radarPick.candidate.axes.executability, danger: false },
+              { name: 'Tuzak riski', value: radarPick.candidate.axes.trap, danger: true },
+            ],
+            flip: radarPick.plan
+              ? `Stop ${formatAltPrice(radarPick.plan.stop_e8 / 1e8)} seviyesine dokunursa fikir geçersiz. Giriş ${formatAltPrice(radarPick.plan.entry_e8 / 1e8)}, hedef ${formatAltPrice(radarPick.plan.target_e8 / 1e8)}.`
+              : 'Bu aday için plan çıkmadı.',
+            watched: false,
+            canWatch: false,
+            onToggleWatch: () => {},
+            onOpen: () => actions.onNavigate('coin', { coin: baseSymbol(radarPick.candidate.symbol) }),
+          }
+        : null,
+      unavailableReason: radarUnavailable,
       watchlistUnavailableReason: 'İzleme listesi henüz sunucuda bağlı değil.',
     },
     coin: {
       sym: ui.coinSym,
       name: isBtc ? 'Bitcoin' : ui.coinSym,
       priceText: coinPriceText,
-      change24hText: 'Ölçülmedi',
-      change24hTone: 'mut',
+      change24hText: coinMarket ? percentText(coinMarket.r24) : 'Ölçülmedi',
+      change24hTone: coinMarket ? decimalPnlTone(coinMarket.r24) : 'mut',
       canWatch: false,
       watched: false,
       watchDisabledReason: 'İzleme listesi henüz bağlı değil.',
       onToggleWatch: () => {},
-      chartAvailable: false,
-      chartUnavailableReason: isBtc
-        ? 'Coin mum grafiği ve piyasa istatistikleri henüz bağlı değil.'
-        : 'Yalnızca BTCUSDT gözlemleniyor; diğer coinler için veri henüz bağlı değil.',
-      wickPath: 'M0 0',
-      bodyUpPath: 'M0 0',
-      bodyDnPath: 'M0 0',
-      r1Text: 'Ölçülmedi',
-      r4Text: 'Ölçülmedi',
-      volText: 'Ölçülmedi',
-      fundText: 'Ölçülmedi',
+      chartAvailable: coinMarket !== null,
+      chartUnavailableReason: `${ui.coinSym}USDT için mum verisi alınamadı.`,
+      wickPath: coinMarket?.paths.wick ?? 'M0 0',
+      bodyUpPath: coinMarket?.paths.up ?? 'M0 0',
+      bodyDnPath: coinMarket?.paths.dn ?? 'M0 0',
+      r1Text: coinMarket ? percentText(coinMarket.r1) : 'Ölçülmedi',
+      r4Text: coinMarket ? percentText(coinMarket.r4) : 'Ölçülmedi',
+      volText: coinMarket?.volumeText ?? 'Ölçülmedi',
+      fundText:
+        radarFunding !== undefined ? formatPercent(radarFunding / 1e7, 3) : 'Ölçülmedi',
       analysisAvailable: false,
       analysisUnavailableReason: 'Coin başına ajan analizi henüz bağlı değil.',
       analysisNote: 'Bağlı değil',
       analysisButtonLabel: 'Analiz et',
       analysisMessages: [],
       onAnalyse: () => {},
-      posts: [],
+      posts: newsPosts.filter((p) => p.item.sym === ui.coinSym).slice(0, 5).map((p) => p.item),
       ticket: {
         where: `${accName}, ${accKind.toLowerCase()}`,
         disabled: true,
@@ -858,12 +997,28 @@ export function buildLiveModel(
       onWebQueryChange: () => {},
       onWebSearchSubmit: () => {},
       webResult: null,
-      postsAvailable: false,
-      postsUnavailableReason: 'Dış gönderi akışı henüz konsol API’sine bağlı değil.',
+      postsAvailable: newsPosts.length > 0,
+      postsUnavailableReason: newsPosts.length > 0 ? undefined : 'Henüz arşivlenmiş gönderi yok.',
       postTab: 0,
       onPostTabChange: () => {},
-      posts: [],
-      selectedPost: null,
+      posts: newsPosts.map((p) => p.item),
+      selectedPost: pickedPost
+        ? {
+            read: pickedPost.body || pickedPost.item.text,
+            rows: [
+              { label: 'Kaynak', value: pickedPost.item.who },
+              { label: 'Yayın', value: pickedPost.item.at },
+              { label: 'Kullanım', value: 'Yalnızca bağlam' },
+            ],
+            followed: false,
+            canFollow: false,
+            sym: pickedPost.item.sym,
+            note: 'Haber metni tek başına işlem açtıramaz. Son 12 saatin başlıklarını masadaki haber analisti risk için okur.',
+            onToggleFollow: () => {},
+            onOpenCoin: () =>
+              actions.onNavigate('coin', { coin: pickedPost.item.sym || 'BTC' }),
+          }
+        : null,
       topics: [],
       topicsUnavailableReason: 'Konu takibi henüz sunucuda bağlı değil.',
       sources: liveSourceCards,
@@ -895,7 +1050,7 @@ export function buildLiveModel(
           ? 'Bu masada kayıtlı mesaj yok.'
           : undefined
         : snap.ledgerAvailable
-          ? 'Kayıt defterinde henüz masa oturumu bulunamadı.'
+          ? 'Henüz masa oturumu yok. Masa her 4 saatlik kapanıştan sonra toplanır.'
           : ledgerMissingReason,
       checks: null,
       checksUnavailableReason: 'Kod denetimi ayrıntısı mevcut /api/desk yanıtında yok.',
@@ -1135,6 +1290,9 @@ export function useLiveSource(opts: UseLiveSourceOptions): AppDataModel {
   const [radarTab, setRadarTab] = useState<'candidates' | 'watchlist'>('candidates');
   const [selectedEpisodeId, setSelectedEpisodeId] = useState<number | null>(null);
   const [selectedDeskRole, setSelectedDeskRole] = useState('');
+  const [selectedRadarSym, setSelectedRadarSym] = useState('');
+  const [selectedPostKey, setSelectedPostKey] = useState('');
+  const [market, setMarket] = useState<Pick<LiveSnapshot, 'radar' | 'posts' | 'candles'>>({});
   const [addingAccount, setAddingAccount] = useState(false);
   const [haltMessage, setHaltMessage] = useState<string | null>(null);
   const [maxSizeLots, setMaxSizeLots] = useState<number | null>(null);
@@ -1162,6 +1320,50 @@ export function useLiveSource(opts: UseLiveSourceOptions): AppDataModel {
       active = false;
     };
   }, [opts.token]);
+
+  // Radar, news and candles change slowly: poll them apart, every 20 seconds while visible.
+  // A failure here never marks the paper state as disconnected.
+  const radarFirst = market.radar?.candidates?.[0]?.candidate.symbol;
+  const chartSyms = Array.from(
+    new Set(['BTC', opts.coinSym, selectedRadarSym || (radarFirst ? baseSymbol(radarFirst) : 'BTC')]),
+  ).join(',');
+  useEffect(() => {
+    let cancelled = false;
+    const load = async () => {
+      if (document.visibilityState !== 'visible') return;
+      const syms = chartSyms.split(',');
+      const [radar, posts, ...candles] = await Promise.all([
+        apiFetchJson<ApiRadarView>('/api/radar', opts.token),
+        apiFetchJson<ApiPostRow[]>('/api/posts?limit=60', opts.token),
+        ...syms.map((s) =>
+          apiFetchJson<ApiCandles>(`/api/candles?symbol=${encodeURIComponent(s)}`, opts.token, {
+            timeoutMs: 8000,
+          }),
+        ),
+      ]);
+      if (cancelled) return;
+      if (radar.kind === 'unauthorized') {
+        unauthRef.current();
+        return;
+      }
+      setMarket({
+        radar: radar.kind === 'ok' ? radar.data : null,
+        posts: posts.kind === 'ok' ? posts.data : null,
+        candles: Object.fromEntries(
+          candles.map((c, i) => [syms[i]!, c.kind === 'ok' ? c.data : null]),
+        ),
+      });
+    };
+    void load();
+    const id = window.setInterval(() => void load(), 20_000);
+    const onVisible = () => void load();
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      cancelled = true;
+      window.clearInterval(id);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [opts.token, chartSyms]);
 
   // Visible 5-second polling
   useEffect(() => {
@@ -1349,13 +1551,15 @@ export function useLiveSource(opts: UseLiveSourceOptions): AppDataModel {
   };
 
   return buildLiveModel(
-    snap,
+    { ...snap, ...market },
     nowMs,
     {
       coinSym: opts.coinSym,
       radarTab,
       selectedEpisodeId,
       selectedDeskRole,
+      selectedRadarSym,
+      selectedPostKey,
       addingAccount,
       haltMessage,
       maxSizeLots,
@@ -1369,6 +1573,8 @@ export function useLiveSource(opts: UseLiveSourceOptions): AppDataModel {
         void handleSelectDesk(id);
       },
       onSelectDeskRole: setSelectedDeskRole,
+      onSelectRadar: setSelectedRadarSym,
+      onSelectPost: setSelectedPostKey,
       onStartAddAccount: () => setAddingAccount(true),
       onCancelAddAccount: () => setAddingAccount(false),
       onTriggerHaltOrResume: () => {

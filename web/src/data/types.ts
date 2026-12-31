@@ -6,6 +6,8 @@ import type { Tone } from '../lib/format';
 import type { LevelLookup } from '../lib/markdown';
 import type { ScreenId } from '../lib/router';
 
+import type { MarketSummary } from './market';
+
 export type AccountType = 'paper' | 'demo' | 'real';
 export type ThemeMode = 'dark' | 'light';
 
@@ -156,6 +158,8 @@ export interface TodayScreenData {
   orders: readonly PendingOrderItem[];
   chart: TodayChartData;
   liveLevels?: TodayLiveLevelSummary;
+  /** Public BTCUSDT candles, shown while no intraday equity curve exists. */
+  market?: MarketSummary | null;
   reasoning: {
     when: string;
     action: string;
@@ -205,6 +209,7 @@ export interface RadarDetailData {
   axes: ReadonlyArray<{ name: string; value: number; danger: boolean }>;
   flip: string;
   watched: boolean;
+  canWatch?: boolean;
   onOpen: () => void;
   onToggleWatch: () => void;
 }

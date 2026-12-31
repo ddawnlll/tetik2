@@ -11,6 +11,7 @@ import {
   formatTicks,
   microPnlTone,
   toneClass,
+  formatPercent,
 } from '../lib/format';
 import { ArrowRight, X } from 'lucide-preact';
 import { Icon } from '../components/Icon';
@@ -391,6 +392,34 @@ export function TodayScreen({ mainClass, data }: TodayScreenProps) {
                   </span>
                 </div>
               ) : null}
+            </div>
+          ) : null}
+          {data.market ? (
+            <div>
+              <div class="tk-coin-stats">
+                <span class="c-hi fw-500">BTCUSDT {data.market.priceText}</span>
+                <span>Son 4 saat, 5 dk mum</span>
+                <span>
+                  24 saat <span class="c-ink">{formatPercent(data.market.r24)}</span>
+                </span>
+              </div>
+              <div class="wipe tk-coin-chart" role="img" aria-label="BTCUSDT son 4 saat mum grafiği">
+                <svg
+                  aria-hidden="true"
+                  viewBox="0 0 1000 100"
+                  preserveAspectRatio="none"
+                  class="tk-svg-fill"
+                >
+                  <path
+                    d={data.market.paths.wick}
+                    fill="none"
+                    class="tk-svg-mut"
+                    vector-effect="non-scaling-stroke"
+                  />
+                  <path d={data.market.paths.up} class="tk-candle-up" vector-effect="non-scaling-stroke" />
+                  <path d={data.market.paths.dn} class="tk-candle-dn" vector-effect="non-scaling-stroke" />
+                </svg>
+              </div>
             </div>
           ) : null}
           <p class="c-mut" style={{ margin: 0 }}>

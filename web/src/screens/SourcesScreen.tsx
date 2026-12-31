@@ -128,10 +128,12 @@ export function SourcesScreen({ mainClass, data }: SourcesScreenProps) {
                     {p.tag ? <span class="tk-post-tag">{p.tag}</span> : null}
                   </span>
                   <span class="tk-post-text">{p.text}</span>
-                  <span class="tk-post-coin">
-                    <CoinIcon sym={p.sym} size={20} />
-                    {p.sym} <span class="c-mut">{p.summary}</span>
-                  </span>
+                  {p.sym ? (
+                    <span class="tk-post-coin">
+                      <CoinIcon sym={p.sym} size={20} />
+                      {p.sym} <span class="c-mut">{p.summary}</span>
+                    </span>
+                  ) : null}
                 </span>
               </button>
             ))
@@ -164,6 +166,7 @@ export function SourcesScreen({ mainClass, data }: SourcesScreenProps) {
                   <Icon as={data.selectedPost.followed ? BellRing : Bell} />
                   {data.selectedPost.followed ? 'Takipte' : 'Takibe al'}
                 </button>
+                {data.selectedPost.sym ? (
                 <button
                   type="button"
                   class="tk-btn"
@@ -172,6 +175,7 @@ export function SourcesScreen({ mainClass, data }: SourcesScreenProps) {
                   <Icon as={ArrowRight} />
                   {data.selectedPost.sym} aç
                 </button>
+                ) : null}
               </div>
               <p class="c-mut fs-14" style={{ margin: '12px 0 0' }}>
                 {data.selectedPost.note}

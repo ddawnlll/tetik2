@@ -221,6 +221,7 @@ export function RadarScreen({ mainClass, data }: RadarScreenProps) {
                 type="button"
                 class="tk-btn"
                 aria-pressed={sel.watched}
+                disabled={sel.canWatch === false}
                 onClick={sel.onToggleWatch}
               >
                 <Icon as={Star} />
