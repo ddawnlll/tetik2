@@ -1,0 +1,639 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tetik2 — Yerel İzleme Paneli (Salt Okunur)</title>
+<style>
+  :root {
+    --bg: #0b0e14;
+    --panel: #121722;
+    --panel-2: #171d2b;
+    --border: #232b3e;
+    --text: #e6ecf5;
+    --muted: #8b97b0;
+    --green: #2dd4bf;
+    --green-bg: rgba(45, 212, 191, 0.12);
+    --red: #f87171;
+    --red-bg: rgba(248, 113, 113, 0.12);
+    --amber: #fbbf24;
+    --amber-bg: rgba(251, 191, 36, 0.12);
+    --blue: #60a5fa;
+    --purple: #a78bfa;
+    --pink: #f472b6;
+    --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 0; background: var(--bg); color: var(--text);
+    font-family: var(--font); font-size: 13px; line-height: 1.45;
+  }
+  header {
+    position: sticky; top: 0; z-index: 20;
+    background: rgba(11, 14, 20, 0.92); backdrop-filter: blur(8px);
+    border-bottom: 1px solid var(--border);
+    padding: 12px 20px; display: flex; flex-wrap: wrap; gap: 12px;
+    align-items: center; justify-content: space-between;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; }
+  .brand h1 { margin: 0; font-size: 16px; font-weight: 700; letter-spacing: -0.02em; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 600;
+    border: 1px solid var(--border); background: var(--panel-2); color: var(--muted);
+    font-family: var(--mono);
+  }
+  .pill.ok { color: var(--green); border-color: rgba(45,212,191,.35); background: var(--green-bg); }
+  .pill.bad { color: var(--red); border-color: rgba(248,113,113,.35); background: var(--red-bg); }
+  .pill.warn { color: var(--amber); border-color: rgba(251,191,36,.35); background: var(--amber-bg); }
+  .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  select, input, button {
+    background: var(--panel); color: var(--text); border: 1px solid var(--border);
+    border-radius: 7px; padding: 6px 10px; font-size: 12px; font-family: var(--font);
+  }
+  button { cursor: pointer; font-weight: 600; }
+  button:hover { border-color: var(--blue); }
+  main { max-width: 1480px; margin: 0 auto; padding: 18px 20px 48px; }
+  .kpis {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
+    gap: 12px; margin-bottom: 16px;
+  }
+  .kpi {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+    padding: 13px 15px;
+  }
+  .kpi .label { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }
+  .kpi .value { font-size: 20px; font-weight: 700; font-family: var(--mono); margin-top: 4px; }
+  .kpi .sub { color: var(--muted); font-size: 11px; margin-top: 4px; font-family: var(--mono); }
+  .pos { color: var(--green); }
+  .neg { color: var(--red); }
+  .warn { color: var(--amber); }
+  .grid-2 { display: grid; grid-template-columns: 1.55fr 1fr; gap: 14px; margin-bottom: 16px; }
+  .grid-equal { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 16px; }
+  @media (max-width: 1060px) { .grid-2, .grid-equal { grid-template-columns: 1fr; } }
+  section.card {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+    overflow: hidden; margin-bottom: 16px;
+  }
+  section.card > h2 {
+    margin: 0; padding: 11px 15px; font-size: 13px; font-weight: 600;
+    border-bottom: 1px solid var(--border); background: var(--panel-2);
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  }
+  .card-body { padding: 14px 15px; }
+  .table-wrap { overflow-x: auto; max-height: 390px; overflow-y: auto; }
+  table { width: 100%; border-collapse: collapse; font-family: var(--mono); font-size: 12px; }
+  th, td { padding: 7px 10px; text-align: right; border-bottom: 1px solid rgba(35,43,62,.65); white-space: nowrap; }
+  th { position: sticky; top: 0; background: var(--panel-2); color: var(--muted); font-weight: 600; font-size: 11px; z-index: 2; }
+  th:first-child, td:first-child, th.left, td.left { text-align: left; }
+  tr:hover td { background: rgba(96, 165, 250, 0.05); }
+  .legend { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 8px; font-size: 11px; font-family: var(--mono); }
+  .legend span { display: inline-flex; align-items: center; gap: 5px; }
+  .swatch { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
+  #chart-wrap { position: relative; width: 100%; height: 290px; }
+  svg { width: 100%; height: 100%; display: block; }
+  #tooltip {
+    position: absolute; pointer-events: none; display: none;
+    background: rgba(11,14,20,.96); border: 1px solid var(--border);
+    border-radius: 8px; padding: 8px 10px; font-family: var(--mono); font-size: 11px;
+    z-index: 10; min-width: 190px; box-shadow: 0 8px 24px rgba(0,0,0,.45);
+  }
+  .tabs { display: flex; gap: 6px; margin-bottom: 14px; flex-wrap: wrap; }
+  .tab { padding: 6px 12px; border-radius: 7px; border: 1px solid var(--border); background: var(--panel); color: var(--muted); font-weight: 600; }
+  .tab.active { color: var(--text); border-color: var(--blue); background: rgba(96,165,250,.12); }
+  .bar-track { height: 8px; border-radius: 999px; background: #1e2638; overflow: hidden; margin-top: 6px; }
+  .bar-fill { height: 100%; border-radius: 999px; background: var(--blue); }
+  .weight-bar { display: flex; height: 18px; border-radius: 6px; overflow: hidden; background: #1e2638; margin: 6px 0 8px; }
+  .decision-item {
+    border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px;
+    margin-bottom: 10px; background: rgba(23,29,43,.55);
+  }
+  .decision-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; margin-bottom: 6px; font-family: var(--mono); font-size: 11px; }
+  .thesis { color: var(--text); font-size: 12px; white-space: pre-wrap; }
+  .muted { color: var(--muted); }
+  .empty { color: var(--muted); padding: 20px; text-align: center; font-family: var(--mono); }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <h1>Tetik2 İzleme Paneli</h1>
+    <span id="badge-writes" class="pill ok">exchange_writes=0</span>
+    <span id="badge-health" class="pill">kontrol ediliyor...</span>
+    <span id="badge-regime" class="pill">regime: -</span>
+  </div>
+  <div class="controls">
+    <select id="source-select" title="Veri kaynağı"></select>
+    <select id="arm-filter" title="Kol filtresi"><option value="all">Tüm Kollar</option></select>
+    <input id="search-input" type="search" placeholder="Sembol / neden ara..." style="width:170px">
+    <button id="refresh-btn">Yenile</button>
+    <span id="updated-at" class="muted" style="font-family:var(--mono);font-size:11px"></span>
+  </div>
+</header>
+
+<main>
+  <div id="kpis" class="kpis"></div>
+
+  <div class="grid-2">
+    <section class="card" style="margin-bottom:0">
+      <h2>
+        <span>Sermaye Eğrisi (100 USDT Başlangıç, Net)</span>
+        <span id="chart-meta" class="muted" style="font-family:var(--mono);font-size:11px"></span>
+      </h2>
+      <div class="card-body">
+        <div id="chart-legend" class="legend"></div>
+        <div id="chart-wrap">
+          <svg id="equity-svg" viewBox="0 0 800 290" preserveAspectRatio="none"></svg>
+          <div id="tooltip"></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="card" style="margin-bottom:0">
+      <h2>
+        <span>Gerçek Maliyet &amp; LLM Bütçe Durumu</span>
+        <span id="budget-pill" class="pill">salt okunur</span>
+      </h2>
+      <div class="card-body" id="cost-panel"></div>
+    </section>
+  </div>
+
+  <div class="tabs">
+    <button class="tab active" data-tab="overview">Genel Karşılaştırma</button>
+    <button class="tab" data-tab="positions">Açık Pozisyonlar</button>
+    <button class="tab" data-tab="weights">Uzman Ağırlıkları</button>
+    <button class="tab" data-tab="decisions">AI Kararları</button>
+    <button class="tab" data-tab="trades">İşlem Geçmişi</button>
+  </div>
+
+  <div id="tab-overview">
+    <section class="card">
+      <h2><span>Bağımsız 100 USDT Kol Performansı</span><span class="muted" style="font-size:11px;font-family:var(--mono)">risk limitleri değiştirilmez</span></h2>
+      <div class="table-wrap"><table id="summary-table"></table></div>
+    </section>
+  </div>
+
+  <div id="tab-positions" style="display:none">
+    <section class="card">
+      <h2><span>Açık Pozisyonlar &amp; Koruma Stopları</span><span id="pos-count" class="muted" style="font-family:var(--mono);font-size:11px"></span></h2>
+      <div class="table-wrap"><table id="positions-table"></table></div>
+    </section>
+  </div>
+
+  <div id="tab-weights" style="display:none">
+    <div class="grid-equal">
+      <section class="card">
+        <h2><span>Mevcut Uzman Dağılımı</span></h2>
+        <div class="card-body" id="weights-bars"></div>
+      </section>
+      <section class="card">
+        <h2><span>Uzman Gölge Liderlik Tablosu (9 Uzman)</span></h2>
+        <div class="table-wrap"><table id="experts-table"></table></div>
+      </section>
+    </div>
+  </div>
+
+  <div id="tab-decisions" style="display:none">
+    <section class="card">
+      <h2><span>AI Kararları, Gerekçeler &amp; Çağrı Maliyetleri</span><span id="dec-count" class="muted" style="font-family:var(--mono);font-size:11px"></span></h2>
+      <div class="card-body" id="decisions-list"></div>
+    </section>
+  </div>
+
+  <div id="tab-trades" style="display:none">
+    <section class="card">
+      <h2><span>İşlem Geçmişi &amp; Stop / Risk Çıkışları</span><span id="trade-count" class="muted" style="font-family:var(--mono);font-size:11px"></span></h2>
+      <div class="table-wrap"><table id="trades-table"></table></div>
+    </section>
+  </div>
+</main>
+
+<script>
+const ARM_COLORS = {
+  algo_optslow_baseline: '#60a5fa',
+  dynamic_math_moe: '#2dd4bf',
+  ai_deepseek_manager: '#fbbf24',
+  ai_muse_manager: '#a78bfa',
+  ai_hybrid_council: '#f472b6',
+};
+const ARM_LABELS = {
+  algo_optslow_baseline: 'Sabit Algo (65/35)',
+  dynamic_math_moe: 'Dynamic Math MoE',
+  ai_deepseek_manager: 'DeepSeek Flash High',
+  ai_muse_manager: 'Muse Ember Max',
+  ai_hybrid_council: 'AI Konseyi (DS+Muse)',
+};
+const EXP_COLORS = ['#60a5fa','#2dd4bf','#fbbf24','#a78bfa','#f472b6','#34d399','#fb923c','#94a3b8','#f87171'];
+
+let currentPayload = null;
+let selectedSource = '';
+let activeTab = 'overview';
+
+const fmtUSD = v => (v == null || Number.isNaN(v)) ? '-' : '$' + Number(v).toFixed(4);
+const fmtUSD2 = v => (v == null || Number.isNaN(v)) ? '-' : '$' + Number(v).toFixed(2);
+const fmtPct = v => (v == null || Number.isNaN(v)) ? '-' : (v >= 0 ? '+' : '') + Number(v).toFixed(2) + '%';
+const fmtDate = ms => ms ? new Date(ms).toISOString().replace('T',' ').slice(0,16) + 'Z' : '-';
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+function armLabel(id) { return ARM_LABELS[id] || id; }
+
+async function loadSources() {
+  const res = await fetch('/api/sources', {cache:'no-store'});
+  const json = await res.json();
+  const sel = document.getElementById('source-select');
+  const prev = selectedSource || sel.value;
+  sel.innerHTML = '';
+  if (!json.sources || json.sources.length === 0) {
+    sel.innerHTML = '<option value="">Kaynak bulunamadı</option>';
+    selectedSource = '';
+    return;
+  }
+  for (const s of json.sources) {
+    const opt = document.createElement('option');
+    opt.value = s.id;
+    opt.textContent = s.label;
+    sel.appendChild(opt);
+  }
+  selectedSource = json.sources.some(s => s.id === prev) ? prev : json.sources[0].id;
+  sel.value = selectedSource;
+}
+
+async function loadState() {
+  try {
+    const url = selectedSource ? `/api/state?source=${encodeURIComponent(selectedSource)}` : '/api/state';
+    const res = await fetch(url, {cache:'no-store'});
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    currentPayload = await res.json();
+    render();
+    document.getElementById('updated-at').textContent = 'Güncellendi: ' + new Date().toTimeString().slice(0,8);
+  } catch (err) {
+    document.getElementById('badge-health').className = 'pill bad';
+    document.getElementById('badge-health').textContent = 'Bağlantı hatası: ' + err.message;
+  }
+}
+
+function render() {
+  if (!currentPayload) return;
+  const h = currentPayload.paper_health || {};
+  const d = currentPayload.data || {};
+  const writes = d.exchange_writes ?? currentPayload.exchange_writes ?? 0;
+
+  const bw = document.getElementById('badge-writes');
+  bw.textContent = 'exchange_writes=' + writes;
+  bw.className = 'pill ' + (writes === 0 ? 'ok' : 'bad');
+
+  const bh = document.getElementById('badge-health');
+  if (h.ready) {
+    bh.className = 'pill ok'; bh.textContent = 'paper: çalışıyor (lock+fresh)';
+  } else if (h.halt_or_unreadable) {
+    bh.className = 'pill bad'; bh.textContent = 'paper: HALT aktif';
+  } else {
+    bh.className = 'pill warn'; bh.textContent = 'paper: durdu (izleme aktif)';
+  }
+
+  const regime = d.btc_regime || (d.summaries && d.arms && Object.values(d.arms)[0]?.last_regime) || '-';
+  document.getElementById('badge-regime').textContent = 'regime: ' + regime;
+
+  if (currentPayload.empty || !d.summaries) {
+    document.getElementById('kpis').innerHTML = '<div class="kpi"><div class="label">Durum</div><div class="value">Veri bekleniyor</div><div class="sub">Henüz rapor yok</div></div>';
+    return;
+  }
+
+  const sums = d.summaries || [];
+  const arms = d.arms || {};
+  const filterSel = document.getElementById('arm-filter');
+  const prevArm = filterSel.value || 'all';
+  filterSel.innerHTML = '<option value="all">Tüm Kollar</option>' + sums.map(s => `<option value="${esc(s.arm_id)}">${esc(armLabel(s.arm_id))}</option>`).join('');
+  filterSel.value = (prevArm === 'all' || sums.some(s => s.arm_id === prevArm)) ? prevArm : 'all';
+
+  renderKPIs(d, sums, arms);
+  renderChart(d, sums, arms);
+  renderCostPanel(d, sums);
+  renderSummaryTable(sums);
+  renderPositions(arms);
+  renderWeightsAndExperts(d, sums, arms);
+  renderDecisions(arms);
+  renderTrades(arms);
+}
+
+function renderKPIs(d, sums, arms) {
+  const best = sums.reduce((a, b) => (b.end_net_usd > (a?.end_net_usd ?? -1) ? b : a), null);
+  const totalPos = sums.reduce((s, x) => s + (x.active_positions || 0), 0);
+  const totalList = sums.reduce((s, x) => s + (x.llm_list_usd || 0), 0);
+  const totalCashLLM = sums.reduce((s, x) => s + (x.llm_cost_usd || 0), 0);
+  const totalFees = sums.reduce((s, x) => s + (x.fees_and_slip_usd || 0), 0);
+  const worstDD = Math.max(...sums.map(x => x.max_dd_pct || 0), 0);
+  const halted = sums.filter(x => x.hard_halted || x.daily_loss_halted).length;
+  const totalCalls = sums.reduce((s, x) => s + (x.llm_calls || 0), 0);
+  const totalFB = sums.reduce((s, x) => s + (x.llm_fallbacks || 0), 0);
+  const modeLabel = d.real_llm_used ? 'GERÇEK LLM' : 'Deterministik';
+
+  document.getElementById('kpis').innerHTML = `
+    <div class="kpi"><div class="label">En İyi Net Bakiye</div><div class="value ${best?.total_net_ret_pct>=0?'pos':'neg'}">${fmtUSD2(best?.end_net_usd)}</div><div class="sub">${esc(armLabel(best?.arm_id||''))} (${fmtPct(best?.total_net_ret_pct)})</div></div>
+    <div class="kpi"><div class="label">Toplam Adım / Mod</div><div class="value">${d.steps_completed ?? 0}</div><div class="sub">${modeLabel} · ${d.symbols_loaded ?? (d.config?.top_k || '-')} sembol</div></div>
+    <div class="kpi"><div class="label">Açık Pozisyon</div><div class="value">${totalPos}</div><div class="sub">${halted > 0 ? `<span class="neg">${halted} kol durduruldu (HALT)</span>` : 'Aktif halt yok'}</div></div>
+    <div class="kpi"><div class="label">LLM Maliyet (Liste / Nakit)</div><div class="value">${fmtUSD(totalList)}</div><div class="sub">Nakit: ${fmtUSD(totalCashLLM)} · ${totalCalls} çağrı / ${totalFB} fallback</div></div>
+    <div class="kpi"><div class="label">Toplam Komisyon+Slippage</div><div class="value">${fmtUSD2(totalFees)}</div><div class="sub">En kötü MaxDD: ${worstDD.toFixed(2)}%</div></div>
+  `;
+}
+
+function renderChart(d, sums, arms) {
+  const svg = document.getElementById('equity-svg');
+  const legend = document.getElementById('chart-legend');
+  const tip = document.getElementById('tooltip');
+  const filter = document.getElementById('arm-filter').value;
+  const shown = sums.filter(s => filter === 'all' || s.arm_id === filter);
+
+  const series = shown.map(s => ({
+    id: s.arm_id,
+    color: ARM_COLORS[s.arm_id] || '#94a3b8',
+    pts: (arms[s.arm_id]?.equity_curve || []),
+  })).filter(s => s.pts.length > 0);
+
+  if (!series.length) {
+    legend.innerHTML = '';
+    svg.innerHTML = '<text x="400" y="150" text-anchor="middle" fill="#8b97b0" font-family="monospace" font-size="13">Sermaye eğrisi verisi yok</text>';
+    document.getElementById('chart-meta').textContent = '';
+    return;
+  }
+  const allPts = series.flatMap(s => s.pts);
+  let minY = Math.min(...allPts.map(p => p.net_usd), 98);
+  let maxY = Math.max(...allPts.map(p => p.net_usd), 102);
+  const padY = (maxY - minY) * 0.08 || 1;
+  minY -= padY; maxY += padY;
+  const maxLen = Math.max(...series.map(s => s.pts.length));
+  const W = 800, H = 290, L = 52, R = 14, T = 14, B = 28;
+  const sx = i => L + (maxLen <= 1 ? 0 : (i / (maxLen - 1)) * (W - L - R));
+  const sy = v => T + (1 - (v - minY) / (maxY - minY)) * (H - T - B);
+
+  let html = '';
+  for (let g = 0; g <= 4; g++) {
+    const val = minY + (maxY - minY) * (g / 4);
+    const y = sy(val);
+    html += `<line x1="${L}" x2="${W-R}" y1="${y}" y2="${y}" stroke="#232b3e" stroke-dasharray="3 3"/>`;
+    html += `<text x="${L-6}" y="${y+4}" text-anchor="end" fill="#8b97b0" font-size="10" font-family="monospace">$${val.toFixed(1)}</text>`;
+  }
+  const y100 = sy(100);
+  if (y100 >= T && y100 <= H - B) {
+    html += `<line x1="${L}" x2="${W-R}" y1="${y100}" y2="${y100}" stroke="#475569" stroke-width="1"/>`;
+  }
+  for (const s of series) {
+    const stride = Math.max(1, Math.floor(s.pts.length / 400));
+    const coords = [];
+    for (let i = 0; i < s.pts.length; i += stride) coords.push(`${sx(i).toFixed(1)},${sy(s.pts[i].net_usd).toFixed(1)}`);
+    const last = s.pts.length - 1;
+    if (last % stride !== 0) coords.push(`${sx(last).toFixed(1)},${sy(s.pts[last].net_usd).toFixed(1)}`);
+    html += `<polyline fill="none" stroke="${s.color}" stroke-width="2" points="${coords.join(' ')}"/>`;
+  }
+  const ref = series[0].pts;
+  html += `<text x="${L}" y="${H-8}" fill="#8b97b0" font-size="10" font-family="monospace">${esc(ref[0].date_utc || '')}</text>`;
+  html += `<text x="${W-R}" y="${H-8}" text-anchor="end" fill="#8b97b0" font-size="10" font-family="monospace">${esc(ref[ref.length-1].date_utc || '')}</text>`;
+  html += `<line id="hover-line" x1="0" x2="0" y1="${T}" y2="${H-B}" stroke="#60a5fa" stroke-width="1" stroke-dasharray="2 2" visibility="hidden"/>`;
+  svg.innerHTML = html;
+  legend.innerHTML = series.map(s => `<span><i class="swatch" style="background:${s.color}"></i>${esc(armLabel(s.id))} (${fmtUSD2(s.pts[s.pts.length-1].net_usd)})</span>`).join('');
+  document.getElementById('chart-meta').textContent = `${d.window_start || ''} → ${d.window_end || ''} (${maxLen} nokta)`;
+
+  svg.onmousemove = ev => {
+    const rect = svg.getBoundingClientRect();
+    const x = ((ev.clientX - rect.left) / rect.width) * W;
+    const idx = Math.max(0, Math.min(maxLen - 1, Math.round(((x - L) / (W - L - R)) * (maxLen - 1))));
+    const hl = document.getElementById('hover-line');
+    if (hl) { hl.setAttribute('x1', sx(idx)); hl.setAttribute('x2', sx(idx)); hl.setAttribute('visibility', 'visible'); }
+    const sample = ref[Math.min(idx, ref.length - 1)];
+    const lines = series.map(s => {
+      const p = s.pts[Math.min(idx, s.pts.length - 1)];
+      return `<div style="display:flex;justify-content:space-between;gap:12px"><span style="color:${s.color}">${esc(armLabel(s.id))}</span><span>${fmtUSD2(p.net_usd)}</span></div>`;
+    }).join('');
+    tip.innerHTML = `<div style="color:#8b97b0;margin-bottom:4px">${esc(sample.date_utc)} · ${esc(sample.regime)}</div>${lines}`;
+    tip.style.display = 'block';
+    const left = Math.min(rect.width - 210, Math.max(8, ev.clientX - rect.left + 14));
+    tip.style.left = left + 'px';
+    tip.style.top = '12px';
+  };
+  svg.onmouseleave = () => {
+    tip.style.display = 'none';
+    const hl = document.getElementById('hover-line');
+    if (hl) hl.setAttribute('visibility', 'hidden');
+  };
+}
+
+function renderCostPanel(d, sums) {
+  const b = d.budget || {};
+  const cap = b.max_llm_budget_usd_per_arm ?? d.config?.max_llm_budget_usd_per_arm ?? 0;
+  const wakeCap = b.max_llm_wakes_per_arm ?? d.config?.max_llm_wakes_per_arm ?? 0;
+  const bp = document.getElementById('budget-pill');
+  bp.textContent = cap > 0 ? `Bütçe: $${cap.toFixed(2)}/kol` : `Wake cap: ${wakeCap}/kol`;
+
+  let html = '';
+  for (const s of sums) {
+    const isAI = s.kind === 'real_llm';
+    const pct = (cap > 0 && isAI) ? Math.min(100, (Math.max(s.llm_list_usd || 0, s.llm_cost_usd || 0) / cap) * 100) : 0;
+    const barColor = pct >= 95 ? '#f87171' : (pct >= 70 ? '#fbbf24' : '#2dd4bf');
+    html += `<div style="margin-bottom:11px;padding-bottom:10px;border-bottom:1px solid rgba(35,43,62,.6)">
+      <div style="display:flex;justify-content:space-between;font-family:var(--mono);font-size:12px">
+        <span style="color:${ARM_COLORS[s.arm_id]||'#e6ecf5'};font-weight:600">${esc(armLabel(s.arm_id))}</span>
+        <span>Fee ${fmtUSD2(s.fees_and_slip_usd)} · Fund <span class="${s.funding_net_usd>=0?'pos':'neg'}">${fmtUSD2(s.funding_net_usd)}</span></span>
+      </div>`;
+    if (isAI) {
+      html += `<div style="display:flex;justify-content:space-between;font-family:var(--mono);font-size:11px;color:var(--muted);margin-top:3px">
+        <span>LLM Liste: ${fmtUSD(s.llm_list_usd)} · Nakit: ${fmtUSD(s.llm_cost_usd)} · Allow: ${fmtUSD(s.llm_allowance_usd)}</span>
+        <span>Wake ${s.wake_events}/${wakeCap || '-'} · ${s.llm_calls} çağrı</span>
+      </div>`;
+      if (cap > 0) {
+        html += `<div class="bar-track"><div class="bar-fill" style="width:${pct.toFixed(1)}%;background:${barColor}"></div></div>`;
+      }
+    }
+    html += `</div>`;
+  }
+  document.getElementById('cost-panel').innerHTML = html || '<div class="empty">Maliyet verisi yok</div>';
+}
+
+function renderSummaryTable(sums) {
+  const head = `<thead><tr>
+    <th class="left">Kol</th><th>Durum</th><th>Net $</th><th>Gross LLM $</th><th>Getiri</th><th>Alpha vs Algo</th>
+    <th>Sharpe</th><th>MaxDD</th><th>Nakit%</th><th>Poz</th><th>Stop</th><th>Liq</th><th>Red</th>
+    <th>PnL</th><th>Funding</th><th>Komisyon</th><th>LLM Liste $</th><th>LLM Nakit $</th><th>Çağrı/FB</th>
+  </tr></thead>`;
+  const rows = sums.map(s => `<tr>
+    <td class="left" style="color:${ARM_COLORS[s.arm_id]||'#e6ecf5'};font-weight:600">${esc(armLabel(s.arm_id))}</td>
+    <td><span class="pill ${s.hard_halted||s.daily_loss_halted?'bad':(s.decision_state==='wake_budget_exhausted'?'warn':'')}">${esc(s.decision_state || s.kind)}</span></td>
+    <td>${fmtUSD2(s.end_net_usd)}</td>
+    <td>${fmtUSD2(s.end_gross_of_llm_usd)}</td>
+    <td class="${s.total_net_ret_pct>=0?'pos':'neg'}">${fmtPct(s.total_net_ret_pct)}</td>
+    <td class="${s.decision_alpha_vs_algo_usd>=0?'pos':'neg'}">${s.decision_alpha_vs_algo_usd>=0?'+':''}${Number(s.decision_alpha_vs_algo_usd||0).toFixed(2)}</td>
+    <td>${Number(s.sharpe||0).toFixed(2)}</td>
+    <td>${Number(s.max_dd_pct||0).toFixed(2)}%</td>
+    <td>${Number(s.time_in_cash_pct||0).toFixed(1)}%</td>
+    <td>${s.active_positions}</td>
+    <td>${s.stop_outs}</td>
+    <td class="${s.liquidations>0?'neg':''}">${s.liquidations}</td>
+    <td>${s.min_notional_rejects}</td>
+    <td class="${s.gross_price_pnl_usd>=0?'pos':'neg'}">${fmtUSD2(s.gross_price_pnl_usd)}</td>
+    <td class="${s.funding_net_usd>=0?'pos':'neg'}">${fmtUSD2(s.funding_net_usd)}</td>
+    <td>${fmtUSD2(s.fees_and_slip_usd)}</td>
+    <td>${fmtUSD(s.llm_list_usd)}</td>
+    <td>${fmtUSD(s.llm_cost_usd)}</td>
+    <td>${s.llm_calls}/${s.llm_fallbacks}</td>
+  </tr>`).join('');
+  document.getElementById('summary-table').innerHTML = head + '<tbody>' + rows + '</tbody>';
+}
+
+function renderPositions(arms) {
+  const filter = document.getElementById('arm-filter').value;
+  const q = document.getElementById('search-input').value.trim().toUpperCase();
+  const rows = [];
+  for (const [id, arm] of Object.entries(arms || {})) {
+    if (filter !== 'all' && id !== filter) continue;
+    for (const [sym, p] of Object.entries(arm.positions || {})) {
+      if (q && !sym.toUpperCase().includes(q) && !id.toUpperCase().includes(q)) continue;
+      const stop = arm.stops?.[sym] || 0;
+      const upnl = (p.last_mark_price - p.entry_price) * p.qty;
+      const dist = stop > 0 && p.last_mark_price > 0 ? Math.abs(p.last_mark_price - stop) / p.last_mark_price * 100 : 0;
+      rows.push({id, sym, qty: p.qty, entry: p.entry_price, mark: p.last_mark_price, notional: p.notional_usd, stop, upnl, dist});
+    }
+  }
+  document.getElementById('pos-count').textContent = rows.length + ' açık pozisyon';
+  if (!rows.length) {
+    document.getElementById('positions-table').innerHTML = '<tbody><tr><td class="empty" colspan="9">Açık pozisyon yok</td></tr></tbody>';
+    return;
+  }
+  rows.sort((a,b) => Math.abs(b.notional) - Math.abs(a.notional));
+  document.getElementById('positions-table').innerHTML = `<thead><tr>
+    <th class="left">Kol</th><th class="left">Sembol</th><th>Yön</th><th>Miktar</th><th>Giriş</th><th>Mark</th><th>Notional $</th><th>Stop</th><th>Stop Mesafe</th><th>Gerçekleşmemiş PnL</th>
+  </tr></thead><tbody>` + rows.map(r => `<tr>
+    <td class="left" style="color:${ARM_COLORS[r.id]||'#e6ecf5'}">${esc(armLabel(r.id))}</td>
+    <td class="left"><strong>${esc(r.sym)}</strong></td>
+    <td class="${r.qty>=0?'pos':'neg'}">${r.qty>=0?'LONG':'SHORT'}</td>
+    <td>${Number(r.qty).toFixed(4)}</td>
+    <td>${Number(r.entry).toFixed(5)}</td>
+    <td>${Number(r.mark).toFixed(5)}</td>
+    <td>${fmtUSD2(Math.abs(r.notional))}</td>
+    <td>${r.stop ? Number(r.stop).toFixed(5) : '-'}</td>
+    <td>${r.dist ? r.dist.toFixed(1)+'%' : '-'}</td>
+    <td class="${r.upnl>=0?'pos':'neg'}">${fmtUSD2(r.upnl)}</td>
+  </tr>`).join('') + '</tbody>';
+}
+
+function renderWeightsAndExperts(d, sums, arms) {
+  const filter = document.getElementById('arm-filter').value;
+  let barsHTML = '';
+  for (const s of sums) {
+    if (filter !== 'all' && s.arm_id !== filter) continue;
+    const arm = arms[s.arm_id];
+    const ew = arm?.current_decision?.expert_weights || {};
+    const entries = Object.entries(ew).filter(([,v]) => v > 0.001).sort((a,b) => b[1]-a[1]);
+    const cash = arm?.current_decision?.cash_pct || 0;
+    const segs = entries.map(([k, v], i) => `<div title="${esc(k)}: ${(v*100).toFixed(1)}%" style="width:${(v*100).toFixed(1)}%;background:${EXP_COLORS[i%EXP_COLORS.length]}"></div>`).join('');
+    const labels = entries.map(([k, v], i) => `<span style="margin-right:10px"><i class="swatch" style="background:${EXP_COLORS[i%EXP_COLORS.length]}"></i> ${esc(k)} ${(v*100).toFixed(1)}%</span>`).join('');
+    barsHTML += `<div style="margin-bottom:14px">
+      <div style="display:flex;justify-content:space-between;font-family:var(--mono);font-size:12px">
+        <strong style="color:${ARM_COLORS[s.arm_id]||'#e6ecf5'}">${esc(armLabel(s.arm_id))}</strong>
+        <span class="muted">Nakit: ${Number(cash).toFixed(1)}% · Gross: ${Number(arm?.gross_leverage||0).toFixed(2)}x</span>
+      </div>
+      <div class="weight-bar">${segs}</div>
+      <div style="font-size:11px;font-family:var(--mono);color:var(--muted)">${labels || 'Tamamen nakitte'}</div>
+    </div>`;
+  }
+  document.getElementById('weights-bars').innerHTML = barsHTML || '<div class="empty">Ağırlık verisi yok</div>';
+
+  const stats = Object.values(d.experts?.stats || {});
+  stats.sort((a,b) => (b.rolling_sharpe||0) - (a.rolling_sharpe||0));
+  const catalog = Object.fromEntries((d.experts?.catalog || []).map(m => [m.id, m]));
+  document.getElementById('experts-table').innerHTML = `<thead><tr>
+    <th class="left">Uzman</th><th>Durum</th><th>Min $</th><th>Gölge $</th><th>Getiri</th><th>Sharpe</th><th>MaxDD</th><th>Adım</th>
+  </tr></thead><tbody>` + stats.map(st => {
+    const m = catalog[st.expert_id] || {};
+    return `<tr>
+      <td class="left"><strong>${esc(st.expert_id)}</strong></td>
+      <td><span class="pill ${m.status==='active'?'ok':(m.status==='falsified'?'bad':'warn')}">${esc(m.status||'-')}</span></td>
+      <td>${fmtUSD2(m.min_capital_usd)}</td>
+      <td>${fmtUSD2(st.shadow_equity)}</td>
+      <td class="${st.total_return_pct>=0?'pos':'neg'}">${fmtPct(st.total_return_pct)}</td>
+      <td>${Number(st.rolling_sharpe||0).toFixed(2)}</td>
+      <td>${Number(st.max_drawdown_pct||0).toFixed(2)}%</td>
+      <td>${st.steps_tracked}</td>
+    </tr>`;
+  }).join('') + '</tbody>';
+}
+
+function renderDecisions(arms) {
+  const filter = document.getElementById('arm-filter').value;
+  const items = [];
+  for (const [id, arm] of Object.entries(arms || {})) {
+    if (filter !== 'all' && id !== filter) continue;
+    for (const tl of (arm.turn_logs || [])) items.push({id, tl});
+  }
+  items.sort((a,b) => (b.tl.as_of_ms||0) - (a.tl.as_of_ms||0));
+  document.getElementById('dec-count').textContent = items.length + ' AI kararı';
+  if (!items.length) {
+    document.getElementById('decisions-list').innerHTML = '<div class="empty">Bu kayıtta AI karar günlüğü yok (deterministik çalıştırma veya henüz wake gerçekleşmedi).</div>';
+    return;
+  }
+  document.getElementById('decisions-list').innerHTML = items.map(({id, tl}) => {
+    const dec = tl.decision || {};
+    const ew = Object.entries(dec.expert_weights||{}).filter(([,v])=>v>0).map(([k,v])=>`${k}:${(v*100).toFixed(0)}%`).join(', ');
+    return `<div class="decision-item">
+      <div class="decision-head">
+        <span><strong style="color:${ARM_COLORS[id]||'#e6ecf5'}">${esc(armLabel(id))}</strong> · ${fmtDate(tl.as_of_ms)} · <span class="pill">${esc(tl.trigger)}</span> ${dec.used_fallback?'<span class="pill bad">FALLBACK</span>':''}</span>
+        <span>Liste ${fmtUSD(tl.total_cost_usd)} · Nakit ${fmtUSD(tl.cash_cost_usd)} · ${(tl.calls||[]).length} çağrı · Nakit %${Number(dec.cash_pct||0).toFixed(0)} · Gross ${Number(dec.target_gross||0).toFixed(2)}x · Stop ${(Number(dec.stop_loss_pct||0)*100).toFixed(0)}%</span>
+      </div>
+      <div class="muted" style="font-family:var(--mono);font-size:11px;margin-bottom:4px">Uzmanlar: ${esc(ew || 'nakit')}</div>
+      <div class="thesis"><strong>Tez:</strong> ${esc(dec.thesis || '-')}${dec.risk_plan ? '\n<strong>Risk Planı:</strong> ' + esc(dec.risk_plan) : ''}</div>
+    </div>`;
+  }).join('');
+}
+
+function renderTrades(arms) {
+  const filter = document.getElementById('arm-filter').value;
+  const q = document.getElementById('search-input').value.trim().toUpperCase();
+  const rows = [];
+  for (const [id, arm] of Object.entries(arms || {})) {
+    if (filter !== 'all' && id !== filter) continue;
+    for (const tr of (arm.trade_history || [])) {
+      if (q && !String(tr.symbol).toUpperCase().includes(q) && !String(tr.reason).toUpperCase().includes(q)) continue;
+      rows.push({id, ...tr});
+    }
+  }
+  rows.sort((a,b) => (b.as_of_ms||0) - (a.as_of_ms||0));
+  document.getElementById('trade-count').textContent = `${rows.length} işlem (son 300 gösteriliyor)`;
+  if (!rows.length) {
+    document.getElementById('trades-table').innerHTML = '<tbody><tr><td class="empty" colspan="8">İşlem geçmişi yok (eski raporlar işlem listesi içermez; yeni çalıştırmalar kaydeder).</td></tr></tbody>';
+    return;
+  }
+  const sliced = rows.slice(0, 300);
+  document.getElementById('trades-table').innerHTML = `<thead><tr>
+    <th class="left">Zaman</th><th class="left">Kol</th><th class="left">Sembol</th><th>Yön</th><th>Neden</th><th>Miktar</th><th>Fiyat</th><th>Komisyon $</th><th>Stop PnL $</th>
+  </tr></thead><tbody>` + sliced.map(r => `<tr>
+    <td class="left">${fmtDate(r.as_of_ms)}</td>
+    <td class="left" style="color:${ARM_COLORS[r.id]||'#e6ecf5'}">${esc(armLabel(r.id))}</td>
+    <td class="left"><strong>${esc(r.symbol)}</strong></td>
+    <td class="${r.side==='buy'?'pos':'neg'}">${esc(r.side).toUpperCase()}</td>
+    <td><span class="pill ${r.reason==='stop'||r.reason==='liquidation'||r.reason==='risk_unwind'?'bad':''}">${esc(r.reason)}</span></td>
+    <td>${Number(r.qty).toFixed(4)}</td>
+    <td>${Number(r.price).toFixed(5)}</td>
+    <td>${fmtUSD(r.fee_usd)}</td>
+    <td class="${r.pnl_usd>=0?'pos':'neg'}">${r.pnl_usd ? fmtUSD2(r.pnl_usd) : '-'}</td>
+  </tr>`).join('') + '</tbody>';
+}
+
+document.getElementById('source-select').addEventListener('change', e => { selectedSource = e.target.value; loadState(); });
+document.getElementById('arm-filter').addEventListener('change', render);
+document.getElementById('search-input').addEventListener('input', () => { if (currentPayload) { renderPositions(currentPayload.data?.arms||{}); renderTrades(currentPayload.data?.arms||{}); } });
+document.getElementById('refresh-btn').addEventListener('click', async () => { await loadSources(); await loadState(); });
+document.querySelectorAll('.tab').forEach(btn => btn.addEventListener('click', () => {
+  activeTab = btn.dataset.tab;
+  document.querySelectorAll('.tab').forEach(b => b.classList.toggle('active', b === btn));
+  for (const t of ['overview','positions','weights','decisions','trades']) {
+    document.getElementById('tab-' + t).style.display = (t === activeTab ? 'block' : 'none');
+  }
+}));
+
+(async () => {
+  await loadSources();
+  await loadState();
+  setInterval(async () => { await loadSources(); await loadState(); }, 10000);
+})();
+</script>
+</body>
+</html>

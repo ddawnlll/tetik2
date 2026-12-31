@@ -40,6 +40,20 @@ func (s *shadow) writePaperReview(ctx context.Context, review paperReviewClosed)
 	if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS go_paper_episode(sequence INTEGER PRIMARY KEY, episode_id INTEGER NOT NULL UNIQUE)`); err != nil {
 		return err
 	}
+	if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS go_paper_episode_detail(
+		episode_id         INTEGER PRIMARY KEY,
+		entry_ticks        INTEGER NOT NULL,
+		initial_stop_ticks INTEGER NOT NULL,
+		exit_ticks         INTEGER NOT NULL,
+		exit_reason        TEXT NOT NULL,
+		mfe_ticks          INTEGER NOT NULL,
+		mae_ticks          INTEGER NOT NULL,
+		fees_micro_usd     INTEGER NOT NULL,
+		funding_micro_usd  INTEGER NOT NULL,
+		wake_id            INTEGER NOT NULL
+	)`); err != nil {
+		return err
+	}
 	var existing int64
 	err = tx.QueryRowContext(ctx, `SELECT episode_id FROM go_paper_episode WHERE sequence=?`, review.Open.Sequence).Scan(&existing)
 	if err == nil {
@@ -65,6 +79,11 @@ func (s *shadow) writePaperReview(ctx context.Context, review paperReviewClosed)
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO go_paper_episode VALUES(?,?)`, review.Open.Sequence, id); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO go_paper_episode_detail VALUES(?,?,?,?,?,?,?,?,?,?)`,
+		id, review.Open.EntryPrice, review.Open.InitialStop, review.ExitPrice, review.ExitReason,
+		review.Open.MFETicks, review.Open.MAETicks, review.FeesPaid, review.FundingDelta, review.Open.WakeID); err != nil {
 		return err
 	}
 	return tx.Commit()

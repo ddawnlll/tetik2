@@ -70,27 +70,28 @@ type LivePaperState struct {
 
 // LivePaperPosition is one open or closed shadow position.
 type LivePaperPosition struct {
-	ID         int64      `json:"id"`
-	Symbol     string     `json:"symbol"`
-	Side       Side       `json:"side"`
-	Strategy   Strategy   `json:"strategy"`
-	AlertMS    int64      `json:"alert_ms"`
-	EntryMS    int64      `json:"entry_ms"`
-	Entry      int64      `json:"entry_e8"`
-	QtyE8      int64      `json:"qty_e8"`
-	Stop       int64      `json:"stop_e8"`
-	Target     int64      `json:"target_e8"`
-	RiskMicro  int64      `json:"risk_micro_usdt"`
-	CostPPM    int64      `json:"cost_ppm"`
-	HoldMS     int64      `json:"hold_ms"`
-	ScoreTotal int64      `json:"score_total"`
-	LastBarMS  int64      `json:"last_bar_ms"`
-	Status     string     `json:"status"`
-	ExitMS     int64      `json:"exit_ms,omitempty"`
-	Exit       int64      `json:"exit_e8,omitempty"`
-	PnLMicro   int64      `json:"pnl_micro_usdt,omitempty"`
-	RPPM       int64      `json:"r_ppm,omitempty"`
-	Reason     ExitReason `json:"reason,omitempty"`
+	ID          int64      `json:"id"`
+	Symbol      string     `json:"symbol"`
+	Side        Side       `json:"side"`
+	Strategy    Strategy   `json:"strategy"`
+	AlertMS     int64      `json:"alert_ms"`
+	EntryMS     int64      `json:"entry_ms"`
+	Entry       int64      `json:"entry_e8"`
+	QtyE8       int64      `json:"qty_e8"`
+	Stop        int64      `json:"stop_e8"`
+	Target      int64      `json:"target_e8"`
+	RiskMicro   int64      `json:"risk_micro_usdt"`
+	CostPPM     int64      `json:"cost_ppm"`
+	HoldMS      int64      `json:"hold_ms"`
+	ScoreTotal  int64      `json:"score_total"`
+	LastBarMS   int64      `json:"last_bar_ms"`
+	PassiveFill bool       `json:"passive_fill,omitempty"`
+	Status      string     `json:"status"`
+	ExitMS      int64      `json:"exit_ms,omitempty"`
+	Exit        int64      `json:"exit_e8,omitempty"`
+	PnLMicro    int64      `json:"pnl_micro_usdt,omitempty"`
+	RPPM        int64      `json:"r_ppm,omitempty"`
+	Reason      ExitReason `json:"reason,omitempty"`
 }
 
 // LivePaperOrder is one pending limit entry.
@@ -576,7 +577,20 @@ func (b *LivePaper) Step(ctx context.Context, report *LiveReport, nowMS int64, s
 			}
 			continue
 		}
-		if err := b.fillOrder(&order, fill, fillMS); err != nil {
+		// Conservative fill-bar rule for passive limit fills: if the fill bar
+		// itself hit the structural stop, keep last_bar_ms at fillMS so the stop
+		// executes; otherwise advance last_bar_ms past the fill bar so an
+		// optimistic same-bar target touch is never credited.
+		nextBarMS := satAdd(fillMS, M5MS)
+		for _, bar := range bars {
+			if bar.OpenMS == fillMS {
+				if (order.Side == Long && bar.Low <= order.Stop) || (order.Side == Short && bar.High >= order.Stop) {
+					nextBarMS = fillMS
+				}
+				break
+			}
+		}
+		if err := b.fillOrder(&order, fill, fillMS, nextBarMS); err != nil {
 			return nil, err
 		}
 		opened++
@@ -799,7 +813,7 @@ func (b *LivePaper) insertOrder(plan *TradePlan, qty, score, createdMS int64) er
 }
 
 // fillOrder marks an order filled and opens its position in one transaction.
-func (b *LivePaper) fillOrder(order *LivePaperOrder, price, entryMS int64) error {
+func (b *LivePaper) fillOrder(order *LivePaperOrder, price, entryMS, lastBarMS int64) error {
 	tx, err := b.db.Begin()
 	if err != nil {
 		return err
@@ -812,10 +826,10 @@ func (b *LivePaper) fillOrder(order *LivePaperOrder, price, entryMS int64) error
 		INSERT INTO paper_positions
 		(symbol, side, strategy, alert_ms, entry_ms, entry_e8, qty_e8, stop_e8,
 		 target_e8, risk_micro_usdt, cost_ppm, hold_ms, score_total, last_bar_ms, status)
-		VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?5, 'open')`,
+		VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, 'open')`,
 		order.Symbol, string(order.Side), string(order.Strategy), order.CreatedMS, entryMS,
 		price, order.QtyE8, order.Stop, order.Target, order.RiskMicro, order.CostPPM,
-		order.HoldMS, order.ScoreTotal); err != nil {
+		order.HoldMS, order.ScoreTotal, lastBarMS); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -867,7 +881,11 @@ func walkLivePosition(position *LivePaperPosition, bars []Bar, nowMS int64) (*li
 			}
 			return &liveExit{price: fill, exitMS: satAdd(bar.OpenMS, M5MS), reason: ExitStop}, last
 		}
-		reached := (long && bar.High >= position.Target) || (!long && bar.Low <= position.Target)
+		// Conservative fill-bar rule (matching Experiment 004 and internal/sim):
+		// for a passive limit fill, a stop CAN fire on the fill bar whereas an
+		// optimistic target fill on the fill bar is suppressed.
+		allowTarget := !(position.PassiveFill && bar.OpenMS == position.EntryMS)
+		reached := allowTarget && ((long && bar.High >= position.Target) || (!long && bar.Low <= position.Target))
 		if reached {
 			return &liveExit{price: position.Target, exitMS: satAdd(bar.OpenMS, M5MS), reason: ExitTarget}, last
 		}

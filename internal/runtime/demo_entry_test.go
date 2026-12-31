@@ -20,6 +20,7 @@ import (
 
 	"tetik/internal/binance"
 	"tetik/internal/config"
+	"tetik/internal/execution"
 	"tetik/internal/guard"
 	"tetik/internal/ledger"
 )
@@ -355,7 +356,7 @@ func TestDemoEntryAccountDownAfterFill(t *testing.T) {
 	}
 }
 
-// TestDemoEntrySlowExchange: usual delays must not halt or close a good trade.
+// TestDemoEntrySlowExchange: a deadline miss locks new entries and preserves the confirmed stop.
 func TestDemoEntrySlowExchange(t *testing.T) {
 	r := newDemoRig(t)
 	r.x.fill, r.x.delay = 4, 300*time.Millisecond
@@ -364,9 +365,10 @@ func TestDemoEntrySlowExchange(t *testing.T) {
 	time.Sleep(4 * time.Second)
 	r.until("the kept stop", r.stopFor(4))
 	r.x.with(r.x.trigger)
-	if err := wait(); err != nil {
-		t.Fatal(err)
+	if err := wait(); !errors.Is(err, execution.ErrProtectionSlow) || r.haltReason() == "" {
+		t.Fatalf("expected a latched protection deadline alarm, got %v", err)
 	}
+	r.flat()
 }
 
 // TestDemoEntryStoppedWhileDown: a stop request must not leave a naked position.

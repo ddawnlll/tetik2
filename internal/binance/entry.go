@@ -113,6 +113,11 @@ func (d *DemoExecution) SubmitPostOnly(ctx context.Context, id string, o guard.O
 	v.Set("price", fixed.Format(o.Entry, 1))
 	var wire entryWire
 	if err := d.signed(ctx, http.MethodPost, "/fapi/v1/order", v, &wire); err != nil {
+		var response apiError
+		if errors.As(err, &response) && response.Code == -5022 {
+			// Preserve the staged journal and lookup requirement on any POST error.
+			return empty, errors.Join(execution.ErrPostOnlyRejected, err)
+		}
 		return empty, err
 	}
 	if wire.Side != wireSide(o.Direction) || !equalsUnits(wire.Quantity, 3, o.Lots) || !equalsUnits(wire.Price, 1, o.Entry) {

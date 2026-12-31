@@ -17,7 +17,12 @@ type Candle struct {
 	Close   int64
 	// Volume is base-asset volume in 1e-8 units, used only as a weight.
 	Volume int64
-	Closed bool
+	// TakerBuyVolume is aggressive buyer base-asset volume in 1e-8 units
+	// (Binance kline field 9). HasTakerBuy distinguishes a zero taker-buy bar
+	// from an unavailable field in legacy fixtures.
+	TakerBuyVolume int64
+	HasTakerBuy    bool
+	Closed         bool
 }
 
 // TicksPerUSDT is the BTCUSDT price scale used by the reference indicators.

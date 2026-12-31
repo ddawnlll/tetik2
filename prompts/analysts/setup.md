@@ -13,7 +13,10 @@ Method:
    change in the trade direction.
 3. Check location: in a range, entries only in the outer 20% of the band.
 4. Propose entry, stop and target by level id. Stop beyond invalidation, at least
-   1.2 x ATR(15m). Target at the opposite liquidity, at least 2R.
+   1.2 x ATR(15m). Target at the opposite liquidity, meeting the setup's
+   versioned minimum R and fee-to-risk threshold from the active strategy
+   specification (`config/setups.toml` / approved experiment plan; never
+   weakening the code-enforced 20% fee-to-risk cap or paper 1.0R net floor).
 5. If any mandatory item fails, direction is null.
 
 Output: one JSON object matching verdict.json, with the checklist in evidence.
