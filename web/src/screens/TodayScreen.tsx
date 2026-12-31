@@ -83,9 +83,9 @@ export function TodayScreen({ mainClass, data }: TodayScreenProps) {
           </div>
         </div>
 
-        {data.hasPosition ? (
+        {data.hasPosition || data.openMicroUsdt !== null ? (
           <div class="tk-metric">
-            <div class="c-mut">Açık işlem</div>
+            <div class="c-mut">Gerçekleşmemiş</div>
             <div class={`tk-metric-val ${openCls}`}>
               {data.openMicroUsdt !== null
                 ? formatMicroUsdt(data.openMicroUsdt, 2, true)
@@ -350,14 +350,6 @@ export function TodayScreen({ mainClass, data }: TodayScreenProps) {
         </div>
       ) : (
         <section class="tk-live-chart-empty" aria-label="Grafik durumu">
-          <div class="tfr tk-tfr">
-            <span class="wide tk-tfr-sym">BTCUSDT</span>
-            {['5 dk', '15 dk', '1 sa'].map((label) => (
-              <button key={label} type="button" class="nav tk-tf-btn" disabled>
-                {label}
-              </button>
-            ))}
-          </div>
           {data.liveLevels &&
           (data.liveLevels.markTicks !== null ||
             data.liveLevels.entryTicks !== null ||

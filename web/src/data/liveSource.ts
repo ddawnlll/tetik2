@@ -196,6 +196,22 @@ function boardBodyToMarkdown(body: unknown): string {
   return String(body);
 }
 
+const DESK_RISK: Record<string, string> = {
+  normal: 'risk normal',
+  elevated: 'risk yükselmiş',
+  avoid: 'uzak dur',
+};
+
+/** The news analyst never gives a direction; its first evidence item is the risk state. */
+function deskNewsRisk(board: readonly { author: string | null; body: unknown }[]): string | undefined {
+  const body = board.find((b) => b.author === 'news')?.body as
+    | { verdict?: { evidence?: Array<{ claim?: unknown }> } }
+    | null
+    | undefined;
+  const claim = body?.verdict?.evidence?.[0]?.claim;
+  return typeof claim === 'string' ? DESK_RISK[claim] : undefined;
+}
+
 function boardKindLabel(kind: string | null): string {
   switch (kind) {
     case 'Alert':
@@ -512,7 +528,8 @@ export function buildLiveModel(
 
   // --- Desk (Masa) from /api/board + /api/desk/{id} ---
   const deskView = snap.desk;
-  const roleOrder = ['Trader', 'Yapı', 'Kurulum', 'Akış', 'Kaynak', 'Haber', 'Şüpheci'];
+  // Only roles that `tetik desk` calls; any other recorded role is added below.
+  const roleOrder = ['Yapı', 'Kurulum', 'Akış', 'Haber', 'Şüpheci'];
   const verdictsByRole = new Map<string, { prob: number | null; prev: number | null; dir: string | null }>();
 
   if (deskView) {
@@ -534,6 +551,21 @@ export function buildLiveModel(
   }
 
   const allRoles = Array.from(new Set([...roleOrder, ...verdictsByRole.keys()]));
+  const deskSides = (deskView?.verdicts ?? [])
+    .filter((v) => v.role !== 'skeptic' && v.direction)
+    .map((v) => v.direction);
+  const deskHasThesis = ['long', 'short'].some((d) => deskSides.filter((s) => s === d).length >= 2);
+  const newsRisk = deskNewsRisk(deskView?.board ?? []);
+  const deskSay = (name: string): string => {
+    const info = verdictsByRole.get(name);
+    if (!info) {
+      if (!deskView) return 'bekliyor';
+      return name === 'Şüpheci' && !deskHasThesis ? 'ortak tez çıkmadı' : 'yanıt vermedi';
+    }
+    if (info.prob !== null) return '';
+    if (name === 'Haber') return newsRisk ?? 'risk okunamadı';
+    return info.dir ? sideLabel(info.dir) : 'yön yok';
+  };
   const deskAgents = allRoles.map((name) => {
     const info = verdictsByRole.get(name);
     const on = ui.selectedDeskRole === name;
@@ -541,13 +573,13 @@ export function buildLiveModel(
     return {
       name,
       selected: on,
-      ariaLabel: `${name}${info?.prob !== null && info?.prob !== undefined ? `, yüzde ${info.prob}` : ''}, yalnızca bunu göster`,
+      ariaLabel: `${name}${info?.dir ? `, ${sideLabel(info.dir)}` : ''}${info?.prob !== null && info?.prob !== undefined ? `, yüzde ${info.prob}` : `, ${deskSay(name)}`}, yalnızca bunu göster`,
       stemHeight: (idle ? '6px' : '10px') as '22px' | '10px' | '6px',
       highlighted: on,
       idle,
       prob: info?.prob ?? null,
       prevProb: info?.prev ?? null,
-      sayText: info ? (info.prob !== null ? '' : (info.dir ?? 'kayıtlı')) : 'çağrılmadı',
+      sayText: deskSay(name),
       onPick: () => actions.onSelectDeskRole(on ? '' : name),
     };
   });
@@ -583,11 +615,16 @@ export function buildLiveModel(
   }
 
   const deskSessions = distinctDeskIds.map((id) => {
-    const sample = (snap.board ?? []).find((b) => b.desk_id === id);
+    const rows = (snap.board ?? []).filter((b) => b.desk_id === id);
+    const decision = rows.find((b) => b.kind === 'Decision');
+    const sample = decision ?? rows[0];
+    const title = decision
+      ? boardBodyToMarkdown(decision.body).split('\n')[0]!.replace(/\*/g, '').trim().slice(0, 60)
+      : '';
     return {
       id: String(id),
       at: sample?.at ? formatTimeTR(sample.at) : `#${id}`,
-      act: sample?.kind ? `${boardKindLabel(sample.kind)} (#${id})` : `Masa #${id}`,
+      act: title || (sample?.kind ? `${boardKindLabel(sample.kind)} (#${id})` : `Masa #${id}`),
       selected: snap.selectedDeskId === id,
       onPick: () => actions.onSelectDesk(id),
     };
@@ -832,7 +869,8 @@ export function buildLiveModel(
       dayMicroUsdt,
       dayUnavailableText,
       hasPosition,
-      openMicroUsdt,
+      // Flat is a real zero only when the paper state itself says there is no position.
+      openMicroUsdt: openMicroUsdt ?? (shadowState?.position === null && !stPos ? 0 : null),
       riskLine1,
       riskLine2,
       dimmed: isStaleOrLost || equityFromLedgerFallback,

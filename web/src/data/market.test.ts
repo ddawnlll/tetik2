@@ -36,6 +36,50 @@ const model = (over: Partial<LiveSnapshot>) =>
     { onNavigate: () => {} } as unknown as LiveActions,
   );
 
+const desk = (verdicts: Array<[string, string | null, number | null]>): Partial<LiveSnapshot> => {
+  const board = [
+    { id: 3, desk_id: 1, at: NOW, author: 'desk', kind: 'Decision', round: 3, body: { summary: '**Beklemede**\nNeden' } },
+    { id: 2, desk_id: 1, at: NOW, author: 'news', kind: 'Verdict', round: 1, body: { summary: 'x', verdict: { evidence: [{ claim: 'elevated' }] } } },
+  ];
+  return {
+    board,
+    selectedDeskId: 1,
+    desk: {
+      desk: { id: 1, trigger_id: 't', dossier_id: null, started_at: NOW, ended_at: NOW, decision: 'Beklemede' },
+      board,
+      verdicts: verdicts.map(([role, direction, p_win]) => ({ role, model: 'm', direction, p_win, round: 1, outcome_hit: null })),
+    },
+  };
+};
+
+describe('desk and open result', () => {
+  it('explains every desk row and names the decision', () => {
+    const d = model(desk([['structure', 'long', 0.47], ['setup', null, null], ['news', null, null]])).desk;
+    expect(d.agents.map((a) => [a.name, a.prob, a.sayText])).toEqual([
+      ['Yapı', 47, ''],
+      ['Kurulum', null, 'yön yok'],
+      ['Akış', null, 'yanıt vermedi'],
+      ['Haber', null, 'risk yükselmiş'],
+      ['Şüpheci', null, 'ortak tez çıkmadı'],
+    ]);
+    expect(d.sessions[0]!.act).toBe('Beklemede');
+    const failed = model(desk([['structure', 'long', 0.5], ['flow', 'long', 0.5]])).desk;
+    expect(failed.agents.at(-1)!.sayText).toBe('yanıt vermedi');
+  });
+
+  it('shows a zero open result only when the paper state reports no position', () => {
+    const shadow = (position: null | undefined | { unrealized_micro_usdt?: number }) =>
+      model({
+        shadow: { available: true, age_ms: 0, fresh: true, path: '', error: null, state: { updated_ms: NOW, position } },
+      }).today.openMicroUsdt;
+    expect(shadow(null)).toBe(0);
+    expect(shadow(undefined)).toBeNull();
+    expect(shadow({})).toBeNull();
+    expect(shadow({ unrealized_micro_usdt: -1_250_000 })).toBe(-1_250_000);
+    expect(model({}).today.openMicroUsdt).toBeNull();
+  });
+});
+
 describe('market panels', () => {
   it('summarizes candles and refuses short or invalid series', () => {
     const s = summarizeCandles(candles(289))!;
