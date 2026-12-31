@@ -1,5 +1,5 @@
 // Typed HTTP client for existing `tetik console` loopback / HTTPS remote API endpoints.
-// Never sends orders, never handles Binance API keys, only reads panels
+// Never sends orders. Reads panels, writes API keys through /api/setup (see setup.ts)
 // and invokes existing --paper-controls endpoints when authorized.
 // Inside the Android app, requests route through native Kotlin (Keystore-backed Bearer token).
 
@@ -321,7 +321,7 @@ export async function apiFetchJson<T>(
   path: string,
   token: string,
   options: {
-    method?: 'GET' | 'POST';
+    method?: 'GET' | 'POST' | 'DELETE';
     body?: string;
     timeoutMs?: number;
     fetchImpl?: typeof fetch;

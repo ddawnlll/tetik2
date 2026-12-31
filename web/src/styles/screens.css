@@ -52,6 +52,9 @@
 
 .tk-nav-btn {
   height: 44px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
 }
 
 .tk-nav-bar {
@@ -284,6 +287,74 @@
 .tk-coin-28 { width: 28px; height: 28px; font-size: 11px; }
 .tk-coin-32 { width: 32px; height: 32px; font-size: 12px; }
 .tk-coin-52 { width: 52px; height: 52px; font-size: 20px; }
+
+/* Icons */
+.tk-ico {
+  flex: none;
+  vertical-align: -0.2em;
+}
+
+:is(.tk-btn, .tk-btn-plain, .tk-link-btn, .tk-link-btn-sm, .tk-opt-btn, .tk-subtab-btn, .tk-halt-btn, .tk-del-hold, .tk-center-link, .tk-search-web, .tk-menu-foot button) {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+:is(.tk-btn, .tk-opt-btn, .tk-halt-btn, .tk-center-link) {
+  justify-content: center;
+}
+
+.tk-icon-btn {
+  width: 44px;
+  height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.tk-status-strip,
+.tk-setup-state {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tk-setup-state {
+  margin: 0;
+}
+
+/* Setup window */
+.tk-setup {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding: 20px 24px 24px;
+  max-height: calc(100dvh - 96px);
+  overflow-y: auto;
+}
+
+.tk-setup:focus {
+  outline: none;
+}
+
+.tk-setup-form {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.tk-setup-list {
+  max-width: 620px;
+  margin-top: 12px;
+}
+
+.tk-setup-list dd {
+  justify-content: flex-end;
+}
+
+.tk-sys-h1.tk-sys-h1-flat {
+  margin: 0;
+}
 
 /* Buttons & Controls */
 .tk-btn {
@@ -1476,6 +1547,7 @@
 /* Responsive Breakpoints (matching Main.dc.html) */
 @media (max-width: 1280px) {
   .tk .word { display: none; }
+  .tk .tk-menu { column-gap: 14px; }
   .tk .find { min-width: 120px; }
   .tk .two {
     grid-template-columns: minmax(0, 1fr) 320px;
@@ -1494,6 +1566,11 @@
     grid-column: 2;
     padding-bottom: 32px;
   }
+}
+
+/* Between phone and desktop the labels alone fit in one row. */
+@media (min-width: 701px) and (max-width: 1140px) {
+  .tk .tk-nav-btn .tk-ico { display: none; }
 }
 
 @media (max-width: 860px) {
@@ -1551,6 +1628,9 @@
     min-width: 86px;
     padding: 0 10px;
   }
+  .tk .haltb .tk-ico {
+    display: none;
+  }
   .tk .menupane {
     position: fixed;
     left: 16px;
@@ -1563,6 +1643,13 @@
     width: 100%;
     justify-content: space-between;
     gap: 0;
+  }
+  .tk .tk-nav-btn {
+    flex-direction: column;
+    justify-content: center;
+    gap: 2px;
+    height: 50px;
+    font-size: 12px;
   }
   .tk .sc,
   .tk .rt {

@@ -4,6 +4,8 @@ import { useEffect, useRef } from 'preact/hooks';
 import type { JSX } from 'preact';
 import { MarkdownView } from '../components/MarkdownView';
 import type { DeskScreenData } from '../data/types';
+import { RotateCcw, Send } from 'lucide-preact';
+import { Icon } from '../components/Icon';
 
 interface DeskScreenProps {
   mainClass: string;
@@ -132,6 +134,7 @@ export function DeskScreen({ mainClass, data }: DeskScreenProps) {
           </div>
           {data.canReplay ? (
             <button type="button" class="tk-btn" onClick={data.onReplay}>
+              <Icon as={RotateCcw} />
               {data.replayLabel}
             </button>
           ) : null}
@@ -220,6 +223,7 @@ export function DeskScreen({ mainClass, data }: DeskScreenProps) {
             />
           </div>
           <button type="submit" class="tk-btn" disabled={!data.askAvailable}>
+            <Icon as={Send} />
             Sor
           </button>
         </form>

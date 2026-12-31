@@ -5,6 +5,8 @@ import type { JSX } from 'preact';
 import type { SearchCoinItem } from '../data/types';
 import { toneClass } from '../lib/format';
 import { CoinIcon } from './CoinIcon';
+import { Globe } from 'lucide-preact';
+import { Icon } from './Icon';
 
 interface SearchModalProps {
   open: boolean;
@@ -137,6 +139,7 @@ export function SearchModal({
                 onWebSearch(trimmed);
               }}
             >
+              <Icon as={Globe} />
               İnternette ara: <span class="fw-600 c-hi">{trimmed}</span>
             </button>
           ) : null}

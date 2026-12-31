@@ -968,7 +968,11 @@ export function buildLiveModel(
           { label: 'Sembol', value: shadowState?.symbol ?? 'BTCUSDT' },
           {
             label: 'Durum',
-            value: confirmedHalted ? 'Durduruldu' : 'Çalışıyor',
+            value: confirmedHalted
+              ? 'Durduruldu'
+              : shadowState && !isStaleOrLost
+                ? 'Çalışıyor'
+                : 'Güncel durum yok',
             tone: confirmedHalted ? 'dn' : undefined,
           },
           {
@@ -977,7 +981,7 @@ export function buildLiveModel(
           },
           { label: 'Borsaya yazma', value: rawMode === 'live' ? 'Kapalı (salt okunur)' : 'Yok' },
         ],
-        note: 'Anahtarlar tarayıcıya hiç girmez, yalnızca sunucu ortam değişkenlerinde tutulur.',
+        note: 'Anahtarlar yalnızca sunucuda tutulur ve geri gösterilmez.',
         canDelete: false,
         onDeleteComplete: () => {},
       },

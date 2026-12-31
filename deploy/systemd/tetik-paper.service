@@ -12,6 +12,9 @@ User=tetik
 Group=tetik
 WorkingDirectory=/opt/tetik
 EnvironmentFile=/etc/tetik/tetik-paper.env
+# Optional: model keys saved by `tetik console --secrets-dir /etc/tetik/secrets`.
+# Never add binance-demo.env here.
+EnvironmentFile=-/etc/tetik/secrets/model.env
 UnsetEnvironment=BINANCE_API_KEY BINANCE_API_SECRET TETIK_DEMO_API_KEY TETIK_DEMO_API_SECRET
 ExecStart=/opt/tetik/bin/tetik shadow --paper-tools
 Restart=on-failure

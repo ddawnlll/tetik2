@@ -12,6 +12,8 @@ import {
   microPnlTone,
   toneClass,
 } from '../lib/format';
+import { ArrowRight, X } from 'lucide-preact';
+import { Icon } from '../components/Icon';
 
 interface TodayScreenProps {
   mainClass: string;
@@ -111,6 +113,7 @@ export function TodayScreen({ mainClass, data }: TodayScreenProps) {
                   class="tk-link-btn tk-order-cancel"
                   onClick={o.onCancel}
                 >
+                  <Icon as={X} size={16} />
                   Vazgeç
                 </button>
               ) : (
@@ -420,6 +423,7 @@ export function TodayScreen({ mainClass, data }: TodayScreenProps) {
             disabled={!reasoning.canOpenDesk}
             onClick={reasoning.onOpenDesk}
           >
+            <Icon as={ArrowRight} size={16} />
             Masada aç
           </button>
         </div>

@@ -5,6 +5,8 @@ import { HoldButton } from '../components/HoldButton';
 import { MarkdownView } from '../components/MarkdownView';
 import type { CoinScreenData } from '../data/types';
 import { toneClass } from '../lib/format';
+import { Globe, MessagesSquare, Sparkles, Star, X } from 'lucide-preact';
+import { Icon } from '../components/Icon';
 
 interface CoinScreenProps {
   mainClass: string;
@@ -14,20 +16,7 @@ interface CoinScreenProps {
 function SourceBadge({ icon }: { icon: 'x' | 'tg' | 'web' }) {
   if (icon === 'x') return <img src="/logos/x.svg" alt="" width={18} height={18} />;
   if (icon === 'tg') return <img src="/logos/telegram.svg" alt="" width={18} height={18} />;
-  return (
-    <svg
-      aria-hidden="true"
-      width="18"
-      height="18"
-      viewBox="0 0 18 18"
-      fill="none"
-      stroke="#85837a"
-      stroke-width="1.5"
-    >
-      <circle cx="9" cy="9" r="7.5" />
-      <path d="M1.5 9h15M9 1.5c5 4.5 5 10.5 0 15c-5-4.5-5-10.5 0-15" />
-    </svg>
-  );
+  return <Icon as={Globe} />;
 }
 
 export function CoinScreen({ mainClass, data }: CoinScreenProps) {
@@ -56,6 +45,7 @@ export function CoinScreen({ mainClass, data }: CoinScreenProps) {
             title={data.canWatch ? undefined : data.watchDisabledReason}
             onClick={data.onToggleWatch}
           >
+            <Icon as={Star} />
             {data.watched ? 'İzleniyor' : 'İzle'}
           </button>
         </div>
@@ -127,6 +117,7 @@ export function CoinScreen({ mainClass, data }: CoinScreenProps) {
               disabled={!data.analysisAvailable}
               onClick={data.onAnalyse}
             >
+              <Icon as={Sparkles} />
               {data.analysisButtonLabel}
             </button>
           </div>
@@ -293,6 +284,7 @@ export function CoinScreen({ mainClass, data }: CoinScreenProps) {
               title={ticket.canAskDesk ? undefined : ticket.askDeskDisabledReason}
               onClick={ticket.onAskDesk}
             >
+              <Icon as={MessagesSquare} size={16} />
               Önce masaya sor
             </button>
 
@@ -307,6 +299,7 @@ export function CoinScreen({ mainClass, data }: CoinScreenProps) {
                     class="tk-link-btn tk-order-cancel"
                     onClick={o.onCancel}
                   >
+                    <Icon as={X} size={16} />
                     Vazgeç
                   </button>
                 ) : (

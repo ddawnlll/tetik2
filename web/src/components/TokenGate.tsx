@@ -6,6 +6,8 @@
 import { useState } from 'preact/hooks';
 import type { JSX } from 'preact';
 import { getAndroidState, isAndroidApp, saveAndroidServerConfig } from '../lib/platform';
+import { FlaskConical, KeyRound, LogIn, UserRound } from 'lucide-preact';
+import { Icon } from './Icon';
 
 interface TokenGateProps {
   error?: string;
@@ -179,6 +181,7 @@ export function TokenGate({
 
         <div class="tk-gate-actions" style={{ flexWrap: 'wrap' }}>
           <button type="submit" class="tk-btn" disabled={checking || !canSubmit}>
+            <Icon as={LogIn} />
             {checking ? 'Denetleniyor' : mode === 'credentials' ? 'Giriş yap' : 'Bağlan'}
           </button>
           <button
@@ -187,6 +190,7 @@ export function TokenGate({
             disabled={checking}
             onClick={() => setMode((m) => (m === 'credentials' ? 'token' : 'credentials'))}
           >
+            <Icon as={mode === 'credentials' ? KeyRound : UserRound} size={16} />
             {mode === 'credentials' ? 'Token ile bağlan' : 'Kullanıcı adı ve şifreyle gir'}
           </button>
           {android && onOpenDemo ? (
@@ -196,6 +200,7 @@ export function TokenGate({
               disabled={checking}
               onClick={onOpenDemo}
             >
+              <Icon as={FlaskConical} size={16} />
               Örnek veriyle dene
             </button>
           ) : null}

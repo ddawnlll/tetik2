@@ -5,6 +5,17 @@ import type { AccountMenuItem, HaltControl, HeaderAccount } from '../data/types'
 import { formatMicroUsdt, microPnlTone, toneClass } from '../lib/format';
 import { NAV_TABS, type NavScreenId, type ScreenId } from '../lib/router';
 import { HoldButton } from './HoldButton';
+import { ChevronDown, CirclePause, CirclePlay, History, LayoutDashboard, MessagesSquare, Plus, Radar, Rss, Search, Settings, SlidersHorizontal, type LucideIcon } from 'lucide-preact';
+import { Icon } from './Icon';
+
+const NAV_ICONS: Record<NavScreenId, LucideIcon> = {
+  bugun: LayoutDashboard,
+  radar: Radar,
+  kaynak: Rss,
+  masa: MessagesSquare,
+  gecmis: History,
+  ayar: Settings,
+};
 
 interface HeaderProps {
   screen: ScreenId;
@@ -88,6 +99,7 @@ export function Header({
               aria-current={isCurrent ? 'page' : undefined}
               onClick={() => onNavigate(tab.id)}
             >
+              <Icon as={NAV_ICONS[tab.id]} />
               {tab.label}
             </button>
           );
@@ -101,18 +113,7 @@ export function Header({
         aria-label="Coin veya konu ara"
         onClick={onOpenSearch}
       >
-        <svg
-          aria-hidden="true"
-          width="16"
-          height="16"
-          viewBox="0 0 16 16"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.5"
-        >
-          <circle cx="7" cy="7" r="4.75" />
-          <path d="M10.5 10.5L14 14" />
-        </svg>
+        <Icon as={Search} size={16} />
         <span class="wide">Coin ara</span>
         <span class="wide tk-find-slash">/</span>
       </button>
@@ -142,17 +143,7 @@ export function Header({
                 ) : null}
               </span>
             </span>
-            <svg
-              aria-hidden="true"
-              width="10"
-              height="10"
-              viewBox="0 0 10 10"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.5"
-            >
-              <path d="M1 3l4 4 4-4" />
-            </svg>
+            <Icon as={ChevronDown} size={16} />
           </button>
 
           {menuOpen ? (
@@ -194,9 +185,11 @@ export function Header({
               })}
               <div class="tk-menu-foot">
                 <button type="button" class="fw-500" onClick={onAddAccount}>
+                  <Icon as={Plus} size={16} />
                   Hesap ekle
                 </button>
                 <button type="button" onClick={onManageAccounts}>
+                  <Icon as={SlidersHorizontal} size={16} />
                   Hesapları yönet
                 </button>
               </div>
@@ -206,6 +199,7 @@ export function Header({
 
         <HoldButton
           className="haltb tk-halt-btn"
+          icon={halt.halted ? CirclePlay : CirclePause}
           fillVariant="hold"
           disabled={!halt.available}
           ariaLabel={haltAria}

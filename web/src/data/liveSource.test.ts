@@ -111,6 +111,25 @@ describe('liveSource fail-closed mapping', () => {
     expect(procGroup?.rows.find((r) => r.key === 'Saat farkı')?.value).toBe('Ölçülmedi');
   });
 
+  it('says running only while a fresh state proves it', () => {
+    const now = 1_700_000_000_000;
+    const status = (shadow: LiveSnapshot['shadow']) =>
+      buildLiveModel(makeSnap({ shadow }), now, BASE_UI, NOOP_ACTIONS).settings.selectedAccount.rows.find(
+        (r) => r.label === 'Durum',
+      )?.value;
+    const view = (age: number) => ({
+      available: true,
+      age_ms: age,
+      fresh: age <= STALE_THRESHOLD_MS,
+      path: 'state.json',
+      state: { updated_ms: now - age },
+      error: null,
+    });
+    expect(status(null)).toBe('Güncel durum yok');
+    expect(status(view(STALE_THRESHOLD_MS + 1))).toBe('Güncel durum yok');
+    expect(status(view(1000))).toBe('Çalışıyor');
+  });
+
   it('dims values and displays age when shadow data is older than 90 seconds', () => {
     const now = 1_700_000_200_000;
     const model = buildLiveModel(
