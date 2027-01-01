@@ -90,6 +90,8 @@ object ServerConfig {
             pathOnly == "/api/candles" ||
             pathOnly == "/api/posts" ||
             pathOnly == "/api/activity" ||
+            pathOnly == "/api/strategy" ||
+            pathOnly == "/api/models" ||
             pathOnly == "/api/setup" ||
             pathOnly.startsWith("/api/setup/") ||
             pathOnly == "/api/notifications" ||

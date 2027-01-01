@@ -2,6 +2,7 @@
 // All money values are carried in integer API units (micro-USDT, ticks, lots)
 // and formatted only at render time.
 
+import type { AccountsPanel } from './accounts';
 import type { Tone } from '../lib/format';
 import type { LevelLookup } from '../lib/markdown';
 import type { ScreenId } from '../lib/router';
@@ -177,6 +178,8 @@ export interface TodayScreenData {
   chart: TodayChartData;
   liveLevels?: TodayLiveLevelSummary;
   pulse?: PulseInfo;
+  /** Both paper accounts; absent when the rule book is not running on this server. */
+  accounts?: AccountsPanel | null;
   /** Public BTCUSDT candles, shown while no intraday equity curve exists. */
   market?: MarketSummary | null;
   reasoning: {
@@ -511,6 +514,8 @@ export interface SystemGroup {
 }
 
 export interface SettingsScreenData {
+  /** Model and level that the Trader process reports. */
+  runningModel?: string;
   canAddAccount: boolean;
   adding: boolean;
   onStartAdd: () => void;

@@ -35,6 +35,7 @@ import {
 import { CircleAlert, FlaskConical, TriangleAlert } from 'lucide-preact';
 import { Icon } from './components/Icon';
 import { SetupDialog } from './components/SetupDialog';
+import { useDemoModels, useLiveModels, type ModelsController } from './data/models';
 import { useDemoSetup, useLiveSetup, type SetupController } from './data/setup';
 
 const TOKEN_STORAGE_KEY = 'tetik_kasa_token';
@@ -232,9 +233,10 @@ interface ShellProps {
   onAddAccount: () => void;
   onManageAccounts: () => void;
   setup: SetupController;
+  models: ModelsController;
 }
 
-function Shell({ model, nav, onAddAccount, onManageAccounts, setup }: ShellProps) {
+function Shell({ model, nav, onAddAccount, onManageAccounts, setup, models }: ShellProps) {
   const [setupOpen, setSetupOpen] = useState(false);
 
   // First run: open the setup window once per browser while no key is stored.
@@ -350,6 +352,7 @@ function Shell({ model, nav, onAddAccount, onManageAccounts, setup }: ShellProps
           theme={nav.theme}
           onFlipTheme={nav.flipTheme}
           setup={setup}
+          models={models}
           onOpenSetup={() => setSetupOpen(true)}
         />
       ) : null}
@@ -368,6 +371,7 @@ function DemoApp() {
     onCloseMenu: () => nav.setMenuOpen(false),
   });
   const setup = useDemoSetup();
+  const models = useDemoModels();
   triggerRef.current = demo.triggerDeskReplayIfFirst;
 
   return (
@@ -377,6 +381,7 @@ function DemoApp() {
       onAddAccount={demo.openAddAccount}
       onManageAccounts={demo.openManageAccounts}
       setup={setup}
+      models={models}
     />
   );
 }
@@ -392,6 +397,11 @@ function LiveSession({
 }) {
   const nav = useNavigation('BTC');
   const setup = useLiveSetup(token, onUnauthorized);
+  const models = useLiveModels(
+    token,
+    setup.items.map((i) => (i.configured ? i.id : '')).join(),
+    onUnauthorized,
+  );
   const model = useLiveSource({
     token,
     coinSym: nav.coinSym,
@@ -405,6 +415,7 @@ function LiveSession({
       model={model}
       nav={nav}
       setup={setup}
+      models={models}
       onAddAccount={() => {
         nav.setMenuOpen(false);
         model.settings.onStartAdd();

@@ -2,6 +2,8 @@
 
 import type { JSX } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
+import { ModelPicker } from '../components/ModelPicker';
+import type { ModelsController } from '../data/models';
 import { HoldButton } from '../components/HoldButton';
 import type { SettingsScreenData, ThemeMode } from '../data/types';
 import { formatMicroUsdt, microPnlTone, toneClass } from '../lib/format';
@@ -24,6 +26,7 @@ interface SettingsScreenProps {
   theme: ThemeMode;
   onFlipTheme: () => void;
   setup: SetupController;
+  models: ModelsController;
   onOpenSetup: () => void;
 }
 
@@ -33,6 +36,7 @@ export function SettingsScreen({
   theme,
   onFlipTheme,
   setup,
+  models,
   onOpenSetup,
 }: SettingsScreenProps) {
   const { newAccount: nw, selectedAccount: va } = data;
@@ -348,6 +352,8 @@ export function SettingsScreen({
           )}
         </div>
       </section>
+
+      <ModelPicker models={models} running={data.runningModel ?? ''} />
 
       <section>
         <div class="tk-sec-head">

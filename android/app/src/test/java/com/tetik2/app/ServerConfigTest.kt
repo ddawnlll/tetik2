@@ -47,6 +47,8 @@ class ServerConfigTest {
         assertTrue(ServerConfig.isAllowedApiPath("/api/candles?symbol=BTC"))
         assertTrue(ServerConfig.isAllowedApiPath("/api/posts?limit=60"))
         assertTrue(ServerConfig.isAllowedApiPath("/api/activity"))
+        assertTrue(ServerConfig.isAllowedApiPath("/api/strategy"))
+        assertTrue(ServerConfig.isAllowedApiPath("/api/models"))
         assertTrue(ServerConfig.isAllowedApiPath("/api/setup"))
         assertTrue(ServerConfig.isAllowedApiPath("/api/setup/binance-demo"))
         assertTrue(ServerConfig.isAllowedApiPath("/api/devices/android-123"))
