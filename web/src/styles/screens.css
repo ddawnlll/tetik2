@@ -1277,6 +1277,55 @@
   gap: 36px;
 }
 
+.tk-pulse {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 12px;
+  margin: 8px 0 12px;
+}
+
+.tk-pulse-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--dn);
+}
+
+.tk-pulse-dot.live {
+  background: var(--up);
+  animation: tk-pulse 2s ease-in-out infinite;
+}
+
+@keyframes tk-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+.tk-act {
+  max-height: 620px;
+  overflow-y: auto;
+}
+
+.tk-act-row {
+  border-top: 1px solid var(--line);
+  padding: 10px 0;
+}
+
+.tk-act-row > summary {
+  cursor: pointer;
+}
+
+.tk-act-meta {
+  font-size: 14px;
+}
+
+.tk-act-title {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
 .tk-thread-head {
   display: flex;
   flex-wrap: wrap;
@@ -1574,6 +1623,10 @@
 }
 
 @media (max-width: 860px) {
+  .tk-desk > .tk-thread {
+    order: -1;
+  }
+
   .tk .two,
   .tk .two-left,
   .tk .desk {

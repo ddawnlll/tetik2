@@ -4,6 +4,7 @@ import { useEffect, useRef } from 'preact/hooks';
 import type { JSX } from 'preact';
 import { CoinIcon } from '../components/CoinIcon';
 import { MarkdownView } from '../components/MarkdownView';
+import { Pulse } from '../components/Activity';
 import type { TodayScreenData } from '../data/types';
 import {
   formatMicroUsdt,
@@ -420,6 +421,8 @@ export function TodayScreen({ mainClass, data }: TodayScreenProps) {
           </p>
         </section>
       )}
+
+      {data.pulse ? <Pulse pulse={data.pulse} /> : null}
 
       <section aria-live="polite" class="tk-reason">
         <div class="tk-reason-act">

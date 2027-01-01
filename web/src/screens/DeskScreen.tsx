@@ -3,6 +3,7 @@
 import { useEffect, useRef } from 'preact/hooks';
 import type { JSX } from 'preact';
 import { MarkdownView } from '../components/MarkdownView';
+import { ActivityList, Pulse } from '../components/Activity';
 import type { DeskScreenData } from '../data/types';
 import { RotateCcw, Send } from 'lucide-preact';
 import { Icon } from '../components/Icon';
@@ -125,12 +126,26 @@ export function DeskScreen({ mainClass, data }: DeskScreenProps) {
       </aside>
 
       <section ref={threadRef} class="tk-thread">
+        {data.pulse && data.activity ? (
+          <section>
+            <h1 class="tk-h1">Canlı akış</h1>
+            <Pulse pulse={data.pulse} />
+            <ActivityList rows={data.activity} />
+          </section>
+        ) : null}
+
         <div class="tk-thread-head">
           <div>
             <div class="c-mut">{data.when}</div>
-            <h1 class="tk-h1" style={{ marginTop: '2px' }}>
-              {data.title}
-            </h1>
+            {data.activity ? (
+              <h2 class="tk-h1" style={{ marginTop: '2px' }}>
+                Masa: {data.title}
+              </h2>
+            ) : (
+              <h1 class="tk-h1" style={{ marginTop: '2px' }}>
+                {data.title}
+              </h1>
+            )}
           </div>
           {data.canReplay ? (
             <button type="button" class="tk-btn" onClick={data.onReplay}>

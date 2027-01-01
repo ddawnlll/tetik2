@@ -89,6 +89,7 @@ object ServerConfig {
             pathOnly == "/api/radar" ||
             pathOnly == "/api/candles" ||
             pathOnly == "/api/posts" ||
+            pathOnly == "/api/activity" ||
             pathOnly == "/api/setup" ||
             pathOnly.startsWith("/api/setup/") ||
             pathOnly == "/api/notifications" ||

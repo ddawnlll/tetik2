@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -218,5 +219,73 @@ func TestDeskRefusals(t *testing.T) {
 	}
 	if err := d.convene(t.Context(), 1); err == nil || !strings.Contains(err.Error(), "budget") || deskCount(t, db, `SELECT COUNT(*) FROM budget`) != spent+1 {
 		t.Fatalf("desk ran under budget pressure: %v", err)
+	}
+}
+
+func quotaServer(t *testing.T) *llm.Client {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Retry-After", "230680")
+		w.WriteHeader(http.StatusTooManyRequests)
+		fmt.Fprint(w, `{"error":{"type":"GoUsageLimitError"},"metadata":{"limitName":"weekly"}}`)
+	}))
+	t.Cleanup(server.Close)
+	t.Setenv("QUOTA_TEST_KEY", "fixture")
+	client, err := llm.New(server.URL, "QUOTA_TEST_KEY", 5*time.Second, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return client
+}
+
+func TestUsedUpPlanIsNamedByDeskAndTrader(t *testing.T) {
+	d, db, _ := deskRig(t, deskReply)
+	d.client = quotaServer(t)
+	err := d.convene(t.Context(), 1)
+	if quota := (*llm.QuotaError)(nil); !errors.As(err, &quota) || deskCount(t, db, `SELECT COUNT(*) FROM desks`) != 0 {
+		t.Fatalf("desk error: %v", err)
+	}
+	if err := d.reportFailure(t.Context(), 1, err); err != nil {
+		t.Fatal(err)
+	}
+	r, ctx := newPaperRig(t)
+	r.s.client = d.client
+	if err := r.s.poll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	state, _ := json.Marshal(r.s.status(ctx))
+	if !strings.Contains(string(state), `"limit":"weekly"`) || !strings.Contains(string(state), `"reason":"provider_quota"`) {
+		t.Fatalf("state does not name the plan limit: %s", state)
+	}
+	for _, source := range []*ledger.DB{db, r.s.db} {
+		events, err := source.Events(t.Context())
+		if err != nil || !strings.Contains(string(events[len(events)-1].JSON), `"limit":"weekly"`) {
+			t.Errorf("event does not name the plan limit: %v", err)
+		}
+	}
+	// The next good answer clears the reason.
+	r.s.modelFailures = 0
+	if state, _ = json.Marshal(r.s.status(ctx)); !strings.Contains(string(state), `"model_error":null`) {
+		t.Error("a past failure is still reported")
+	}
+}
+
+func TestMarketDossierMeasuresMinutesInBand(t *testing.T) {
+	r, ctx := newPaperRig(t)
+	rows, err := r.s.feed.klines(ctx, "1m", r.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, _ := r.s.marketDossier(ctx, rows)
+	if d.Regime == nil || d.Regime.MinutesInBand == 0 || d.Regime.MinutesInBand > 60*24*14 {
+		t.Fatalf("regime: %+v", d.Regime)
+	}
+}
+
+func TestDeskVotesExplainAWait(t *testing.T) {
+	long := "long"
+	got := deskVotes(map[string]deskAnswer{"structure": {verdict: deskVerdict{Direction: &long}}, "setup": {}})
+	if got != "Yapı long, Kurulum yön yok, Akış yanıt yok." {
+		t.Error(got)
 	}
 }

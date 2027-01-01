@@ -53,6 +53,19 @@ const desk = (verdicts: Array<[string, string | null, number | null]>): Partial<
 };
 
 describe('desk and open result', () => {
+  it('keeps the last recorded decision after a restart and reports the outage', () => {
+    const m = model({
+      activity: [{ id: 1, at: NOW, kind: 'decision', text: 'Bekle.' }],
+      shadow: {
+        available: true, age_ms: 0, fresh: true, path: '', error: null,
+        state: { updated_ms: NOW, counters: { model_failures: 1, model_error: { reason: 'provider_quota', limit: 'weekly' } } },
+      },
+    });
+    expect(m.today.reasoning.why).toBe('Bekle.');
+    expect(m.alert?.title).toContain('haftalık kotası doldu');
+    expect(m.desk.pulse?.live).toBe(false);
+  });
+
   it('explains every desk row and names the decision', () => {
     const d = model(desk([['structure', 'long', 0.47], ['setup', null, null], ['news', null, null]])).desk;
     expect(d.agents.map((a) => [a.name, a.prob, a.sayText])).toEqual([

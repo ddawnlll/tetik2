@@ -65,6 +65,7 @@ export interface ApiShadowState {
     feed_failures?: number;
     model_failures?: number;
     model_retry_at_ms?: number | null;
+    model_error?: { reason?: string; limit?: string; resets_at_ms?: number } | null;
     entry_attempts?: number;
     entries_denied?: unknown;
   };

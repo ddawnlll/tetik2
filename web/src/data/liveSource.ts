@@ -59,6 +59,7 @@ import {
   type ApiPostRow,
   type ApiRadarView,
 } from './market';
+import { buildActivity, buildPulse, outageAlert, outageText, type ApiActivityItem } from './activity';
 import type { ScreenId } from '../lib/router';
 
 export const STALE_THRESHOLD_MS = 90_000;
@@ -78,6 +79,7 @@ export interface LiveSnapshot {
   /** null: the endpoint is off or failed. */
   radar?: ApiRadarView | null;
   posts?: ApiPostRow[] | null;
+  activity?: ApiActivityItem[] | null;
   candles?: Record<string, ApiCandles | null>;
   ledgerAvailable: boolean;
   controlsAvailable: boolean;
@@ -315,8 +317,34 @@ export function buildLiveModel(
     };
   }
 
+  const counters = shadowState?.counters;
+  const modelFailures = counters?.model_failures ?? 0;
+  // An older paper process does not name the cause; the activity list may.
+  const modelError =
+    counters?.model_error ?? snap.activity?.find((i) => i.kind === 'model_error' || i.kind === 'desk_failed') ?? null;
+  const outage = outageAlert(modelError, modelFailures, counters?.model_retry_at_ms);
+  alert = alert ?? outage;
+
   // Confirmed halt state (ONLY from server response — never guessed!)
   const confirmedHalted = Boolean(snap.state?.halted || shadowState?.guard?.halted);
+
+  const pulse = buildPulse(
+    nowMs,
+    shadowState?.feed?.last_kline_ms ?? undefined,
+    !shadowState
+      ? 'Trader durumu okunamıyor'
+      : isStaleOrLost
+        ? 'Trader verisi eski'
+        : counters?.model_disabled
+          ? 'Model kapatıldı'
+          : confirmedHalted
+            ? 'Yeni girişler durduruldu'
+            : outage
+              ? outageText(modelError)
+              : null,
+    shadowState && !isStaleOrLost && outage ? counters?.model_retry_at_ms : null,
+  );
+  const activity = buildActivity(snap.activity ?? [], shadowState?.last_decision ?? null);
 
   // Balance & PnL (strict integer micro-USDT; NEVER fill missing with zero!)
   let equityMicroUsdt: number | null = null;
@@ -444,7 +472,11 @@ export function buildLiveModel(
   }
 
   // Last decision / reasoning
-  const lastDec = shadowState?.last_decision ?? null;
+  // A restarted Trader has no decision in its state yet; the ledger still has one.
+  const noted = snap.activity?.find((i) => i.kind === 'decision');
+  const lastDec =
+    shadowState?.last_decision ??
+    (noted ? { at_ms: noted.at, text: noted.text, model: noted.model, truncated: false } : null);
   const distinctDeskIds = Array.from(
     new Set(
       (snap.board ?? [])
@@ -460,7 +492,7 @@ export function buildLiveModel(
           typeof lastDec.at_ms === 'number'
             ? `Son karar, ${formatTimeTR(lastDec.at_ms)}`
             : 'Son karar',
-        action: confirmedHalted ? 'Durduruldu' : lastDec.model || 'Ajan notu',
+        action: confirmedHalted ? 'Durduruldu' : 'Trader notu',
         why:
           (lastDec.text ?? 'Karar metni boş.') +
           (lastDec.truncated ? '\n\n*Metin sunucuda kısaltıldı.*' : ''),
@@ -915,6 +947,7 @@ export function buildLiveModel(
         targetTicks,
       },
       market: summarizeCandles(snap.candles?.BTC),
+      pulse,
       reasoning,
     },
     radar: {
@@ -1063,6 +1096,8 @@ export function buildLiveModel(
       sourcesUnavailableReason: snap.ledgerAvailable ? undefined : ledgerMissingReason,
     },
     desk: {
+      pulse,
+      activity,
       agents: deskAgents,
       scaleNote: deskView
         ? 'İşlemin kazanma olasılığı. Ölçek %20 ile %70 arası.'
@@ -1088,7 +1123,7 @@ export function buildLiveModel(
           ? 'Bu masada kayıtlı mesaj yok.'
           : undefined
         : snap.ledgerAvailable
-          ? 'Henüz masa oturumu yok. Masa her 4 saatlik kapanıştan sonra toplanır.'
+          ? 'Henüz masa oturumu yok. Masa her saatlik kapanıştan sonra toplanır.'
           : ledgerMissingReason,
       checks: null,
       checksUnavailableReason: 'Kod denetimi ayrıntısı mevcut /api/desk yanıtında yok.',
@@ -1410,7 +1445,7 @@ export function useLiveSource(opts: UseLiveSourceOptions): AppDataModel {
 
     const pollOnce = async () => {
       if (cancelled) return;
-      const [shRes, stRes, sysRes, epRes, bdRes, srcRes, lrnRes] = await Promise.all([
+      const [shRes, stRes, sysRes, epRes, bdRes, srcRes, lrnRes, actRes] = await Promise.all([
         apiFetchJson<ApiShadowView>('/api/shadow', opts.token),
         apiFetchJson<ApiStateView>('/api/state', opts.token),
         apiFetchJson<ApiSystemView>('/api/system', opts.token),
@@ -1418,6 +1453,7 @@ export function useLiveSource(opts: UseLiveSourceOptions): AppDataModel {
         apiFetchJson<ApiBoardRow[]>('/api/board?limit=100', opts.token),
         apiFetchJson<ApiSourceCardRow[]>('/api/sources', opts.token),
         apiFetchJson<ApiLearnView>('/api/learn', opts.token),
+        apiFetchJson<ApiActivityItem[]>('/api/activity', opts.token),
       ]);
       if (cancelled) return;
 
@@ -1487,6 +1523,7 @@ export function useLiveSource(opts: UseLiveSourceOptions): AppDataModel {
         selectedDeskId: targetDeskId,
         sources: srcRes.kind === 'ok' ? srcRes.data : null,
         learn: lrnRes.kind === 'ok' ? lrnRes.data : null,
+        activity: actRes.kind === 'ok' ? actRes.data : null,
         ledgerAvailable: stRes.kind === 'ok' || sysRes.kind === 'ok',
         lastSuccessAtMs: tickNow,
         disconnected: false,

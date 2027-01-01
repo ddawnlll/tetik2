@@ -16,6 +16,24 @@ export interface AlertInfo {
   detail: string;
 }
 
+/** What the Trader is doing now and when it decides next. */
+export interface PulseInfo {
+  live: boolean;
+  text: string;
+  next: string;
+}
+
+export interface ActivityRow {
+  id: string;
+  who: string;
+  when: string;
+  title: string;
+  why: string;
+  md: string;
+  actions: readonly string[];
+  problem: boolean;
+}
+
 export interface HaltControl {
   available: boolean;
   disabledReason?: string;
@@ -158,6 +176,7 @@ export interface TodayScreenData {
   orders: readonly PendingOrderItem[];
   chart: TodayChartData;
   liveLevels?: TodayLiveLevelSummary;
+  pulse?: PulseInfo;
   /** Public BTCUSDT candles, shown while no intraday equity curve exists. */
   market?: MarketSummary | null;
   reasoning: {
@@ -388,6 +407,8 @@ export interface DeskRoundItem {
 }
 
 export interface DeskScreenData {
+  pulse?: PulseInfo;
+  activity?: readonly ActivityRow[];
   agents: readonly DeskAgentOpinion[];
   scaleNote: string;
   showBreakeven: boolean;

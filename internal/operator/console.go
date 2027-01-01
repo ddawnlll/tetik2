@@ -137,6 +137,7 @@ func consoleWithAuth(auth *consoleAuth, path string, clock func() time.Time, db,
 func consoleWithSetup(auth *consoleAuth, path string, clock func() time.Time, db, reader *ledger.DB, secrets *credentialStore, market *marketPanels) http.Handler {
 	ui := webUIHandler()
 	devices := newPushRegistry()
+	activity := &activityPanel{}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api" && !strings.HasPrefix(r.URL.Path, "/api/") {
 			ui.ServeHTTP(w, r)
@@ -252,6 +253,10 @@ func consoleWithSetup(auth *consoleAuth, path string, clock func() time.Time, db
 			}
 			w.WriteHeader(http.StatusAccepted)
 			_ = json.NewEncoder(w).Encode(map[string]string{"message": i18n.Console("directive_saved")})
+			return
+		}
+		if reader != nil && r.URL.Path == "/api/activity" {
+			activity.serve(w, r, reader)
 			return
 		}
 		if reader != nil && serveLedgerPanel(w, r, reader, path, clock()) {

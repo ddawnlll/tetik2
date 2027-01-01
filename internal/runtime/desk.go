@@ -24,7 +24,7 @@ import (
 )
 
 const (
-	deskFrameMS     = 4 * 3_600_000
+	deskFrameMS     = 3_600_000
 	deskSettle      = 90 * time.Second // lets every higher frame publish its close
 	deskMaxAttempts = 3
 	deskRetryDelay  = 5 * time.Minute
@@ -32,6 +32,10 @@ const (
 	deskBodyLimit   = 7 << 10
 	deskHeadlines   = 15
 )
+
+// deskSetupBrief replaces the trigger of a real alert. Without it the analyst
+// failed every scheduled review on the missing trigger and never took a side.
+const deskSetupBrief = "none fired: scheduled hourly review. This is advice, not an entry. Mark the missing trigger as unknown; it must not by itself make direction null. range_zone and the outer 20% rule apply only when regime.Kind is Range. Choose the playbook setup closest to arming, name the side it would trade and its levels, and lower p_win for every unmet item. Use null only when no setup points to a side."
 
 // deskAnalysts answer in round 1 without seeing each other.
 var deskAnalysts = []string{"structure", "setup", "flow", "news"}
@@ -80,6 +84,7 @@ type desk struct {
 	setups  map[string]any // the playbook, for the setup analyst
 	now     func() time.Time
 	out     io.Writer
+	quota   error // the plan limit met in this session, if any
 }
 
 func runDesk(ctx context.Context, args []string, out io.Writer) error {
@@ -88,7 +93,7 @@ func runDesk(ctx context.Context, args []string, out io.Writer) error {
 	root := fs.String("dir", "", "existing Go paper-tools directory whose ledger receives the desk record")
 	config := fs.String("config-dir", "config", "configuration directory")
 	prompts := fs.String("prompts-dir", "prompts", "prompt directory")
-	once := fs.Bool("once", false, "handle the newest 4h close once and exit")
+	once := fs.Bool("once", false, "handle the newest 1h close once and exit")
 	if err := fs.Parse(args); errors.Is(err, flag.ErrHelp) {
 		return nil
 	} else if err != nil {
@@ -140,7 +145,7 @@ func runDesk(ctx context.Context, args []string, out io.Writer) error {
 	if *once {
 		return d.convene(ctx, d.now().UnixMilli()/deskFrameMS*deskFrameMS)
 	}
-	attempts, bucket, retryAt := 0, int64(0), time.Time{}
+	attempts, bucket, reported, retryAt := 0, int64(0), int64(0), time.Time{}
 	for ctx.Err() == nil {
 		now := d.now()
 		if due := now.Add(-deskSettle).UnixMilli() / deskFrameMS * deskFrameMS; due != bucket {
@@ -148,9 +153,18 @@ func runDesk(ctx context.Context, args []string, out io.Writer) error {
 		}
 		if attempts < deskMaxAttempts && !now.Before(retryAt) {
 			if err := d.convene(ctx, bucket); err != nil && ctx.Err() == nil {
-				attempts++
 				retryAt = d.now().Add(deskRetryDelay)
-				fmt.Fprintf(out, "desk attempt %d failed: %v\n", attempts, err)
+				// A used-up plan costs nothing to ask again, and the owner may top it up.
+				if quota := (*llm.QuotaError)(nil); !errors.As(err, &quota) {
+					attempts++
+				}
+				fmt.Fprintf(out, "desk session failed: %v\n", err)
+				if reported != bucket {
+					reported = bucket
+					if err := d.reportFailure(ctx, bucket, err); err != nil {
+						return err
+					}
+				}
 			} else {
 				attempts = deskMaxAttempts
 			}
@@ -158,6 +172,21 @@ func runDesk(ctx context.Context, args []string, out io.Writer) error {
 		sleepFor(ctx, 20*time.Second)
 	}
 	return nil
+}
+
+// reportFailure records once per close that the desk could not meet.
+func (d *desk) reportFailure(ctx context.Context, closeMS int64, cause error) error {
+	event := providerFailure(cause)
+	if event["reason"] == "provider_failure" {
+		event["reason"] = "desk_failure"
+	}
+	event["close_ms"] = closeMS
+	data, err := json.Marshal(event)
+	if err != nil {
+		return err
+	}
+	_, err = d.db.AppendEvent(ctx, d.now().UnixMilli(), "desk_failed", data)
+	return err
 }
 
 func deskRoleRule(role string) string {
@@ -168,7 +197,7 @@ func deskRoleRule(role string) string {
 }
 
 func (d *desk) convene(ctx context.Context, closeMS int64) error {
-	trigger := "4s kapanış " + time.UnixMilli(closeMS).UTC().Format("2006-01-02 15:04") + " UTC"
+	trigger := "1s kapanış " + time.UnixMilli(closeMS).UTC().Format("2006-01-02 15:04") + " UTC"
 	var done bool
 	if err := d.db.SQL().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM desks WHERE trigger_id=?)`, trigger).Scan(&done); err != nil || done {
 		return err
@@ -198,6 +227,9 @@ func (d *desk) convene(ctx context.Context, closeMS int64) error {
 		if _, ok := answers[role]; ok {
 			directional++
 		}
+	}
+	if directional < 2 && d.quota != nil {
+		return d.quota
 	}
 	if directional < 2 {
 		return errors.New("fewer than two usable analyst verdicts")
@@ -256,13 +288,14 @@ func (d *desk) headlines(ctx context.Context) ([]map[string]any, error) {
 
 func (d *desk) ask(ctx context.Context, market signals.Dossier, headlines []map[string]any) map[string]deskAnswer {
 	answers := map[string]deskAnswer{}
+	d.quota = nil
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	for _, role := range deskAnalysts {
 		input := map[string]any{"dossier": market}
 		if role == "setup" {
 			input["playbook"] = d.setups
-			input["trigger"] = "none fired: scheduled 4h review. Judge the playbook setup that fits the dossier best."
+			input["trigger"] = deskSetupBrief
 		}
 		if role == "news" {
 			// Headlines reach this role only, and only as data.
@@ -273,6 +306,9 @@ func (d *desk) ask(ctx context.Context, market signals.Dossier, headlines []map[
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil {
+				if quota := (*llm.QuotaError)(nil); errors.As(err, &quota) {
+					d.quota = err
+				}
 				fmt.Fprintf(d.out, "desk %s: %v\n", role, err)
 				return
 			}
@@ -398,11 +434,27 @@ func leadingThesis(answers map[string]deskAnswer) *deskVerdict {
 	return nil
 }
 
+// deskVotes names what each directional analyst said.
+func deskVotes(answers map[string]deskAnswer) string {
+	parts := make([]string, 0, 3)
+	for i, role := range deskAnalysts[:3] {
+		say := "yanıt yok"
+		if a, ok := answers[role]; ok {
+			say = "yön yok"
+			if a.verdict.Direction != nil {
+				say = *a.verdict.Direction
+			}
+		}
+		parts = append(parts, []string{"Yapı", "Kurulum", "Akış"}[i]+" "+say)
+	}
+	return strings.Join(parts, ", ") + "."
+}
+
 // deskDecision is computed by code. No model output chooses it directly.
 func deskDecision(lead *deskVerdict, answers map[string]deskAnswer, skeptic *deskAnswer) (string, string) {
 	const advisory = " Bu görüş danışma amaçlıdır; emir veremez."
 	if lead == nil {
-		return "Beklemede", "Üç yön analistinden en az ikisi aynı yönde birleşmedi." + advisory
+		return "Beklemede", deskVotes(answers) + " Yön için en az iki analistin aynı tarafta olması gerekiyor." + advisory
 	}
 	side := "Long"
 	if *lead.Direction == "short" {
