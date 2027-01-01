@@ -46,6 +46,7 @@ type shadow struct {
 	preflight                            *paperPreflight
 	fees                                 guard.FeeSchedule
 	prices                               llm.Prices
+	budget                               llm.Budget // the zero value means the default plan
 	pendingTTL                           time.Duration
 	dossierCache                         map[string][]candle
 	dossier                              *signals.Dossier
@@ -357,7 +358,7 @@ func (s *shadow) wake(ctx context.Context, rows []candle) error {
 		unlock()
 		return nil
 	}
-	level, err := llm.DefaultBudget().Level(ctx, s.db.SQL(), now)
+	level, err := s.plan().Level(ctx, s.db.SQL(), now)
 	if err != nil {
 		unlock()
 		return err
@@ -403,7 +404,7 @@ func (s *shadow) wake(ctx context.Context, rows []candle) error {
 	}
 	for turn := 0; turn < maxTurns; turn++ {
 		if turn > 0 {
-			level, err := llm.DefaultBudget().Level(ctx, s.db.SQL(), s.now())
+			level, err := s.plan().Level(ctx, s.db.SQL(), s.now())
 			if err != nil {
 				return err
 			}
@@ -574,6 +575,13 @@ func usdToMicro(v float64) int64 {
 	return int64(math.Round(scaled))
 }
 
+func (s *shadow) plan() llm.Budget {
+	if s.budget.Provider == "" {
+		return llm.DefaultBudget()
+	}
+	return s.budget
+}
+
 // recordUsage stores the cost of one billed reply. When the gateway supplies
 // real OpenCode Go billing metadata (usage.opencode / usage.cost), it records
 // actual quota allowance separately from cash cost (0 while inside Go quota)
@@ -595,6 +603,10 @@ func (s *shadow) recordUsage(ctx context.Context, now time.Time, reply llm.Reply
 	cost, err := prices.Cost(used.Input, cached, used.Output, peak)
 	if err != nil {
 		return "invalid_usage", nil
+	}
+	plan := s.plan()
+	if plan.CountCalls {
+		cost = 0 // a flat subscription has no price per call; the row itself counts
 	}
 	cashCost := cost
 	listCost := cost
@@ -625,14 +637,14 @@ func (s *shadow) recordUsage(ctx context.Context, now time.Time, reply llm.Reply
 		return "", err
 	}
 	defer tx.Rollback()
-	if _, err = tx.ExecContext(ctx, `INSERT INTO budget(ts_ms,provider,model,cost_micro_usd) VALUES (?,?,?,?)`, now.UnixMilli(), "opencode-go", reply.Model, cost); err != nil {
+	if _, err = tx.ExecContext(ctx, `INSERT INTO budget(ts_ms,provider,model,cost_micro_usd) VALUES (?,?,?,?)`, now.UnixMilli(), plan.Provider, reply.Model, cost); err != nil {
 		return "", err
 	}
 	roleName := s.role
 	if roleName == "" {
 		roleName = "trader"
 	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO llm_steps(role,model,provider,prompt_sha,input_tokens,cache_hit_tokens,output_tokens,cost_micro_usd,latency_ms) VALUES (?,?,?,?,?,?,?,?,?)`, roleName, reply.Model, "opencode-go", fmt.Sprintf("%x", sha256.Sum256([]byte(effectivePrompt))), used.Input, cached, used.Output, cost, reply.Latency.Milliseconds()); err != nil {
+	if _, err = tx.ExecContext(ctx, `INSERT INTO llm_steps(role,model,provider,prompt_sha,input_tokens,cache_hit_tokens,output_tokens,cost_micro_usd,latency_ms) VALUES (?,?,?,?,?,?,?,?,?)`, roleName, reply.Model, plan.Provider, fmt.Sprintf("%x", sha256.Sum256([]byte(effectivePrompt))), used.Input, cached, used.Output, cost, reply.Latency.Milliseconds()); err != nil {
 		return "", err
 	}
 	if err := tx.Commit(); err != nil {
@@ -657,7 +669,11 @@ func (s *shadow) recordUsage(ctx context.Context, now time.Time, reply llm.Reply
 // providerFailure describes a failed call without provider text.
 func providerFailure(err error) map[string]any {
 	if quota := (*llm.QuotaError)(nil); errors.As(err, &quota) {
-		return map[string]any{"reason": "provider_quota", "limit": quota.Limit, "resets_at_ms": quota.ResetAt.UnixMilli()}
+		event := map[string]any{"reason": "provider_quota", "limit": quota.Limit}
+		if !quota.ResetAt.IsZero() {
+			event["resets_at_ms"] = quota.ResetAt.UnixMilli()
+		}
+		return event
 	}
 	return map[string]any{"reason": "provider_failure"}
 }

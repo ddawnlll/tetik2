@@ -577,11 +577,11 @@ func TestPaperIgnoresPreEntryFundingLinksLimitWakeIDAndSuppressesFillBarMFE(t *t
 func TestModelPricingLoadedPerRoleMuseVsDeepSeek(t *testing.T) {
 	t.Setenv("OPENCODE_GO_API_KEY", "test-key")
 	cfgDir := filepath.Join("..", "..", "config")
-	dsModel, dsEffort, dsMaxTokens, dsPrices, _, err := modelFromConfigForRole(cfgDir, "trader")
+	dsModel, dsEffort, dsMaxTokens, dsPrices, _, _, err := modelFromConfigForRole(cfgDir, "trader_deepseek")
 	if err != nil {
 		t.Fatal(err)
 	}
-	museModel, museEffort, museMaxTokens, musePrices, _, err := modelFromConfigForRole(cfgDir, "trader_muse")
+	museModel, museEffort, museMaxTokens, musePrices, _, _, err := modelFromConfigForRole(cfgDir, "trader_muse")
 	if err != nil {
 		t.Fatal(err)
 	}

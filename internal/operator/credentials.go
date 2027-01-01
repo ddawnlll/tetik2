@@ -45,6 +45,7 @@ type credentialSpec struct {
 
 var credentialSpecs = []credentialSpec{
 	{id: "opencode-go", file: modelSecretsFile, keyEnv: "OPENCODE_GO_API_KEY"},
+	{id: "gemini-app", file: modelSecretsFile, keyEnv: "GEMINI_GATEWAY_KEY"},
 	{id: "deepseek-direct", file: modelSecretsFile, keyEnv: "DEEPSEEK_API_KEY"},
 	{id: "cliproxy", file: modelSecretsFile, keyEnv: "CLIPROXY_API_KEY"},
 	{id: "binance-demo", file: demoSecretsFile, keyEnv: "TETIK_DEMO_API_KEY", secretEnv: "TETIK_DEMO_API_SECRET"},

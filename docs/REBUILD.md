@@ -111,6 +111,10 @@ Interface icons come from `lucide-preact` (ISC, exact version), bundled into `we
 
 `tetik desk --dir DIR` runs the advisory desk on 1h closes and `tetik news-sync --db FILE --every 10m` archives public RSS headlines. The console shows them with `/api/board`, `/api/desk/{id}` and `/api/posts`. `--radar-report FILE` adds `/api/radar` from the report of `radar live`, and `--market-data` adds `/api/candles`, a cached proxy for public 5m candles. `/api/activity` lists the Trader's recorded notes and model outages. A used-up provider plan is reported as `provider_quota` with its reset time, in the paper state, the ledger and the console banner. None of these has order authority. See [ADR 0022](adr/0022-advisory-desk-and-news.md) and the units in `deploy/systemd/`.
 
+### Gemini app gateway as model provider
+
+[ADR 0023](adr/0023-gemini-app-gateway.md) adds provider `gemini-app`. The paper Trader uses `gemini-neon` and the desk `gemini-helium` through a gateway on loopback. A call budget replaces the money budget because the gateway only estimates tokens. `trader_deepseek` keeps the OpenCode Go setup.
+
 ## Android Client (`android/`, `docs/android.md`)
 
 A native Kotlin Android app wraps `web/dist` via `WebViewAssetLoader` under the same strict CSP, adds HTTPS-enforced remote server configuration, encrypts the ephemeral session token with Android Keystore (`AES/GCM/NoPadding`), and polls `GET /api/notifications` via `WorkManager` (15 min) plus an opt-in foreground service (30 s) with zero Firebase requirement. `PushProvider.kt` keeps optional cloud push pluggable. See [docs/android.md](android.md).

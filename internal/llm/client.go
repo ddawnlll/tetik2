@@ -89,11 +89,14 @@ var ErrUnusableReply = errors.New("unusable model reply")
 
 // QuotaError reports a used-up plan allowance. It holds no provider text.
 type QuotaError struct {
-	Limit   string // "5h", "weekly", "monthly" or "unknown"
-	ResetAt time.Time
+	Limit   string    // "5h", "weekly", "monthly" or "unknown"
+	ResetAt time.Time // zero when the provider does not say
 }
 
 func (e *QuotaError) Error() string {
+	if e.ResetAt.IsZero() {
+		return "model provider HTTP 429: " + e.Limit + " usage limit"
+	}
 	return "model provider HTTP 429: " + e.Limit + " usage limit until " + e.ResetAt.UTC().Format(time.RFC3339)
 }
 
@@ -118,6 +121,17 @@ func quotaError(body []byte, wait time.Duration) error {
 		limit = "5h"
 	}
 	return &QuotaError{Limit: limit, ResetAt: time.Now().Add(wait)}
+}
+
+// subscriptionQuota recognizes the Gemini app gateway's used-up subscription. It
+// sends no reset time, so an immediate retry is pointless.
+func subscriptionQuota(body []byte) bool {
+	var reply struct {
+		Error struct {
+			Code string `json:"code"`
+		} `json:"error"`
+	}
+	return json.Unmarshal(body, &reply) == nil && (reply.Error.Code == "NATIVE_QUOTA_EXHAUSTED" || reply.Error.Code == "NATIVE_QUOTA_INSUFFICIENT")
 }
 
 // Client bounds concurrent requests and shares HTTP connections across wakes.
@@ -186,6 +200,9 @@ func (c *Client) Complete(ctx context.Context, req Request) (Reply, error) {
 		if resp.StatusCode != http.StatusOK {
 			problem, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<10))
 			_ = resp.Body.Close()
+			if resp.StatusCode == http.StatusTooManyRequests && subscriptionQuota(problem) {
+				return result, &QuotaError{Limit: "unknown"}
+			}
 			if attempt == 2 || resp.StatusCode != 429 {
 				return result, fmt.Errorf("model provider HTTP %d", resp.StatusCode)
 			}

@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { apiFetchJson, type FetchOutcome } from './api';
 
-export type CredentialId = 'opencode-go' | 'deepseek-direct' | 'cliproxy' | 'binance-demo';
+export type CredentialId = 'opencode-go' | 'gemini-app' | 'deepseek-direct' | 'cliproxy' | 'binance-demo';
 
 export interface CredentialStatus {
   id: CredentialId;
@@ -24,7 +24,13 @@ export const MODEL_PROVIDERS: readonly CredentialInfo[] = [
   {
     id: 'opencode-go',
     name: 'OpenCode Go',
-    about: 'Paper şu an bu sağlayıcıyı kullanır.',
+    about: 'Yalnızca config/models.toml bu sağlayıcıyı seçerse kullanılır.',
+    needsSecret: false,
+  },
+  {
+    id: 'gemini-app',
+    name: 'Gemini geçidi',
+    about: 'Paper ve masa bunu kullanır. Google anahtarı değil, sunucudaki geçidin anahtarıdır.',
     needsSecret: false,
   },
   {
