@@ -30,6 +30,7 @@ const LIMIT: Record<string, string> = { '5h': '5 saatlik', weekly: 'haftalık', 
 
 const WAKE: Record<string, string> = {
   startup: 'başlangıç',
+  close_1m: '1 dakikalık mum kapandı',
   close_1h: 'saatlik mum kapandı',
   close_4h: '4 saatlik mum kapandı',
   filled: 'giriş doldu',
@@ -73,12 +74,20 @@ export function buildPulse(
   lastKlineMs: number | undefined,
   blocked: string | null,
   retryAtMs: number | null | undefined,
+  everyMinute = false,
 ): PulseInfo {
   if (blocked) {
     return {
       live: false,
       text: blocked,
       next: typeof retryAtMs === 'number' ? `Sonraki deneme ${formatTimeTR(retryAtMs)}` : '',
+    };
+  }
+  if (everyMinute) {
+    return {
+      live: true,
+      text: lastKlineMs ? `Trader her dakika karar veriyor, son mum ${formatTimeTR(lastKlineMs)}` : 'Trader her dakika karar veriyor',
+      next: 'Sonraki karar bir sonraki dakika kapanışında',
     };
   }
   const next = (Math.floor(nowMs / HOUR_MS) + 1) * HOUR_MS;

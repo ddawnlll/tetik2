@@ -212,6 +212,7 @@ func runShadow(ctx context.Context, args []string, out io.Writer) error {
 	ledgerPath := fs.String("ledger", "", "optional SQLite ledger path for scenario condition/tilt gating")
 	paperActions := fs.Bool("paper-tools", false, "enable guarded simulated Trader actions only")
 	role := fs.String("role", "trader", "role in config/models.toml (e.g. trader or trader_muse)")
+	scalp := fs.Bool("scalp", false, "with --paper-tools: one model decision on every closed 1m candle (ADR 0025)")
 	candidateMode := fs.Bool("candidate-mode", false, "structured JSON candidate evaluation mode (schema-enforced, no trading tools)")
 	stopSlippageBPS := fs.Uint("stop-slippage-bps", 0, "adverse stop/time-exit slippage in basis points (0-1000)")
 	minTradeThroughBPS := fs.Uint("min-trade-through-bps", 0, "minimum trade-through past passive limit in basis points (0-1000)")
@@ -224,6 +225,9 @@ func runShadow(ctx context.Context, args []string, out io.Writer) error {
 	}
 	if fs.NArg() != 0 || *minutes < 0 || *minutes > 365*24*60 || *role == "" || *stopSlippageBPS > 1000 || *minTradeThroughBPS > 1000 || *pendingTTL < 0 {
 		return errors.New("invalid shadow arguments")
+	}
+	if *scalp && (!*paperActions || *candidateMode) {
+		return errors.New("--scalp requires --paper-tools and no --candidate-mode")
 	}
 	visited := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { visited[f.Name] = true })
@@ -249,6 +253,8 @@ func runShadow(ctx context.Context, args []string, out io.Writer) error {
 		if err != nil {
 			return err
 		}
+	} else if *scalp {
+		promptFile = scalpPromptFile
 	} else if *paperActions {
 		promptFile = paperPromptFile
 	}
@@ -340,6 +346,9 @@ func runShadow(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	if *scalp {
+		wakeOn = []string{"1m"}
+	}
 	if grc.Fees != (guard.FeeSchedule{}) {
 		p.MakerBPS, p.TakerBPS = grc.Fees.MakerBPS, grc.Fees.TakerBPS
 	}
@@ -377,6 +386,7 @@ func runShadow(ctx context.Context, args []string, out io.Writer) error {
 		reasoningEffort: effort,
 		maxTokens:       maxTokens,
 		candidateMode:   *candidateMode,
+		scalp:           *scalp,
 		responseFormat:  responseFormat,
 		trader:          trader,
 		root:            *root,

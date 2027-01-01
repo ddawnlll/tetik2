@@ -223,3 +223,7 @@ Re-running the real-LLM 5-way arena remains pending `OPENCODE_GO_API_KEY` in the
 
 - `tetik radar sweep-replay` and `tetik radar sweep-paper` run the sweep strategy with one shared book on history and forward. The replay reproduces the 2025-07 to 2026-12 gain (+0.190R, n=467) but loses in 2023-07 to 2025-06 (−0.134R, n=518), so no lasting edge is shown. See [ADR 0024](adr/0024-rule-book-account-and-model-choice.md).
 - Console: `--sweep-report` adds `/api/strategy` and the account comparison on Bugün; `--models-config` adds `/api/models` and the model picker in Ayarlar. A change needs no restart.
+
+## Minute decision loop (2027-01-01)
+
+`tetik shadow --paper-tools --scalp` asks the model for one decision on every closed 1m candle and prices the order itself. The tool loop refused entries as stale whenever a minute ended during a wake. Guard and preflight limits are unchanged. See [ADR 0025](adr/0025-minute-scalp-loop.md).
