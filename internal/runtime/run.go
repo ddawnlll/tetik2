@@ -469,6 +469,9 @@ func modelFromConfigForRole(dir, role string) (string, string, int, llm.Prices, 
 	provider := modelCfg.Provider
 	p := cfg.Providers[provider]
 	budget := llm.DefaultBudget()
+	// 90s accommodates high/max reasoning models (e.g. Muse Ember 1.1 Max) safely
+	// because asyncWake never blocks the 5s candle/breaker protection loop.
+	timeout := 90 * time.Second
 	switch {
 	case model == "":
 		return fail(errors.New("model role is not configured"))
@@ -478,6 +481,7 @@ func modelFromConfigForRole(dir, role string) (string, string, int, llm.Prices, 
 		if budget, err = llm.CallBudget(provider, p.MaxCalls.FiveHours, p.MaxCalls.Week, p.MaxCalls.Month); err != nil {
 			return fail(err)
 		}
+		timeout = 180 * time.Second // the gateway's own limit; a live call took 69s
 	default:
 		return fail(errors.New("the role needs a model provider with a usage budget"))
 	}
@@ -501,9 +505,7 @@ func modelFromConfigForRole(dir, role string) (string, string, int, llm.Prices, 
 			maxTokens = 12288
 		}
 	}
-	// 90s client timeout accommodates high/max reasoning models (e.g. Muse Ember 1.1 Max)
-	// safely because asyncWake never blocks the 5s candle/breaker protection loop.
-	client, err := llm.New(p.Base, p.Key, 90*time.Second, max(1, p.Parallel))
+	client, err := llm.New(p.Base, p.Key, timeout, max(1, p.Parallel))
 	return model, roleCfg.Effort, maxTokens, prices, budget, client, err
 }
 
