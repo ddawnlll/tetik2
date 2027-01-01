@@ -126,6 +126,10 @@ type paperArgs struct {
 	PriceLevel  string  `json:"price_level"`
 	StopLevel   string  `json:"stop_level"`
 	TargetLevel string  `json:"target_level"`
+
+	// Set only by the minute loop, never decoded from a model. The harness then
+	// prices the entry from the quote it is checked against.
+	plan *scalpPlan
 }
 
 func (s *shadow) dossierFresh() bool {
@@ -280,6 +284,11 @@ func (s *shadow) paperTool(ctx context.Context, call llm.ToolCall) (any, error) 
 		}
 		return map[string]any{"state_version": s.dossierVersion, "dossier": s.dossier}, nil
 	}
+	return s.paperAction(ctx, name, arg)
+}
+
+// paperAction checks and applies one simulated action. s.mu is held.
+func (s *shadow) paperAction(ctx context.Context, name string, arg paperArgs) (any, error) {
 	if err := s.ownerBrake(ctx); err != nil {
 		return nil, err
 	}
@@ -300,14 +309,16 @@ func (s *shadow) paperTool(ctx context.Context, call llm.ToolCall) (any, error) 
 		if s.preflight == nil {
 			return nil, errors.New("preflight_store_unavailable")
 		}
-		if name == "preflight" {
+		if name == "preflight" || arg.plan != nil {
 			s.preflight = &paperPreflight{}
 		}
-		if arg.PriceLevel == "" || arg.StopLevel == "" {
-			return nil, errors.New("level_id_required")
-		}
-		if err := s.resolvePaperLevels(&arg); err != nil {
-			return nil, err
+		if arg.plan == nil {
+			if arg.PriceLevel == "" || arg.StopLevel == "" {
+				return nil, errors.New("level_id_required")
+			}
+			if err := s.resolvePaperLevels(&arg); err != nil {
+				return nil, err
+			}
 		}
 	} else if arg.PriceLevel != "" || arg.StopLevel != "" || arg.TargetLevel != "" || arg.PriceOffset != 0 || arg.StopOffset != 0 || arg.TargetOffset != 0 {
 		return nil, errors.New("level references are only accepted for paper entries")
@@ -375,6 +386,11 @@ func (s *shadow) paperTool(ctx context.Context, call llm.ToolCall) (any, error) 
 		if limit != 0 && arg.Lots > limit {
 			return nil, errors.New("directive_max_size")
 		}
+		if arg.plan != nil {
+			if err := s.priceScalp(&arg, market, next); err != nil {
+				return nil, err
+			}
+		}
 		if next.Position != nil || next.Pending != nil || arg.Stop <= 0 {
 			return nil, errors.New("flat paper account and explicit stop required")
 		}
@@ -422,7 +438,7 @@ func (s *shadow) paperTool(ctx context.Context, call llm.ToolCall) (any, error) 
 			order.Lots = v.Qty
 		}
 		now := s.now()
-		if name == "preflight" {
+		if name == "preflight" || arg.plan != nil {
 			// Require actual 15-minute closed candles rather than relabeling 1m ATR.
 			var bars []candle
 			var err error
@@ -487,7 +503,9 @@ func (s *shadow) paperTool(ctx context.Context, call llm.ToolCall) (any, error) 
 				return nil, errors.New(v.Clause)
 			}
 			permit.flags = paperFlags(s.dossier, order)
-			return map[string]any{"flags": permit.flags, "allowed": true, "paper": true, "state_version": next.Version}, nil
+			if name == "preflight" {
+				return map[string]any{"flags": permit.flags, "allowed": true, "paper": true, "state_version": next.Version}, nil
+			}
 		}
 		if err := permit.consume(order, next.Version, now, arg.Thesis); err != nil {
 			return nil, err
@@ -528,8 +546,10 @@ func (s *shadow) paperTool(ctx context.Context, call llm.ToolCall) (any, error) 
 			next.Pending = &order
 			next.PendingAfter = now.UnixMilli()
 			next.PendingWakeID = s.wakes
-			if s.pendingTTL > 0 {
-				next.PendingExpireMS = now.Add(s.pendingTTL).UnixMilli()
+			if ttl := s.pendingTTL; arg.plan != nil {
+				next.PendingExpireMS = now.Add(scalpOrderTTL).UnixMilli()
+			} else if ttl > 0 {
+				next.PendingExpireMS = now.Add(ttl).UnixMilli()
 			} else {
 				next.PendingExpireMS = 0
 			}

@@ -345,6 +345,7 @@ export function buildLiveModel(
               ? outageText(modelError)
               : null,
     shadowState && !isStaleOrLost && outage ? counters?.model_retry_at_ms : null,
+    shadowState?.scalp === true,
   );
   const activity = buildActivity(snap.activity ?? [], shadowState?.last_decision ?? null);
 

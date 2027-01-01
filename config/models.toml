@@ -17,7 +17,7 @@ api_key_env = "DEEPSEEK_API_KEY"
 [providers.gemini-app]
 base_url = "http://127.0.0.1:18989/v1"
 api_key_env = "GEMINI_GATEWAY_KEY"
-max_calls = { "5h" = 150, "7d" = 2000, "30d" = 6000 }
+max_calls = { "5h" = 700, "7d" = 20000, "30d" = 80000 }   # one decision a minute, a correction now and then, and the desk
 max_concurrency = 2                          # the gateway refuses more per account
 
 [providers.cliproxy]
@@ -69,7 +69,7 @@ efforts = ["low", "medium", "high", "max"]   # choices in the settings screen
 price_per_mtok = { input = 0.07, output = 0.35, cache_read = 0.002, peak_multiplier = 1.0 }
 
 [roles]
-trader      = { model = "gemini-neon", effort = "high", max_tokens = 12288, sticky_session = true }
+trader      = { model = "gemini-neon", effort = "low", max_tokens = 12288, sticky_session = true }   # low: the minute loop needs an answer within 55s (ADR 0025)
 trader_deepseek = { model = "deepseek-v4.1-flash", effort = "high", max_tokens = 12288, sticky_session = true }   # OpenCode Go; `tetik shadow --role trader_deepseek`
 trader_muse = { model = "muse-ember-1.1", effort = "max", max_tokens = 16384, sticky_session = true }
 structure  = { model = "gemini-helium", effort = "low" }   # `tetik desk` uses this entry for every analyst

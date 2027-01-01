@@ -15,6 +15,7 @@ describe('agent activity', () => {
 
   it('counts down to the next hourly decision only while the Trader works', () => {
     expect(buildPulse(NOW, NOW, null, null)).toMatchObject({ live: true, next: expect.stringContaining('10 dk') });
+    expect(buildPulse(NOW, NOW, null, null, true).next).toContain('dakika');
     expect(buildPulse(NOW, NOW, 'durdu', null)).toEqual({ live: false, text: 'durdu', next: '' });
   });
 

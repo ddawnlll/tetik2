@@ -36,6 +36,7 @@ type shadow struct {
 	choice                               *modelSwitch // nil: the model is fixed
 	maxTokens                            int
 	candidateMode                        bool
+	scalp                                bool // one decision on every 1m close
 	responseFormat                       json.RawMessage
 	trader, root, checkpoint, statusPath string
 	feed                                 publicFeed
@@ -94,7 +95,7 @@ func (s *shadow) status(ctx context.Context) map[string]any {
 		modelError = s.modelError
 	}
 	now := s.now()
-	return map[string]any{"mode": "shadow", "symbol": "BTCUSDT", "started_ms": s.started.UnixMilli(), "updated_ms": now.UnixMilli(), "state_version": s.paper.Version, "model": s.model, "effort": s.reasoningEffort, "pending": s.paper.Pending, "pending_client_id": s.paper.pendingID(),
+	return map[string]any{"mode": "shadow", "symbol": "BTCUSDT", "started_ms": s.started.UnixMilli(), "updated_ms": now.UnixMilli(), "state_version": s.paper.Version, "model": s.model, "effort": s.reasoningEffort, "scalp": s.scalp, "pending": s.paper.Pending, "pending_client_id": s.paper.pendingID(),
 		"feed":     map[string]any{"last_kline_ms": s.paper.LastCandle, "stale": s.paper.LastCandle == 0 || now.UnixMilli()-s.paper.LastCandle > 120_000, "gaps": s.gaps},
 		"account":  map[string]any{"wallet_micro_usdt": s.paper.Wallet, "equity_micro_usdt": eq, "realized_pnl_micro_usdt": s.paper.Realized, "fees_paid_micro_usdt": s.paper.Fees, "funding_micro_usdt": s.paper.Funding},
 		"position": p, "last_decision": s.decision,
@@ -301,6 +302,11 @@ func (s *shadow) wake(ctx context.Context, rows []candle) error {
 	}
 	s.preflight = &paperPreflight{}
 	s.dossier, s.dossierVersion = &dossier, s.paper.Version
+	if s.scalp {
+		decision := s.scalpObservation(ctx, wakeID, reason, now, rows, &dossier, bq, haveQuote)
+		unlock()
+		return s.scalpWake(ctx, decision, wakeID, reason, latest.At)
+	}
 	observation := map[string]any{"wake_id": wakeID, "wake_reason": reason, "observe_only": !s.paperActions, "symbol": "BTCUSDT", "now_ms": now.UnixMilli(), "state": s.status(ctx), "candles_1m": rows, "indicators_1m": observationIndicators(rows), "dossier": dossier}
 	if haveQuote {
 		observation["quote"] = bq.Market

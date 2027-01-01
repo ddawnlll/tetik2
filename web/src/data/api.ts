@@ -23,6 +23,7 @@ export interface ApiShadowState {
   state_version?: number;
   model?: string;
   effort?: string;
+  scalp?: boolean;
   pending?: ApiShadowOrder | null;
   feed?: {
     last_kline_ms?: number;
