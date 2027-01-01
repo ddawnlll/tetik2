@@ -1,0 +1,29 @@
+.tk {
+  color-scheme: dark;
+  --bg: #1c1d1b;
+  --ink: #d6d3ca;
+  --hi: #ebe8df;
+  --mut: #a5a299;
+  --ctl: #77756d;
+  --line: #3d3e39;
+  --up: #9cc3ae;
+  --dn: #e0956f;
+  --hold: #7a4a35;
+  --al: #4b2f23;
+  --sel: #2a2b28;
+}
+
+.tk.light {
+  color-scheme: light;
+  --bg: #e6e8e3;
+  --ink: #262822;
+  --hi: #161713;
+  --mut: #585b52;
+  --ctl: #7f8279;
+  --line: #c3c6be;
+  --up: #1f644b;
+  --dn: #9a3f18;
+  --hold: #e2b49e;
+  --al: #efd2c3;
+  --sel: #dadcd6;
+}

@@ -87,6 +87,39 @@ type Reply struct {
 // has billed it, so Complete also returns whatever usage it could read.
 var ErrUnusableReply = errors.New("unusable model reply")
 
+// QuotaError reports a used-up plan allowance. It holds no provider text.
+type QuotaError struct {
+	Limit   string // "5h", "weekly", "monthly" or "unknown"
+	ResetAt time.Time
+}
+
+func (e *QuotaError) Error() string {
+	return "model provider HTTP 429: " + e.Limit + " usage limit until " + e.ResetAt.UTC().Format(time.RFC3339)
+}
+
+// quotaError recognizes the gateway's plan limit, which no short retry can cure.
+func quotaError(body []byte, wait time.Duration) error {
+	var reply struct {
+		Error struct {
+			Type string `json:"type"`
+		} `json:"error"`
+		Metadata struct {
+			Limit string `json:"limitName"`
+		} `json:"metadata"`
+	}
+	if json.Unmarshal(body, &reply) != nil || reply.Error.Type != "GoUsageLimitError" {
+		return nil
+	}
+	limit := "unknown"
+	switch reply.Metadata.Limit {
+	case "weekly", "monthly":
+		limit = reply.Metadata.Limit
+	case "rolling", "5h":
+		limit = "5h"
+	}
+	return &QuotaError{Limit: limit, ResetAt: time.Now().Add(wait)}
+}
+
 // Client bounds concurrent requests and shares HTTP connections across wakes.
 type Client struct {
 	endpoint, keyEnv string
@@ -151,13 +184,17 @@ func (c *Client) Complete(ctx context.Context, req Request) (Reply, error) {
 			return result, errors.New("model provider transport failed")
 		}
 		if resp.StatusCode != http.StatusOK {
+			problem, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<10))
 			_ = resp.Body.Close()
 			if attempt == 2 || resp.StatusCode != 429 {
 				return result, fmt.Errorf("model provider HTTP %d", resp.StatusCode)
 			}
 			delay := time.Duration(1<<attempt) * 250 * time.Millisecond
-			if v, err := strconv.ParseUint(resp.Header.Get("Retry-After"), 10, 16); err == nil {
+			if v, err := strconv.ParseUint(resp.Header.Get("Retry-After"), 10, 32); err == nil {
 				if v > 30 {
+					if err := quotaError(problem, time.Duration(v)*time.Second); err != nil {
+						return result, err
+					}
 					return result, fmt.Errorf("model provider HTTP %d", resp.StatusCode)
 				}
 				delay = max(delay, time.Duration(v)*time.Second)

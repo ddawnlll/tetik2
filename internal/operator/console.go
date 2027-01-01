@@ -2,8 +2,6 @@ package operator
 
 import (
 	"context"
-	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -14,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -128,17 +127,83 @@ func controlledConsole(token, path string, clock func() time.Time, db *ledger.DB
 }
 
 func consoleWithLedger(token, path string, clock func() time.Time, db, reader *ledger.DB) http.Handler {
-	expected := sha256.Sum256([]byte(token))
+	return consoleWithAuth(newConsoleAuth(token, "", "", clock), path, clock, db, reader)
+}
+
+func consoleWithAuth(auth *consoleAuth, path string, clock func() time.Time, db, reader *ledger.DB) http.Handler {
+	return consoleWithSetup(auth, path, clock, db, reader, nil, nil)
+}
+
+func consoleWithSetup(auth *consoleAuth, path string, clock func() time.Time, db, reader *ledger.DB, secrets *credentialStore, market *marketPanels) http.Handler {
+	ui := webUIHandler()
+	devices := newPushRegistry()
+	activity := &activityPanel{}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api" && !strings.HasPrefix(r.URL.Path, "/api/") {
+			ui.ServeHTTP(w, r)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
+		if r.URL.Path == "/api/login" {
+			auth.handleLogin(w, r)
+			return
+		}
 		received, valid := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-		actual := sha256.Sum256([]byte(received))
-		if !valid || token == "" || subtle.ConstantTimeCompare(expected[:], actual[:]) != 1 {
+		if !valid || !auth.verifyBearer(received) {
 			w.Header().Set("WWW-Authenticate", `Bearer realm="Kasa"`)
 			w.WriteHeader(http.StatusUnauthorized)
 			_ = json.NewEncoder(w).Encode(map[string]string{"error": i18n.Console("unauthorized")})
+			return
+		}
+		if r.URL.Path == "/api/logout" {
+			devices.revokeSession(received)
+			auth.handleLogout(w, r, received)
+			return
+		}
+		if r.URL.Path == "/api/devices" {
+			devices.handleRegister(w, r, received, clock().UnixMilli())
+			return
+		}
+		if id, ok := strings.CutPrefix(r.URL.Path, "/api/devices/"); ok {
+			devices.handleUnregister(w, r, id)
+			return
+		}
+		if r.URL.Path == "/api/notifications" {
+			if r.Method != http.MethodGet {
+				w.Header().Set("Allow", "GET")
+				w.WriteHeader(http.StatusMethodNotAllowed)
+				return
+			}
+			limit := 20
+			if param := r.URL.Query().Get("limit"); param != "" {
+				n, err := strconv.Atoi(param)
+				if err != nil {
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				limit = max(1, min(n, maxNotificationItems))
+			}
+			ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+			defer cancel()
+			payload, err := notificationsPayload(ctx, reader, path, clock(), r.URL.Query().Get("since"), limit)
+			if err != nil {
+				if _, parseErr := parseNotificationCursor(r.URL.Query().Get("since")); parseErr != nil {
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(payload)
+			return
+		}
+		if secrets != nil && (r.URL.Path == "/api/setup" || strings.HasPrefix(r.URL.Path, "/api/setup/")) {
+			secrets.serve(w, r)
+			return
+		}
+		if market != nil && market.serve(w, r) {
 			return
 		}
 		if db != nil && (r.URL.Path == "/api/halt" || r.URL.Path == "/api/resume") {
@@ -190,6 +255,10 @@ func consoleWithLedger(token, path string, clock func() time.Time, db, reader *l
 			_ = json.NewEncoder(w).Encode(map[string]string{"message": i18n.Console("directive_saved")})
 			return
 		}
+		if reader != nil && r.URL.Path == "/api/activity" {
+			activity.serve(w, r, reader)
+			return
+		}
 		if reader != nil && serveLedgerPanel(w, r, reader, path, clock()) {
 			return
 		}
@@ -221,6 +290,9 @@ func serve(ctx context.Context, args []string, out io.Writer) error {
 	path := flags.String("state", os.Getenv("TETIK_SHADOW_STATE"), "shadow status JSON")
 	controls := flags.String("paper-controls", "", "existing isolated Go paper-tools directory for owner halt/resume")
 	readPath := flags.String("db", "", "existing Rust or Go ledger for read-only panels")
+	radarReport := flags.String("radar-report", "", "report file of `radar live` for the read-only radar panel")
+	marketData := flags.Bool("market-data", false, "let the console fetch public candles for charts")
+	secretsDir := flags.String("secrets-dir", "", "private directory where the setup window stores API keys")
 	if err := flags.Parse(args); err != nil {
 		return help(err)
 	}
@@ -238,8 +310,24 @@ func serve(ctx context.Context, args []string, out io.Writer) error {
 		return errors.New("console requires a numeric loopback bind")
 	}
 	token := os.Getenv("KASA_TOKEN")
-	if token == "" {
-		return errors.New("KASA_TOKEN is required")
+	user := os.Getenv("KASA_USER")
+	password := os.Getenv("KASA_PASSWORD")
+	if err := validateConsoleAuthEnv(token, user, password); err != nil {
+		return err
+	}
+	var secrets *credentialStore
+	if *secretsDir != "" {
+		if secrets, err = openCredentialStore(*secretsDir); err != nil {
+			return err
+		}
+	}
+	var market *marketPanels
+	if *radarReport != "" || *marketData {
+		base := ""
+		if *marketData {
+			base = "https://fapi.binance.com"
+		}
+		market = newMarketPanels(*radarReport, base, time.Now)
 	}
 	var db *ledger.DB
 	if *controls != "" {
@@ -263,7 +351,8 @@ func serve(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 	defer listener.Close()
-	srv := &http.Server{Handler: consoleWithLedger(token, *path, time.Now, db, reader), ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 5 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10}
+	auth := newConsoleAuth(token, user, password, time.Now)
+	srv := &http.Server{Handler: consoleWithSetup(auth, *path, time.Now, db, reader, secrets, market), ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 5 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10}
 	stop := context.AfterFunc(ctx, func() {
 		shutdown, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()

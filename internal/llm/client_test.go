@@ -262,6 +262,25 @@ func TestClientWireContractRetriesAndErrors(t *testing.T) {
 			}
 		})
 	}
+	t.Run("names_a_used_up_plan_once", func(t *testing.T) {
+		var attempts atomic.Int32
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			attempts.Add(1)
+			w.Header().Set("Retry-After", "230680")
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte(`{"error":{"type":"GoUsageLimitError","message":"workspace secret"},"metadata":{"limitName":"weekly"}}`))
+		}))
+		defer server.Close()
+		client, err := New(server.URL+"/v1", "TEST_MODEL_KEY", 2*time.Second, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = client.Complete(t.Context(), Request{Model: "m", Messages: []Message{{Role: "user", Content: "hi"}}})
+		var quota *QuotaError
+		if !errors.As(err, &quota) || quota.Limit != "weekly" || time.Until(quota.ResetAt) < 64*time.Hour || attempts.Load() != 1 || strings.Contains(err.Error(), "secret") {
+			t.Fatalf("err=%v attempts=%d", err, attempts.Load())
+		}
+	})
 	t.Run("does_not_retry_400_or_large_retry_after", func(t *testing.T) {
 		var attempts atomic.Int32
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

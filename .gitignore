@@ -2,6 +2,15 @@
 /var/
 /bin/
 /dist/
+/web/node_modules/
+/android/.gradle/
+/android/build/
+/android/app/build/
+/android/local.properties
+*.apk
+*.aab
+*.jks
+*.keystore
 /tetik
 /.env
 /.env.*

@@ -97,6 +97,23 @@ One path opens a demo position: `runtime.demoEntry` calls `execution.Executor`, 
 - After every complete and successful supervision cycle it renews `var/heartbeat`. No timer does this, so a stuck or failing process looks dead. `watchdog --demo` then cancels the resting `ent-*` orders after 30 seconds and keeps the stops. If the file cannot be written, a new entry is refused, but an open trade is still protected. Start the watchdog first, with the same file.
 - Everything was tested on a local fake exchange only. Nothing was sent to Binance.
 
+## Embedded Web Console (`web/`, `internal/operator/webui.go`)
+
+`tetik console` serves a Preact + TypeScript web interface embedded from `web/dist` via `web/embed.go` so `go build` requires no Node toolchain. Static files and SPA routes (`/`, `/radar`, `/coin/:sym`, `/kaynaklar`, `/masa`, `/gecmis`, `/ayarlar`) open without a token under a strict `default-src 'self'` CSP with locally bundled Libre Franklin fonts and SVG logos. Every `/api/*` endpoint continues to require `Authorization: Bearer`; operators can authenticate with `KASA_USER` + `KASA_PASSWORD` via rate-limited `POST /api/login` (issuing an ephemeral 12-hour in-memory Bearer token revocable via `POST /api/logout`) and/or a static `KASA_TOKEN`. `GET /api/notifications` derives bounded incremental alerts from existing ledger tables and shadow freshness without changing the DB schema, and `POST/DELETE /api/devices` tracks optional push registrations in memory (`push_relay: "none"` by default). The page holds the session token in `sessionStorage` only. It keeps no API key. `/?demo` opens the offline reference fixture without network requests; default live mode polls existing endpoints every 5 seconds while visible, dims stale (>90 s) or disconnected values with age, keeps unbacked sections visible but disabled with a reason, and exposes no exchange write paths.
+
+### API key setup and icons
+
+`console --secrets-dir DIR` adds `GET /api/setup` and `POST`/`DELETE /api/setup/{id}`, used by the setup window under Ayarlar. It stores model keys in `model.env` and Binance demo keys in `binance-demo.env`, both in systemd `EnvironmentFile` format, and never returns a value. Live keys are not accepted. The window opens by itself once per browser while no key is stored. See [ADR 0021](adr/0021-console-credential-store.md).
+
+Interface icons come from `lucide-preact` (ISC, exact version), bundled into `web/dist`; coin and brand logos stay local SVG files.
+
+### Radar, desk and news panels
+
+`tetik desk --dir DIR` runs the advisory desk on 1h closes and `tetik news-sync --db FILE --every 10m` archives public RSS headlines. The console shows them with `/api/board`, `/api/desk/{id}` and `/api/posts`. `--radar-report FILE` adds `/api/radar` from the report of `radar live`, and `--market-data` adds `/api/candles`, a cached proxy for public 5m candles. `/api/activity` lists the Trader's recorded notes and model outages. A used-up provider plan is reported as `provider_quota` with its reset time, in the paper state, the ledger and the console banner. None of these has order authority. See [ADR 0022](adr/0022-advisory-desk-and-news.md) and the units in `deploy/systemd/`.
+
+## Android Client (`android/`, `docs/android.md`)
+
+A native Kotlin Android app wraps `web/dist` via `WebViewAssetLoader` under the same strict CSP, adds HTTPS-enforced remote server configuration, encrypts the ephemeral session token with Android Keystore (`AES/GCM/NoPadding`), and polls `GET /api/notifications` via `WorkManager` (15 min) plus an opt-in foreground service (30 s) with zero Firebase requirement. `PushProvider.kt` keeps optional cloud push pluggable. See [docs/android.md](android.md).
 ## Quant review P0–P2 architecture & safety fixes (2026-12-29)
 
 - **Profit-locking stops and non-widening enforcement (`docs/adr/0018-profit-lock-stop-and-non-widening.md`):** `guard.management` (`set_stop`) now uses the ADR 0009 two-case integer bound (losing-side and breakeven stops bounded against entry; strictly profit-locking stops bounded against current market price) and denies stop widening (`stop_widening_forbidden`) when `Account.Stop > 0`. `protection.Protected` recognizes breakeven and profit-locking triggers (preventing the watchdog from overwriting them with a crash stop), and `protection.AdjustAt` / `StopForAt` add mark-aware non-widening adjustment while preserving existing zero-mark demo entry behavior until separately owner-approved.

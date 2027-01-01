@@ -18,7 +18,7 @@ const boardColumns = `id,desk_id,ts_ms AS at,author,type AS kind,round,CASE WHEN
 func serveLedgerPanel(w http.ResponseWriter, r *http.Request, read *ledger.DB, shadowPath string, now time.Time) bool {
 	path := r.URL.Path
 	desk := strings.HasPrefix(path, "/api/desk/")
-	if !desk && path != "/api/episodes" && path != "/api/board" && path != "/api/sources" && path != "/api/learn" && path != "/api/state" && path != "/api/system" {
+	if !desk && path != "/api/episodes" && path != "/api/board" && path != "/api/posts" && path != "/api/sources" && path != "/api/learn" && path != "/api/state" && path != "/api/system" {
 		return false
 	}
 	db := read.SQL()
@@ -45,6 +45,8 @@ func serveLedgerPanel(w http.ResponseWriter, r *http.Request, read *ledger.DB, s
 		result, err = panelRows(ctx, db, `SELECT id,opened_ms AS opened_at,closed_ms AS closed_at,pnl_micro_usd AS net_micro_usdt,COALESCE(setup_id,'') AS setup,side,r_multiple FROM episodes ORDER BY opened_ms DESC,id DESC LIMIT ?`, limit)
 	case "/api/board":
 		result, err = panelRows(ctx, db, `SELECT `+boardColumns+` FROM board ORDER BY id DESC LIMIT ?`, limit)
+	case "/api/posts":
+		result, err = panelRows(ctx, db, `SELECT source,msg_id AS id,posted_ms AS at,text FROM ext_posts AS p WHERE deleted=0 AND version=(SELECT MAX(version) FROM ext_posts AS q WHERE q.source=p.source AND q.msg_id=p.msg_id) ORDER BY posted_ms DESC,source,msg_id LIMIT ?`, limit)
 	case "/api/sources":
 		result, err = panelRows(ctx, db, `SELECT source,mode,calls,timely_r_mean,followable_r_mean,followable_r_lcb,halflife_s,deleted_or_edited,updated_ms AS updated_at FROM source_cards ORDER BY source LIMIT 500`)
 	case "/api/learn":

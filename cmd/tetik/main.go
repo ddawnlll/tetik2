@@ -25,6 +25,8 @@ const usage = `Usage: tetik COMMAND [ARGS]
   doctor, migrate, guard      Operator checks and ledger administration
   console, telegram, lessons  Paper owner controls and lesson evidence
   prompts-check, sources-sync, x-inbox
+  news-sync                   Archive public RSS headlines as untrusted context
+  desk                        Advisory analyst desk on 4h closes (no order authority)
   shadow                      Public observation and offline paper scenarios
   moe-paper                   Read-only multi-symbol forward paper comparator
   micro100-paper              Read-only exact $100.00 USDT forward paper validator
@@ -62,9 +64,9 @@ func run(ctx context.Context, prog string, args []string, out io.Writer) error {
 		return radar.Run(ctx, cmd, rest, out)
 	case "replay", "backtest", "gym":
 		return replay.Run(ctx, cmd, rest, out)
-	case "core", "shadow", "watchdog", "moe-paper", "micro100-paper", "ai-arena", "ai-paper", "ai-watch", "ai-dashboard":
+	case "core", "shadow", "desk", "watchdog", "moe-paper", "micro100-paper", "ai-arena", "ai-paper", "ai-watch", "ai-dashboard":
 		return runtime.Run(ctx, cmd, rest, out)
-	case "doctor", "migrate", "guard", "prompts-check", "sources-sync", "x-inbox", "console", "lessons", "telegram":
+	case "doctor", "migrate", "guard", "prompts-check", "sources-sync", "x-inbox", "news-sync", "console", "lessons", "telegram":
 		return operator.Run(ctx, cmd, rest, out)
 	default:
 		return errors.New("unknown tetik command: " + cmd)

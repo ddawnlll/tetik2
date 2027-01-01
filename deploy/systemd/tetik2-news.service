@@ -1,0 +1,26 @@
+# public news archive. Read-only market access, no exchange credentials.
+[Unit]
+Description=Tetik2 public news archive
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=30min
+StartLimitBurst=5
+
+[Service]
+Type=exec
+User=quant
+Group=quant
+WorkingDirectory=/opt/tetik2-paper
+UnsetEnvironment=BINANCE_API_KEY BINANCE_API_SECRET TETIK_DEMO_API_KEY TETIK_DEMO_API_SECRET
+InaccessiblePaths=-/opt/tetik2-console/var/secrets
+ExecStart=/opt/tetik2-paper/bin/tetik news-sync --db /opt/tetik2-console/var/paper-100/ledger.sqlite --every 10m
+Restart=on-failure
+RestartSec=60
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/opt/tetik2-console/var/paper-100
+
+[Install]
+WantedBy=multi-user.target

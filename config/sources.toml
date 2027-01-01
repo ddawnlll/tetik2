@@ -27,3 +27,29 @@ role = "news"
 [audit]
 min_calls_for_signal = 60
 stale_after_halflife = 1.0
+
+# Public news headlines (`tetik news-sync`). Untrusted context only: they can
+# never become a signal. See docs/adr/0022-advisory-desk-and-news.md.
+[[source]]
+id = "rss:coindesk"
+kind = "rss"
+url = "https://www.coindesk.com/arc/outboundfeeds/rss/"
+mode = "context"
+
+[[source]]
+id = "rss:cointelegraph"
+kind = "rss"
+url = "https://cointelegraph.com/rss"
+mode = "context"
+
+[[source]]
+id = "rss:theblock"
+kind = "rss"
+url = "https://www.theblock.co/rss.xml"
+mode = "context"
+
+[[source]]
+id = "rss:decrypt"
+kind = "rss"
+url = "https://decrypt.co/feed"
+mode = "context"

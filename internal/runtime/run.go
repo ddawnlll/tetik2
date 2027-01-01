@@ -121,6 +121,8 @@ func Run(ctx context.Context, command string, args []string, out io.Writer) erro
 			return err
 		}
 		return fmt.Errorf("%s: signed exchange mode is not enabled in the Go build", command)
+	case "desk":
+		return runDesk(ctx, args, out)
 	case "shadow":
 		return runShadow(ctx, args, out)
 	case "moe-paper":

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"path/filepath"
 	"slices"
@@ -50,6 +51,7 @@ type shadow struct {
 	dossier                              *signals.Dossier
 	dossierVersion                       uint64
 	modelDisabled                        bool
+	modelError                           map[string]any // why the last model call failed
 	resilience                           config.Resilience
 	wakeOn                               []string                             // candle closes that wake the model
 	due                                  string                               // wake reason not yet delivered
@@ -85,13 +87,17 @@ func (s *shadow) status(ctx context.Context) map[string]any {
 	if !s.modelRetryAt.IsZero() {
 		retryAt = s.modelRetryAt.UnixMilli()
 	}
+	var modelError any
+	if s.modelFailures > 0 && s.modelError != nil {
+		modelError = s.modelError
+	}
 	now := s.now()
 	return map[string]any{"mode": "shadow", "symbol": "BTCUSDT", "started_ms": s.started.UnixMilli(), "updated_ms": now.UnixMilli(), "state_version": s.paper.Version, "pending": s.paper.Pending, "pending_client_id": s.paper.pendingID(),
 		"feed":     map[string]any{"last_kline_ms": s.paper.LastCandle, "stale": s.paper.LastCandle == 0 || now.UnixMilli()-s.paper.LastCandle > 120_000, "gaps": s.gaps},
 		"account":  map[string]any{"wallet_micro_usdt": s.paper.Wallet, "equity_micro_usdt": eq, "realized_pnl_micro_usdt": s.paper.Realized, "fees_paid_micro_usdt": s.paper.Fees, "funding_micro_usdt": s.paper.Funding},
 		"position": p, "last_decision": s.decision,
 		"guard":    map[string]any{"halted": s.halted, "entries_enabled": s.paperActions && !s.halted, "denials": nil, "last_denial": nil},
-		"counters": map[string]any{"wakes": s.wakes, "tool_calls": 0, "llm_calls": s.calls, "llm_errors": s.failures, "model_disabled": s.modelDisabled, "feed_failures": s.feedFailures, "model_failures": s.modelFailures, "model_retry_at_ms": retryAt, "entry_attempts": 0, "entries_denied": nil},
+		"counters": map[string]any{"wakes": s.wakes, "tool_calls": 0, "llm_calls": s.calls, "llm_errors": s.failures, "model_disabled": s.modelDisabled, "feed_failures": s.feedFailures, "model_failures": s.modelFailures, "model_retry_at_ms": retryAt, "model_error": modelError, "entry_attempts": 0, "entries_denied": nil},
 	}
 }
 
@@ -382,6 +388,7 @@ func (s *shadow) wake(ctx context.Context, rows []candle) error {
 	unlock()
 
 	mutatedThisWake := false
+	var actions []string // tools used in this wake, with the refusal code if any
 	maxTurns := 8
 	if candidateMode {
 		maxTurns = 1
@@ -425,7 +432,7 @@ func (s *shadow) wake(ctx context.Context, rows []candle) error {
 				return ctx.Err()
 			}
 			lock()
-			err := s.delayModel(ctx, "provider_failure", reason)
+			err := s.delayModel(ctx, providerFailure(err), reason)
 			unlock()
 			return err
 		}
@@ -447,7 +454,7 @@ func (s *shadow) wake(ctx context.Context, rows []candle) error {
 		}
 		if unusable {
 			lock()
-			err := s.delayModel(ctx, "unusable_reply", reason)
+			err := s.delayModel(ctx, map[string]any{"reason": "unusable_reply"}, reason)
 			unlock()
 			return err
 		}
@@ -465,7 +472,7 @@ func (s *shadow) wake(ctx context.Context, rows []candle) error {
 				_, _ = s.db.AppendEvent(ctx, s.now().UnixMilli(), "shadow_candidate_rejected", rej)
 				lock()
 				s.decision = map[string]any{"wake_id": wakeID, "at_ms": s.now().UnixMilli(), "candidate_id": candidateID, "requested_model": modelName, "model": reply.Model, "valid": false, "error": "truncated_reply"}
-				err := s.delayModel(ctx, "truncated_reply", reason)
+				err := s.delayModel(ctx, map[string]any{"reason": "truncated_reply"}, reason)
 				unlock()
 				return err
 			}
@@ -475,7 +482,7 @@ func (s *shadow) wake(ctx context.Context, rows []candle) error {
 				_, _ = s.db.AppendEvent(ctx, s.now().UnixMilli(), "shadow_candidate_rejected", rej)
 				lock()
 				s.decision = map[string]any{"wake_id": wakeID, "at_ms": s.now().UnixMilli(), "candidate_id": candidateID, "requested_model": modelName, "model": reply.Model, "valid": false, "error": valErr.Error()}
-				err := s.delayModel(ctx, "invalid_candidate_decision", reason)
+				err := s.delayModel(ctx, map[string]any{"reason": "invalid_candidate_decision"}, reason)
 				unlock()
 				return err
 			}
@@ -525,6 +532,9 @@ func (s *shadow) wake(ctx context.Context, rows []candle) error {
 					return toolErr
 				}
 				result = map[string]string{"error": toolErr.Error()}
+				actions = append(actions, call.Function.Name+": "+toolErr.Error())
+			} else {
+				actions = append(actions, call.Function.Name)
 			}
 			encoded, err := json.Marshal(result)
 			if err != nil {
@@ -539,7 +549,7 @@ func (s *shadow) wake(ctx context.Context, rows []candle) error {
 			text = text[:4000]
 		}
 		lock()
-		s.decision = map[string]any{"wake_id": wakeID, "at_ms": s.now().UnixMilli(), "requested_model": modelName, "model": reply.Model, "text": string(text), "truncated": truncated}
+		s.decision = map[string]any{"wake_id": wakeID, "at_ms": s.now().UnixMilli(), "requested_model": modelName, "model": reply.Model, "text": string(text), "truncated": truncated, "wake_reason": reason, "actions": actions}
 		// Save only complete user/assistant pairs between wakes. Provider tool IDs
 		// are local to one invocation and cannot be replayed after restart.
 		s.thread = append(s.thread, llm.Message{Role: "user", Content: string(blob)}, m)
@@ -644,22 +654,33 @@ func (s *shadow) recordUsage(ctx context.Context, now time.Time, reply llm.Reply
 	return "", nil
 }
 
+// providerFailure describes a failed call without provider text.
+func providerFailure(err error) map[string]any {
+	if quota := (*llm.QuotaError)(nil); errors.As(err, &quota) {
+		return map[string]any{"reason": "provider_quota", "limit": quota.Limit, "resets_at_ms": quota.ResetAt.UnixMilli()}
+	}
+	return map[string]any{"reason": "provider_failure"}
+}
+
 // delayModel pauses model calls after a provider error. It must not use the
 // guard's halt, which cannot be undone in the same process. Nothing else can
 // open a position, so cancelling the pending entry stops new exposure.
 // The wake stays due, and says so when the entry was removed.
-func (s *shadow) delayModel(ctx context.Context, reason, wake string) error {
+func (s *shadow) delayModel(ctx context.Context, problem map[string]any, wake string) error {
 	s.due = wake
 	if s.paperActions && s.paper.Pending != nil {
 		s.due = "order_cancelled"
 	}
 	s.failures++
 	s.modelFailures++
+	s.modelError = problem
 	s.modelRetryAt = s.now().Add(backoff(s.modelFailures, s.resilience.RetryBase, s.resilience.RetryMax))
 	if err := s.cancelPaperPending(); err != nil {
 		return err
 	}
-	data, err := json.Marshal(map[string]any{"reason": reason, "failures": s.modelFailures, "retry_at_ms": s.modelRetryAt.UnixMilli()})
+	event := maps.Clone(problem)
+	event["failures"], event["retry_at_ms"] = s.modelFailures, s.modelRetryAt.UnixMilli()
+	data, err := json.Marshal(event)
 	if err != nil {
 		return err
 	}
@@ -697,10 +718,11 @@ func (s *shadow) cancelPaperPending() error {
 // marketDossier also reports whether every timeframe is up to date.
 func (s *shadow) marketDossier(ctx context.Context, rows []candle) (signals.Dossier, bool) {
 	complete := true
-	convert := func(rows []candle) []signals.Candle {
+	convert := func(rows []candle, ms int64) []signals.Candle {
 		out := make([]signals.Candle, 0, len(rows))
 		for _, c := range rows {
 			out = append(out, signals.Candle{
+				OpenMS:         c.At + 1 - ms, // a close time is the last millisecond
 				CloseMS:        c.At,
 				Open:           c.Open,
 				High:           c.High,
@@ -715,7 +737,7 @@ func (s *shadow) marketDossier(ctx context.Context, rows []candle) (signals.Doss
 		return out
 	}
 	asOf := rows[len(rows)-1].At
-	series := map[string][]signals.Candle{"1m": convert(rows)}
+	series := map[string][]signals.Candle{"1m": convert(rows, 60_000)}
 	// Observation-only mode retains its original one-query public market feed;
 	// paper-tools and candidate-evaluation modes fetch the full multi-timeframe dossier.
 	if s.paperActions || s.candidateMode {
@@ -736,7 +758,7 @@ func (s *shadow) marketDossier(ctx context.Context, rows []candle) (signals.Doss
 				}
 			}
 			complete = complete && len(cached) > 0 && asOf-cached[len(cached)-1].At < frame.ms
-			series[frame.name] = convert(cached)
+			series[frame.name] = convert(cached, frame.ms)
 		}
 	}
 	d := signals.BuildDossier(asOf, series)
