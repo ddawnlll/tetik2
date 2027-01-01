@@ -6,7 +6,7 @@ const NOW = Date.UTC(2027, 0, 1, 8, 50);
 describe('agent activity', () => {
   it('names a used-up plan and when it resets', () => {
     const a = outageAlert({ reason: 'provider_quota', limit: 'weekly', resets_at_ms: NOW }, 1, NOW)!;
-    expect(a.title).toBe('Ajanlar durdu: OpenCode haftalık kotası doldu');
+    expect(a.title).toBe('Ajanlar durdu: Modelin haftalık kotası doldu');
     expect(a.detail).toContain('sıfırlanır');
     expect(outageAlert({ reason: 'provider_failure' }, 2, NOW)).toBeNull();
     expect(outageAlert({ reason: 'provider_failure' }, 3, NOW)).not.toBeNull();

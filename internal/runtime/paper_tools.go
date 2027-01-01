@@ -34,6 +34,9 @@ func paperTools() []json.RawMessage {
 	}
 	var tools []json.RawMessage
 	add := func(name, desc string, props map[string]any, required ...string) {
+		if required == nil {
+			required = []string{} // "required": null is not a valid schema
+		}
 		b, _ := json.Marshal(map[string]any{"type": "function", "function": map[string]any{"name": name, "description": desc, "parameters": map[string]any{"type": "object", "additionalProperties": false, "properties": props, "required": required}}})
 		tools = append(tools, b)
 	}

@@ -233,7 +233,7 @@ func runShadow(ctx context.Context, args []string, out io.Writer) error {
 	if os.Getenv("KASA_TOKEN") == "" {
 		return errors.New("KASA_TOKEN is required")
 	}
-	model, effort, maxTokens, prices, client, err := modelFromConfigForRole(*config, *role)
+	model, effort, maxTokens, prices, budget, client, err := modelFromConfigForRole(*config, *role)
 	if err != nil {
 		return err
 	}
@@ -358,6 +358,7 @@ func runShadow(ctx context.Context, args []string, out io.Writer) error {
 		paperActions:    *paperActions,
 		fees:            grc.Fees,
 		prices:          prices,
+		budget:          budget,
 		pendingTTL:      *pendingTTL,
 		asyncWake:       true,
 		db:              db,
@@ -398,7 +399,7 @@ func readCheckpoint(path string) ([]byte, error) {
 }
 
 func modelFromConfig(dir string) (string, string, llm.Prices, *llm.Client, error) {
-	model, effort, _, prices, client, err := modelFromConfigForRole(dir, "trader")
+	model, effort, _, prices, _, client, err := modelFromConfigForRole(dir, "trader")
 	return model, effort, prices, client, err
 }
 
@@ -428,7 +429,10 @@ func (p priceTOML) toLLMPrices() llm.Prices {
 	}
 }
 
-func modelFromConfigForRole(dir, role string) (string, string, int, llm.Prices, *llm.Client, error) {
+func modelFromConfigForRole(dir, role string) (string, string, int, llm.Prices, llm.Budget, *llm.Client, error) {
+	fail := func(err error) (string, string, int, llm.Prices, llm.Budget, *llm.Client, error) {
+		return "", "", 0, llm.Prices{}, llm.Budget{}, nil, err
+	}
 	var cfg struct {
 		Roles map[string]struct {
 			Model     string `toml:"model"`
@@ -445,25 +449,44 @@ func modelFromConfigForRole(dir, role string) (string, string, int, llm.Prices, 
 			Key      string     `toml:"api_key_env"`
 			Parallel int        `toml:"max_concurrency"`
 			Price    *priceTOML `toml:"price_per_mtok"`
+			MaxCalls struct {
+				FiveHours int64 `toml:"5h"`
+				Week      int64 `toml:"7d"`
+				Month     int64 `toml:"30d"`
+			} `toml:"max_calls"`
 		} `toml:"providers"`
 	}
 	blob, err := os.ReadFile(filepath.Join(dir, "models.toml"))
 	if err != nil {
-		return "", "", 0, llm.Prices{}, nil, err
+		return fail(err)
 	}
 	if err = toml.Unmarshal(blob, &cfg); err != nil {
-		return "", "", 0, llm.Prices{}, nil, err
+		return fail(err)
 	}
 	roleCfg := cfg.Roles[role]
 	model := roleCfg.Model
 	modelCfg := cfg.Models[model]
 	provider := modelCfg.Provider
-	if model == "" || provider != "opencode-go" {
-		return "", "", 0, llm.Prices{}, nil, errors.New("shadow requires the budgeted opencode-go trader provider")
-	}
 	p := cfg.Providers[provider]
+	budget := llm.DefaultBudget()
+	// 90s accommodates high/max reasoning models (e.g. Muse Ember 1.1 Max) safely
+	// because asyncWake never blocks the 5s candle/breaker protection loop.
+	timeout := 90 * time.Second
+	switch {
+	case model == "":
+		return fail(errors.New("model role is not configured"))
+	case provider == "opencode-go":
+	case provider == "gemini-app":
+		// A flat subscription behind a local gateway: no price, so calls are capped.
+		if budget, err = llm.CallBudget(provider, p.MaxCalls.FiveHours, p.MaxCalls.Week, p.MaxCalls.Month); err != nil {
+			return fail(err)
+		}
+		timeout = 180 * time.Second // the gateway's own limit; a live call took 69s
+	default:
+		return fail(errors.New("the role needs a model provider with a usage budget"))
+	}
 	if os.Getenv(p.Key) == "" {
-		return "", "", 0, llm.Prices{}, nil, errors.New("model provider credential missing")
+		return fail(errors.New("model provider credential missing"))
 	}
 	var prices llm.Prices
 	if modelCfg.Price != nil {
@@ -482,10 +505,8 @@ func modelFromConfigForRole(dir, role string) (string, string, int, llm.Prices, 
 			maxTokens = 12288
 		}
 	}
-	// 90s client timeout accommodates high/max reasoning models (e.g. Muse Ember 1.1 Max)
-	// safely because asyncWake never blocks the 5s candle/breaker protection loop.
-	client, err := llm.New(p.Base, p.Key, 90*time.Second, max(1, p.Parallel))
-	return model, roleCfg.Effort, maxTokens, prices, client, err
+	client, err := llm.New(p.Base, p.Key, timeout, max(1, p.Parallel))
+	return model, roleCfg.Effort, maxTokens, prices, budget, client, err
 }
 
 type scenarioEvidence struct {

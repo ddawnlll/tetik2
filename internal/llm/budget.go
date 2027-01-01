@@ -45,7 +45,8 @@ const (
 	BudgetExhausted Pressure = "exhausted"
 )
 
-// Window caps spending over its trailing interval in micro-USD.
+// Window caps use over its trailing interval: micro-USD, or calls for a budget
+// with CountCalls.
 type Window struct {
 	Span  time.Duration
 	Limit int64
@@ -56,11 +57,22 @@ type Budget struct {
 	Provider                 string
 	Windows                  [3]Window
 	WarnPct, SlowPct, MinPct int64
+	// CountCalls limits recorded calls instead of money, for a flat subscription
+	// whose reported tokens are only estimates.
+	CountCalls bool
 }
 
 // DefaultBudget represents the reference $100 monthly provider allowance.
 func DefaultBudget() Budget {
-	return Budget{"opencode-go", [3]Window{{5 * time.Hour, 20_000_000}, {7 * 24 * time.Hour, 50_000_000}, {30 * 24 * time.Hour, 100_000_000}}, 70, 85, 95}
+	return Budget{"opencode-go", [3]Window{{5 * time.Hour, 20_000_000}, {7 * 24 * time.Hour, 50_000_000}, {30 * 24 * time.Hour, 100_000_000}}, 70, 85, 95, false}
+}
+
+// CallBudget caps the number of recorded calls in the same three windows.
+func CallBudget(provider string, fiveHours, week, month int64) (Budget, error) {
+	if provider == "" || fiveHours <= 0 || week < fiveHours || month < week {
+		return Budget{}, errors.New("invalid model call limits")
+	}
+	return Budget{provider, [3]Window{{5 * time.Hour, fiveHours}, {7 * 24 * time.Hour, week}, {30 * 24 * time.Hour, month}}, 70, 85, 95, true}, nil
 }
 
 // Level reads one consistent snapshot and returns exhausted on unreadable usage.
@@ -73,13 +85,17 @@ func (b Budget) Level(ctx context.Context, db *sql.DB, now time.Time) (Pressure,
 		return BudgetExhausted, err
 	}
 	defer tx.Rollback()
+	query := `SELECT COALESCE(SUM(cost_micro_usd),0) FROM budget WHERE provider=? AND ts_ms>?`
+	if b.CountCalls {
+		query = `SELECT COUNT(*) FROM budget WHERE provider=? AND ts_ms>?`
+	}
 	highest := 0
 	for _, w := range b.Windows {
 		if w.Span <= 0 || w.Limit <= 0 {
 			return BudgetExhausted, errors.New("invalid budget window")
 		}
 		var spent int64
-		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(SUM(cost_micro_usd),0) FROM budget WHERE provider=? AND ts_ms>?`, b.Provider, now.Add(-w.Span).UnixMilli()).Scan(&spent); err != nil || spent < 0 {
+		if err := tx.QueryRowContext(ctx, query, b.Provider, now.Add(-w.Span).UnixMilli()).Scan(&spent); err != nil || spent < 0 {
 			if err == nil {
 				err = errors.New("invalid model usage")
 			}

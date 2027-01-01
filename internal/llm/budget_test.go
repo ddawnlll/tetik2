@@ -2,6 +2,7 @@ package llm
 
 import (
 	"database/sql"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -104,5 +105,43 @@ func TestPlanCostModelAccountFromDB(t *testing.T) {
 	}
 	if got.NominalQuotaUsedMicroUSD != 10_000_000 || got.MarginalCashCostMicroUSD != 0 || got.SubscriptionVerified {
 		t.Fatalf("unexpected DB cost breakdown: %+v", got)
+	}
+}
+
+func TestCallBudgetCountsCalls(t *testing.T) {
+	for _, bad := range [][3]int64{{0, 10, 10}, {10, 5, 20}, {10, 20, 5}, {-1, 10, 10}} {
+		if _, err := CallBudget("p", bad[0], bad[1], bad[2]); err == nil {
+			t.Fatalf("accepted %v", bad)
+		}
+	}
+	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "calls.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`CREATE TABLE budget (ts_ms INTEGER, provider TEXT, model TEXT, cost_micro_usd INTEGER)`); err != nil {
+		t.Fatal(err)
+	}
+	b, err := CallBudget("p", 10, 100, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.UnixMilli(1_800_000_000_000)
+	add := func(provider string, n int) {
+		for range n {
+			if _, err := db.Exec(`INSERT INTO budget VALUES(?,?,'m',0)`, now.UnixMilli(), provider); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	add("other", 50)
+	for _, step := range []struct {
+		calls int
+		want  Pressure
+	}{{6, BudgetOK}, {1, BudgetWarn}, {2, BudgetSlow}, {1, BudgetExhausted}} {
+		add("p", step.calls)
+		if got, err := b.Level(t.Context(), db, now); err != nil || got != step.want {
+			t.Fatalf("level=%s err=%v, want %s", got, err, step.want)
+		}
 	}
 }

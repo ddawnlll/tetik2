@@ -39,7 +39,7 @@ const WAKE: Record<string, string> = {
 
 export function outageText(e: ApiModelError | null | undefined): string {
   if (e?.reason === 'provider_quota') {
-    return `OpenCode ${LIMIT[e.limit ?? ''] ?? 'kullanım'} kotası doldu`;
+    return `Modelin ${LIMIT[e.limit ?? ''] ?? 'kullanım'} kotası doldu`;
   }
   if (e?.reason === 'unusable_reply') return 'Model kullanılamayan bir yanıt verdi';
   return 'Model sağlayıcı yanıt vermiyor';

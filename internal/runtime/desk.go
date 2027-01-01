@@ -80,6 +80,7 @@ type desk struct {
 	effort  string
 	tokens  int
 	prices  llm.Prices
+	budget  llm.Budget
 	prompts map[string]string
 	setups  map[string]any // the playbook, for the setup analyst
 	now     func() time.Time
@@ -116,7 +117,7 @@ func runDesk(ctx context.Context, args []string, out io.Writer) error {
 	}
 	d := &desk{now: time.Now, out: out, prompts: map[string]string{},
 		feed: publicFeed{base: "https://fapi.binance.com", http: &http.Client{Timeout: 8 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}}
-	if d.model, d.effort, d.tokens, d.prices, d.client, err = modelFromConfigForRole(*config, "structure"); err != nil {
+	if d.model, d.effort, d.tokens, d.prices, d.budget, d.client, err = modelFromConfigForRole(*config, "structure"); err != nil {
 		return err
 	}
 	playbook, err := os.ReadFile(filepath.Join(*config, "setups.toml"))
@@ -202,7 +203,7 @@ func (d *desk) convene(ctx context.Context, closeMS int64) error {
 	if err := d.db.SQL().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM desks WHERE trigger_id=?)`, trigger).Scan(&done); err != nil || done {
 		return err
 	}
-	level, err := llm.DefaultBudget().Level(ctx, d.db.SQL(), d.now())
+	level, err := (&shadow{budget: d.budget}).plan().Level(ctx, d.db.SQL(), d.now())
 	if err != nil {
 		return err
 	}
@@ -325,7 +326,7 @@ func (d *desk) verdict(ctx context.Context, role string, input any, levels map[s
 	if err != nil {
 		return deskAnswer{}, err
 	}
-	account := &shadow{db: d.db, prices: d.prices, role: "desk_" + role}
+	account := &shadow{db: d.db, prices: d.prices, budget: d.budget, role: "desk_" + role}
 	messages := []llm.Message{{Role: "system", Content: d.prompts[role]}, {Role: "user", Content: string(data)}}
 	for try := 0; ; try++ {
 		reply, err := d.client.Complete(ctx, llm.Request{Model: d.model, Messages: messages, ResponseFormat: json.RawMessage(`{"type":"json_object"}`), ReasoningEffort: normalizedEffort(d.effort), MaxTokens: d.tokens})

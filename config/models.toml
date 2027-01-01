@@ -12,6 +12,14 @@ max_concurrency = 6                          # measured in card T21, then update
 base_url = "https://api.deepseek.com/v1"
 api_key_env = "DEEPSEEK_API_KEY"
 
+# Local gateway to a Gemini app subscription (ADR 0023). Its token counts are
+# estimates, so the budget limits calls instead of money.
+[providers.gemini-app]
+base_url = "http://127.0.0.1:18989/v1"
+api_key_env = "GEMINI_GATEWAY_KEY"
+max_calls = { "5h" = 150, "7d" = 2000, "30d" = 6000 }
+max_concurrency = 2                          # the gateway refuses more per account
+
 [providers.cliproxy]
 base_url = "http://127.0.0.1:8317/v1"
 api_key_env = "CLIPROXY_API_KEY"
@@ -24,6 +32,26 @@ compact_to = 90_000
 max_tokens = 12288                           # includes reasoning_content budget (live high-effort peaked >4074 tokens)
 monthly_quota_usd = 100.0                    # verified from OpenCode Go catalog 2026-12-29
 vision = false                               # verified by the vision exam, card T27
+tools = true
+json_schema = true
+
+[models."gemini-neon"]
+provider = "gemini-app"
+context_window = 256_000                     # advisory value of the gateway
+compact_at = 180_000
+compact_to = 60_000
+max_tokens = 12288                           # the gateway does not enforce it
+vision = false
+tools = true
+json_schema = true
+
+[models."gemini-helium"]
+provider = "gemini-app"
+context_window = 256_000
+compact_at = 180_000
+compact_to = 60_000
+max_tokens = 12288
+vision = false
 tools = true
 json_schema = true
 
@@ -40,9 +68,10 @@ json_schema = true
 price_per_mtok = { input = 0.07, output = 0.35, cache_read = 0.002, peak_multiplier = 1.0 }
 
 [roles]
-trader      = { model = "deepseek-v4.1-flash", effort = "high", max_tokens = 12288, sticky_session = true }
+trader      = { model = "gemini-neon", effort = "high", max_tokens = 12288, sticky_session = true }
+trader_deepseek = { model = "deepseek-v4.1-flash", effort = "high", max_tokens = 12288, sticky_session = true }   # OpenCode Go; `tetik shadow --role trader_deepseek`
 trader_muse = { model = "muse-ember-1.1", effort = "max", max_tokens = 16384, sticky_session = true }
-structure  = { model = "deepseek-v4.1-flash", effort = "low" }   # `tetik desk` uses this entry for every analyst
+structure  = { model = "gemini-helium", effort = "low" }   # `tetik desk` uses this entry for every analyst
 setup      = { model = "deepseek-v4.1-flash" }
 flow       = { model = "deepseek-v4.1-flash" }
 source     = { model = "deepseek-v4.1-flash" }
