@@ -218,3 +218,8 @@ Fixes landed in this pass (all read-only / paper, zero exchange writes):
 
 Re-running the real-LLM 5-way arena remains pending `OPENCODE_GO_API_KEY` in the launch environment; no LLM calls were stubbed or fabricated.
 
+
+## Strategy B paper account and model choice (2027-01-01)
+
+- `tetik radar sweep-replay` and `tetik radar sweep-paper` run the sweep strategy with one shared book on history and forward. The replay reproduces the 2025-07 to 2026-12 gain (+0.190R, n=467) but loses in 2023-07 to 2025-06 (−0.134R, n=518), so no lasting edge is shown. See [ADR 0024](adr/0024-rule-book-account-and-model-choice.md).
+- Console: `--sweep-report` adds `/api/strategy` and the account comparison on Bugün; `--models-config` adds `/api/models` and the model picker in Ayarlar. A change needs no restart.

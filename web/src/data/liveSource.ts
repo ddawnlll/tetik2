@@ -59,6 +59,7 @@ import {
   type ApiPostRow,
   type ApiRadarView,
 } from './market';
+import { buildAccounts, type ApiStrategyView } from './accounts';
 import { buildActivity, buildPulse, outageAlert, outageText, type ApiActivityItem } from './activity';
 import type { ScreenId } from '../lib/router';
 
@@ -80,6 +81,7 @@ export interface LiveSnapshot {
   radar?: ApiRadarView | null;
   posts?: ApiPostRow[] | null;
   activity?: ApiActivityItem[] | null;
+  strategy?: ApiStrategyView | null;
   candles?: Record<string, ApiCandles | null>;
   ledgerAvailable: boolean;
   controlsAvailable: boolean;
@@ -948,6 +950,13 @@ export function buildLiveModel(
       },
       market: summarizeCandles(snap.candles?.BTC),
       pulse,
+      accounts: buildAccounts(
+        snap.strategy,
+        snap.episodes,
+        shadowState?.position?.unrealized_micro_usdt ?? null,
+        shadowState ? !!shadowState.position : null,
+        shadowState?.model ?? '',
+      ),
       reasoning,
     },
     radar: {
@@ -1159,6 +1168,7 @@ export function buildLiveModel(
       lessonsUnavailableReason: snap.ledgerAvailable ? undefined : ledgerMissingReason,
     },
     settings: {
+      runningModel: shadowState?.model,
       canAddAccount: false,
       adding: ui.addingAccount,
       onStartAdd: actions.onStartAddAccount,
@@ -1365,7 +1375,7 @@ export function useLiveSource(opts: UseLiveSourceOptions): AppDataModel {
   const [selectedDeskRole, setSelectedDeskRole] = useState('');
   const [selectedRadarSym, setSelectedRadarSym] = useState('');
   const [selectedPostKey, setSelectedPostKey] = useState('');
-  const [market, setMarket] = useState<Pick<LiveSnapshot, 'radar' | 'posts' | 'candles'>>({});
+  const [market, setMarket] = useState<Pick<LiveSnapshot, 'radar' | 'posts' | 'candles' | 'strategy'>>({});
   const [addingAccount, setAddingAccount] = useState(false);
   const [haltMessage, setHaltMessage] = useState<string | null>(null);
   const [maxSizeLots, setMaxSizeLots] = useState<number | null>(null);
@@ -1405,9 +1415,10 @@ export function useLiveSource(opts: UseLiveSourceOptions): AppDataModel {
     const load = async () => {
       if (document.visibilityState !== 'visible') return;
       const syms = chartSyms.split(',');
-      const [radar, posts, ...candles] = await Promise.all([
+      const [radar, posts, strategy, ...candles] = await Promise.all([
         apiFetchJson<ApiRadarView>('/api/radar', opts.token),
         apiFetchJson<ApiPostRow[]>('/api/posts?limit=60', opts.token),
+        apiFetchJson<ApiStrategyView>('/api/strategy', opts.token),
         ...syms.map((s) =>
           apiFetchJson<ApiCandles>(`/api/candles?symbol=${encodeURIComponent(s)}`, opts.token, {
             timeoutMs: 8000,
@@ -1422,6 +1433,7 @@ export function useLiveSource(opts: UseLiveSourceOptions): AppDataModel {
       setMarket({
         radar: radar.kind === 'ok' ? radar.data : null,
         posts: posts.kind === 'ok' ? posts.data : null,
+        strategy: strategy.kind === 'ok' ? strategy.data : null,
         candles: Object.fromEntries(
           candles.map((c, i) => [syms[i]!, c.kind === 'ok' ? c.data : null]),
         ),
@@ -1449,7 +1461,7 @@ export function useLiveSource(opts: UseLiveSourceOptions): AppDataModel {
         apiFetchJson<ApiShadowView>('/api/shadow', opts.token),
         apiFetchJson<ApiStateView>('/api/state', opts.token),
         apiFetchJson<ApiSystemView>('/api/system', opts.token),
-        apiFetchJson<ApiEpisodeRow[]>('/api/episodes?limit=100', opts.token),
+        apiFetchJson<ApiEpisodeRow[]>('/api/episodes?limit=500', opts.token),
         apiFetchJson<ApiBoardRow[]>('/api/board?limit=100', opts.token),
         apiFetchJson<ApiSourceCardRow[]>('/api/sources', opts.token),
         apiFetchJson<ApiLearnView>('/api/learn', opts.token),

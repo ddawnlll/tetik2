@@ -1,6 +1,7 @@
 // Interactive demo data source (zero network requests).
 // Faithful behavioral port of Main.dc.html.
 
+import { buildAccounts } from './accounts';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import {
   ACCOUNT_TYPE_INFO,
@@ -198,6 +199,27 @@ export interface UseDemoOptions {
   onNavigate: (screen: ScreenId, extra?: { coin?: string }) => void;
   onCloseMenu: () => void;
 }
+
+const DEMO_ACCOUNTS = buildAccounts(
+  {
+    available: true,
+    age_ms: 20_000,
+    config: { start_micro_usdt: 100_000_000 },
+    wallet_micro_usdt: 101_840_000,
+    max_drawdown_micro_usdt: 2_110_000,
+    unrealized_micro_usdt: 370_000,
+    signals: 6,
+    stats: { trades: 4, wins: 2 },
+    positions: [
+      { symbol: 'SOLUSDT', side: 'short', entry_ms: 1, entry_e8: 14_210_000_000, stop_e8: 14_530_000_000, target_e8: 13_250_000_000 },
+    ],
+    trades: [],
+  },
+  [],
+  null,
+  true,
+  'gemini-neon',
+);
 
 export function useDemoSource(opts: UseDemoOptions): {
   model: AppDataModel;
@@ -841,6 +863,7 @@ export function useDemoSource(opts: UseDemoOptions): {
       opts.onNavigate('kaynak');
     },
     today: {
+      accounts: DEMO_ACCOUNTS,
       balanceLabel: lost ? 'Bakiye, USDT, 14:21 itibarıyla' : 'Bakiye, USDT',
       equityMicroUsdt: activeBalMicro,
       dayLabel: 'Bugün',

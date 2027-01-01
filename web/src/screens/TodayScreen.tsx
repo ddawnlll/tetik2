@@ -4,6 +4,7 @@ import { useEffect, useRef } from 'preact/hooks';
 import type { JSX } from 'preact';
 import { CoinIcon } from '../components/CoinIcon';
 import { MarkdownView } from '../components/MarkdownView';
+import { Accounts } from '../components/Accounts';
 import { Pulse } from '../components/Activity';
 import type { TodayScreenData } from '../data/types';
 import {
@@ -127,6 +128,8 @@ export function TodayScreen({ mainClass, data }: TodayScreenProps) {
           ))}
         </section>
       ) : null}
+
+      {data.accounts ? <Accounts data={data.accounts} /> : null}
 
       {chart.available ? (
         <div class="sc tk-sc" ref={scrollerRef}>

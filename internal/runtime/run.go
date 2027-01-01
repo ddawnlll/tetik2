@@ -352,7 +352,12 @@ func runShadow(ctx context.Context, args []string, out io.Writer) error {
 	if visited["target-maker"] {
 		p.TargetMaker = *targetMaker
 	}
+	var choice *modelSwitch
+	if *paperActions && *role == "trader" {
+		choice = &modelSwitch{config: *config, root: *root, id: "trader"}
+	}
 	return runLoop(ctx, time.Duration(*minutes)*time.Minute, out, &shadow{
+		choice:          choice,
 		resilience:      resilience,
 		wakeOn:          wakeOn,
 		paperActions:    *paperActions,
@@ -430,10 +435,16 @@ func (p priceTOML) toLLMPrices() llm.Prices {
 }
 
 func modelFromConfigForRole(dir, role string) (string, string, int, llm.Prices, llm.Budget, *llm.Client, error) {
+	return loadModel(dir, role, cfg.ModelChoice{})
+}
+
+// loadModel reads the role from models.toml. A non-zero choice replaces its
+// model and effort; the limits of the model still come from the file.
+func loadModel(dir, role string, choice cfg.ModelChoice) (string, string, int, llm.Prices, llm.Budget, *llm.Client, error) {
 	fail := func(err error) (string, string, int, llm.Prices, llm.Budget, *llm.Client, error) {
 		return "", "", 0, llm.Prices{}, llm.Budget{}, nil, err
 	}
-	var cfg struct {
+	var file struct {
 		Roles map[string]struct {
 			Model     string `toml:"model"`
 			Effort    string `toml:"effort"`
@@ -460,14 +471,17 @@ func modelFromConfigForRole(dir, role string) (string, string, int, llm.Prices, 
 	if err != nil {
 		return fail(err)
 	}
-	if err = toml.Unmarshal(blob, &cfg); err != nil {
+	if err = toml.Unmarshal(blob, &file); err != nil {
 		return fail(err)
 	}
-	roleCfg := cfg.Roles[role]
+	roleCfg := file.Roles[role]
+	if choice != (cfg.ModelChoice{}) {
+		roleCfg.Model, roleCfg.Effort, roleCfg.MaxTokens = choice.Model, choice.Effort, 0
+	}
 	model := roleCfg.Model
-	modelCfg := cfg.Models[model]
+	modelCfg := file.Models[model]
 	provider := modelCfg.Provider
-	p := cfg.Providers[provider]
+	p := file.Providers[provider]
 	budget := llm.DefaultBudget()
 	// 90s accommodates high/max reasoning models (e.g. Muse Ember 1.1 Max) safely
 	// because asyncWake never blocks the 5s candle/breaker protection loop.

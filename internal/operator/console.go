@@ -134,7 +134,7 @@ func consoleWithAuth(auth *consoleAuth, path string, clock func() time.Time, db,
 	return consoleWithSetup(auth, path, clock, db, reader, nil, nil)
 }
 
-func consoleWithSetup(auth *consoleAuth, path string, clock func() time.Time, db, reader *ledger.DB, secrets *credentialStore, market *marketPanels) http.Handler {
+func consoleWithSetup(auth *consoleAuth, path string, clock func() time.Time, db, reader *ledger.DB, secrets *credentialStore, market *marketPanels, extra ...func(http.ResponseWriter, *http.Request) bool) http.Handler {
 	ui := webUIHandler()
 	devices := newPushRegistry()
 	activity := &activityPanel{}
@@ -205,6 +205,11 @@ func consoleWithSetup(auth *consoleAuth, path string, clock func() time.Time, db
 		}
 		if market != nil && market.serve(w, r) {
 			return
+		}
+		for _, serve := range extra {
+			if serve(w, r) {
+				return
+			}
 		}
 		if db != nil && (r.URL.Path == "/api/halt" || r.URL.Path == "/api/resume") {
 			if r.Method != http.MethodPost {
@@ -291,6 +296,8 @@ func serve(ctx context.Context, args []string, out io.Writer) error {
 	controls := flags.String("paper-controls", "", "existing isolated Go paper-tools directory for owner halt/resume")
 	readPath := flags.String("db", "", "existing Rust or Go ledger for read-only panels")
 	radarReport := flags.String("radar-report", "", "report file of `radar live` for the read-only radar panel")
+	sweepReport := flags.String("sweep-report", "", "report file of `radar sweep-paper` for the account comparison")
+	modelsConfig := flags.String("models-config", "", "configuration directory of the paper processes; lets the owner pick their models (needs --paper-controls and --secrets-dir)")
 	marketData := flags.Bool("market-data", false, "let the console fetch public candles for charts")
 	secretsDir := flags.String("secrets-dir", "", "private directory where the setup window stores API keys")
 	if err := flags.Parse(args); err != nil {
@@ -320,6 +327,16 @@ func serve(ctx context.Context, args []string, out io.Writer) error {
 		if secrets, err = openCredentialStore(*secretsDir); err != nil {
 			return err
 		}
+	}
+	var extra []func(http.ResponseWriter, *http.Request) bool
+	if *sweepReport != "" {
+		extra = append(extra, sweepPanel(*sweepReport, time.Now))
+	}
+	if *modelsConfig != "" {
+		if secrets == nil || *controls == "" {
+			return errors.New("--models-config requires --paper-controls and --secrets-dir")
+		}
+		extra = append(extra, (&modelPanel{config: *modelsConfig, root: *controls, secrets: secrets}).serve)
 	}
 	var market *marketPanels
 	if *radarReport != "" || *marketData {
@@ -352,7 +369,7 @@ func serve(ctx context.Context, args []string, out io.Writer) error {
 	}
 	defer listener.Close()
 	auth := newConsoleAuth(token, user, password, time.Now)
-	srv := &http.Server{Handler: consoleWithSetup(auth, *path, time.Now, db, reader, secrets, market), ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 5 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10}
+	srv := &http.Server{Handler: consoleWithSetup(auth, *path, time.Now, db, reader, secrets, market, extra...), ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 5 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10}
 	stop := context.AfterFunc(ctx, func() {
 		shutdown, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()

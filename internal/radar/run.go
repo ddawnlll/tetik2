@@ -80,6 +80,10 @@ func runRadar(ctx context.Context, args []string, out io.Writer) error {
 		return radarBaseline(ctx, rest, out)
 	case "live":
 		return radarLive(ctx, rest, out)
+	case "sweep-replay":
+		return sweepReplay(ctx, rest, out)
+	case "sweep-paper":
+		return sweepPaper(ctx, rest, out)
 	case "report":
 		return radarReport(ctx, rest, out)
 	case "paper":
@@ -101,6 +105,8 @@ func writeRadarUsage(out io.Writer) {
   radar replay   [--from <utc>] [--to <utc>] [--symbols N] [--step-hours N] [--dataset PATH] [--breakeven-r PPM] [--unfunded-shorts] [--json]
   radar baseline [--from <utc>] [--to <utc>] [--symbols N] [--dataset PATH] [--json]
   radar live     [--once] [--loop-secs N] [--top N] [--include-btc] [--news-inbox PATH] [--paper] [--paper-db PATH] [--json]
+  radar sweep-replay --from <utc> --to <utc> [--symbols A,B] [--uncapped]
+  radar sweep-paper  --dir PATH [--once]   (Strategy B forward paper book)
   radar report   [--store PATH] [--json]
   radar paper    [simulate|report|list] ...   (same as the paper family)
   radar opportunity [simulate|report|list] ... (alias of paper)`)

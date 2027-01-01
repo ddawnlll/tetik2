@@ -76,6 +76,7 @@ type desk struct {
 	db      *ledger.DB
 	feed    publicFeed
 	client  *llm.Client
+	choice  *modelSwitch
 	model   string
 	effort  string
 	tokens  int
@@ -120,6 +121,7 @@ func runDesk(ctx context.Context, args []string, out io.Writer) error {
 	if d.model, d.effort, d.tokens, d.prices, d.budget, d.client, err = modelFromConfigForRole(*config, "structure"); err != nil {
 		return err
 	}
+	d.choice = &modelSwitch{config: *config, root: *root, id: "desk"}
 	playbook, err := os.ReadFile(filepath.Join(*config, "setups.toml"))
 	if err != nil {
 		return err
@@ -203,6 +205,7 @@ func (d *desk) convene(ctx context.Context, closeMS int64) error {
 	if err := d.db.SQL().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM desks WHERE trigger_id=?)`, trigger).Scan(&done); err != nil || done {
 		return err
 	}
+	d.refreshModel()
 	level, err := (&shadow{budget: d.budget}).plan().Level(ctx, d.db.SQL(), d.now())
 	if err != nil {
 		return err

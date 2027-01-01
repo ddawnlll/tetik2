@@ -33,6 +33,7 @@ type shadow struct {
 	now                                  func() time.Time
 	client                               *llm.Client
 	model, role, reasoningEffort         string
+	choice                               *modelSwitch // nil: the model is fixed
 	maxTokens                            int
 	candidateMode                        bool
 	responseFormat                       json.RawMessage
@@ -93,7 +94,7 @@ func (s *shadow) status(ctx context.Context) map[string]any {
 		modelError = s.modelError
 	}
 	now := s.now()
-	return map[string]any{"mode": "shadow", "symbol": "BTCUSDT", "started_ms": s.started.UnixMilli(), "updated_ms": now.UnixMilli(), "state_version": s.paper.Version, "pending": s.paper.Pending, "pending_client_id": s.paper.pendingID(),
+	return map[string]any{"mode": "shadow", "symbol": "BTCUSDT", "started_ms": s.started.UnixMilli(), "updated_ms": now.UnixMilli(), "state_version": s.paper.Version, "model": s.model, "effort": s.reasoningEffort, "pending": s.paper.Pending, "pending_client_id": s.paper.pendingID(),
 		"feed":     map[string]any{"last_kline_ms": s.paper.LastCandle, "stale": s.paper.LastCandle == 0 || now.UnixMilli()-s.paper.LastCandle > 120_000, "gaps": s.gaps},
 		"account":  map[string]any{"wallet_micro_usdt": s.paper.Wallet, "equity_micro_usdt": eq, "realized_pnl_micro_usdt": s.paper.Realized, "fees_paid_micro_usdt": s.paper.Fees, "funding_micro_usdt": s.paper.Funding},
 		"position": p, "last_decision": s.decision,
@@ -1060,6 +1061,9 @@ func (s *shadow) poll(ctx context.Context) error {
 		s.due = reason
 	}
 	s.seen = *s.paper
+	if !s.wakeInFlight {
+		s.refreshModel()
+	}
 	shouldWake := s.due != "" && !s.now().Before(s.modelRetryAt) && !s.wakeInFlight
 	if shouldWake && s.asyncWake {
 		s.wakeInFlight = true

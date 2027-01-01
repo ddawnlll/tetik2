@@ -65,6 +65,7 @@ monthly_quota_usd = 60.0                     # verified from OpenCode Go catalog
 vision = false
 tools = true
 json_schema = true
+efforts = ["low", "medium", "high", "max"]   # choices in the settings screen
 price_per_mtok = { input = 0.07, output = 0.35, cache_read = 0.002, peak_multiplier = 1.0 }
 
 [roles]
