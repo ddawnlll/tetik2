@@ -68,3 +68,11 @@ func TestGeminiProviderNeedsCallLimitsAndCountsCalls(t *testing.T) {
 		t.Fatalf("level=%s err=%v", level, err)
 	}
 }
+
+func TestPaperToolSchemasListRequiredFields(t *testing.T) {
+	for _, raw := range paperTools() {
+		if strings.Contains(string(raw), `"required":null`) {
+			t.Errorf("a strict provider refuses this schema: %s", raw)
+		}
+	}
+}

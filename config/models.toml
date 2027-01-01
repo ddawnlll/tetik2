@@ -18,7 +18,7 @@ api_key_env = "DEEPSEEK_API_KEY"
 base_url = "http://127.0.0.1:18989/v1"
 api_key_env = "GEMINI_GATEWAY_KEY"
 max_calls = { "5h" = 150, "7d" = 2000, "30d" = 6000 }
-max_concurrency = 4
+max_concurrency = 2                          # the gateway refuses more per account
 
 [providers.cliproxy]
 base_url = "http://127.0.0.1:8317/v1"
