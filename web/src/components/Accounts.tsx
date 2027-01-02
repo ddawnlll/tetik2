@@ -18,7 +18,7 @@ export function Accounts({ data }: { data: AccountsPanel }) {
       </div>
       <div class="tk-acc-scroll">
         <table class="tk-acc">
-          <caption>Paper hesaplar, ikisi de 100 USDT ile başladı</caption>
+          <caption>Paper hesaplar, her biri 100 USDT ile başladı</caption>
           <thead>
             <tr>
               <th scope="col">Hesap</th>

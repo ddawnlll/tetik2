@@ -24,7 +24,7 @@ func TestModelChoiceAndStrategyPanels(t *testing.T) {
 	report := filepath.Join(root, "report.json")
 	clock := func() time.Time { return time.UnixMilli(5_000) }
 	h := consoleWithSetup(newConsoleAuth("tok", "", "", clock), "missing.json", clock, nil, nil, store, nil,
-		(&modelPanel{config: "../../config", root: root, secrets: store}).serve, sweepPanel(report, clock))
+		(&modelPanel{config: "../../config", root: root, secrets: store}).serve, sweepPanel(report, report, clock))
 
 	if w := callSetup(h, "GET", "/api/models", "", ""); w.Code != http.StatusUnauthorized {
 		t.Fatal(w.Code)
@@ -52,7 +52,7 @@ func TestModelChoiceAndStrategyPanels(t *testing.T) {
 	if err := os.WriteFile(report, []byte(`{"updated_ms":4000,"wallet_micro_usdt":1}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if w := callSetup(h, "GET", "/api/strategy", "tok", ""); w.Code != 200 || !strings.Contains(w.Body.String(), `"age_ms":1000`) {
+	if w := callSetup(h, "GET", "/api/strategy", "tok", ""); w.Code != 200 || !strings.Contains(w.Body.String(), `"age_ms":1000`) || !strings.Contains(w.Body.String(), `"trend":{`) {
 		t.Fatal(w.Code, w.Body)
 	}
 }

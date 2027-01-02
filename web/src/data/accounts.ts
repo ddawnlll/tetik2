@@ -23,6 +23,8 @@ export interface ApiStrategyView {
   signals?: number;
   stats?: { trades: number; wins: number };
   positions?: ApiStrategyPosition[];
+  /** The second rule book: same signals, only with the trend. */
+  trend?: ApiStrategyView;
   trades?: Array<ApiStrategyPosition & { exit_ms: number; pnl_micro_usdt: number; reason: string }>;
 }
 
@@ -74,6 +76,54 @@ export function closedResult(pnls: readonly number[]) {
   return { net, wins, drawdown };
 }
 
+const isOn = (v: ApiStrategyView) => v.available && v.config !== undefined && v.wallet_micro_usdt !== undefined;
+
+function bookSummary(view: ApiStrategyView, name: string, about: string): AccountSummary {
+  const on = isOn(view);
+  return {
+    name,
+    about,
+    netMicro: on ? view.wallet_micro_usdt! - view.config!.start_micro_usdt : null,
+    openMicro: on ? (view.unrealized_micro_usdt ?? null) : null,
+    trades: on ? (view.stats?.trades ?? null) : null,
+    wins: on ? (view.stats?.wins ?? null) : null,
+    drawdownMicro: on ? (view.max_drawdown_micro_usdt ?? null) : null,
+    open: on ? (view.positions?.length ?? null) : null,
+  };
+}
+
+function bookStatus(view: ApiStrategyView, name: string): { text: string; problem: boolean } {
+  const age = view.age_ms ?? 0;
+  if (!isOn(view)) return { text: `${name} henüz ilk sonucunu yazmadı.`, problem: true };
+  if (age > STALE_MS) return { text: `${name} ${formatAgeTR(age)} önce durdu.`, problem: true };
+  if (view.last_error) return { text: `${name} piyasa verisini alamıyor, yeni işlem açmıyor.`, problem: true };
+  return { text: `${name} çalışıyor. Şimdiye kadar ${view.signals ?? 0} sinyal buldu.`, problem: false };
+}
+
+function bookLines(view: ApiStrategyView, key: string, suffix: string): { at: number; line: AccountLine }[] {
+  return [
+    ...(view.positions ?? []).map((p) => ({
+      at: Infinity,
+      line: {
+        key: `${key}o${p.symbol}${p.entry_ms}`,
+        sym: base(p.symbol),
+        title: `${base(p.symbol)} ${side(p.side)}, açık${suffix}`,
+        detail: `Giriş ${formatAltPrice(p.entry_e8 / 1e8)}, stop ${formatAltPrice(p.stop_e8 / 1e8)}, hedef ${formatAltPrice(p.target_e8 / 1e8)}`,
+        pnlMicro: null,
+      },
+    })),
+    ...(view.trades ?? []).slice(-5).map((t) => ({
+      at: t.exit_ms,
+      line: {
+        key: `${key}c${t.symbol}${t.exit_ms}`,
+        sym: base(t.symbol),
+        title: `${base(t.symbol)} ${side(t.side)}, kapandı${suffix}`,
+        detail: `${formatDateTimeTR(t.exit_ms)}, ${REASONS[t.reason] ?? t.reason}`,
+        pnlMicro: t.pnl_micro_usdt,
+      },
+    })),
+  ];
+}
 export function buildAccounts(
   view: ApiStrategyView | null | undefined,
   episodes: readonly ApiEpisodeRow[] | null,
@@ -100,48 +150,21 @@ export function buildAccounts(
     drawdownMicro: known?.drawdown ?? null,
     open: traderHasPosition === null ? null : traderHasPosition ? 1 : 0,
   };
-  const on = view.available && view.config !== undefined && view.wallet_micro_usdt !== undefined;
-  const rules: AccountSummary = {
-    name: 'Kural botu',
-    about: 'Sabit kurallar, 20 coin, 1 saatlik mum',
-    netMicro: on ? view.wallet_micro_usdt! - view.config!.start_micro_usdt : null,
-    openMicro: on ? (view.unrealized_micro_usdt ?? null) : null,
-    trades: on ? (view.stats?.trades ?? null) : null,
-    wins: on ? (view.stats?.wins ?? null) : null,
-    drawdownMicro: on ? (view.max_drawdown_micro_usdt ?? null) : null,
-    open: on ? (view.positions?.length ?? null) : null,
-  };
-  const age = view.age_ms ?? 0;
-  const problem = !on || age > STALE_MS || !!view.last_error;
+  const main = bookStatus(view, 'Kural botu');
+  const trend = view.trend ? bookStatus(view.trend, 'Trend botu') : null;
+  // A healthy pair needs one line; otherwise name the one with the problem.
+  const shown = main.problem || !trend?.problem ? main : trend;
   return {
-    rows: [trader, rules],
-    problem,
-    status: !on
-      ? 'Kural botu henüz ilk sonucunu yazmadı.'
-      : age > STALE_MS
-        ? `Kural botu ${formatAgeTR(age)} önce durdu.`
-        : view.last_error
-          ? 'Kural botu piyasa verisini alamıyor, yeni işlem açmıyor.'
-          : `Kural botu çalışıyor. Şimdiye kadar ${view.signals ?? 0} sinyal buldu.`,
-    note: 'Her saat başı 20 coini tarar; sinyal yoksa işlem açmaz. Geçmiş testte 2025–2026 kârlı, 2023–2025 zararlıydı. En az 20 işlem kapanmadan sonuç çıkarma.',
-    lines: [
-      ...(view.positions ?? []).map((p) => ({
-        key: `o${p.symbol}${p.entry_ms}`,
-        sym: base(p.symbol),
-        title: `${base(p.symbol)} ${side(p.side)}, açık`,
-        detail: `Giriş ${formatAltPrice(p.entry_e8 / 1e8)}, stop ${formatAltPrice(p.stop_e8 / 1e8)}, hedef ${formatAltPrice(p.target_e8 / 1e8)}`,
-        pnlMicro: null,
-      })),
-      ...(view.trades ?? [])
-        .slice(-5)
-        .reverse()
-        .map((t) => ({
-          key: `c${t.symbol}${t.exit_ms}`,
-          sym: base(t.symbol),
-          title: `${base(t.symbol)} ${side(t.side)}, kapandı`,
-          detail: `${formatDateTimeTR(t.exit_ms)}, ${REASONS[t.reason] ?? t.reason}`,
-          pnlMicro: t.pnl_micro_usdt,
-        })),
+    rows: [
+      trader,
+      bookSummary(view, 'Kural botu', 'Sabit kurallar, 20 coin, 1 saatlik mum'),
+      ...(view.trend ? [bookSummary(view.trend, 'Trend botu', 'Aynı sinyaller, yalnızca BTC trendi yönünde, hedef 5R')] : []),
     ],
+    problem: shown.problem,
+    status: shown.text,
+    note: `Her saat başı 20 coini tarar; sinyal yoksa işlem açmaz. Geçmiş testte 2025–2026 kârlı, 2023–2025 zararlıydı.${view.trend ? ' Trend botu 2021–2026 testinde üç dönemde de artıdaydı, ama 2021–2023 kazancı sıfıra yakındı.' : ''} En az 20 işlem kapanmadan sonuç çıkarma.`,
+    lines: [...bookLines(view, 'r', ''), ...(view.trend ? bookLines(view.trend, 't', ' (Trend botu)') : [])]
+      .sort((x, y) => (x.at === y.at ? 0 : y.at - x.at))
+      .map((x) => x.line),
   };
 }

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"math/big"
 	"slices"
 )
 
@@ -23,12 +24,42 @@ type SweepBookCfg struct {
 	TargetR      int64 `json:"target_r"`
 	FrameMS      int64 `json:"frame_ms"`
 	HoldMS       int64 `json:"hold_ms"`
+	TrendBars    int   `json:"trend_bars,omitempty"` // 0: no trend filter
 }
 
 // DefaultSweepBookCfg holds 3R and 48h, the variant named in docs/REBUILD.md.
 func DefaultSweepBookCfg() SweepBookCfg {
 	return SweepBookCfg{StartMicro: 100_000_000, RiskPPM: 10_000, MaxOpen: 5, MaxLeverage: 3, TakerBPS: 5,
 		SlipMajorBPS: 2, SlipAltBPS: 5, TargetR: 3, FrameMS: H1MS, HoldMS: 48 * H1MS}
+}
+
+// TrendSweepBookCfg trades only in the direction of BTC's 30-day trend and lets
+// winners run further (ADR 0026).
+func TrendSweepBookCfg() SweepBookCfg {
+	c := DefaultSweepBookCfg()
+	c.TargetR, c.HoldMS, c.TrendBars = 5, 96*H1MS, 720
+	return c
+}
+
+// SweepTrend is 1 when the newest of n closes is above their mean and -1
+// otherwise. 0 means unknown: too few bars, or a gap.
+func SweepTrend(bars []Bar, n int, frameMS int64) int {
+	if n < 2 || len(bars) < n {
+		return 0
+	}
+	bars = bars[len(bars)-n:]
+	sum := new(big.Int)
+	for i, b := range bars {
+		if b.Close <= 0 || i > 0 && b.OpenMS != bars[i-1].OpenMS+frameMS {
+			return 0
+		}
+		sum.Add(sum, big.NewInt(b.Close))
+	}
+	last := new(big.Int).Mul(big.NewInt(bars[n-1].Close), big.NewInt(int64(n)))
+	if last.Cmp(sum) > 0 {
+		return 1
+	}
+	return -1
 }
 
 // SymbolRules are the exchange's size limits for one contract.
@@ -184,7 +215,8 @@ func (s *SweepState) close(i int, p SweepPosition, exit, atMS int64, reason Exit
 
 // Search looks for a signal on the newest closed bar and opens a position at
 // price, the market price right after that bar. Every bar is searched once.
-func (s *SweepState) Search(symbol string, bars []Bar, price, nowMS int64, rules SymbolRules) error {
+// trend is SweepTrend of BTC; a book without TrendBars ignores it.
+func (s *SweepState) Search(symbol string, bars []Bar, price, nowMS int64, rules SymbolRules, trend int) error {
 	if len(bars) == 0 {
 		return errors.New(symbol + ": no closed bars")
 	}
@@ -211,6 +243,14 @@ func (s *SweepState) Search(symbol string, bars []Bar, price, nowMS int64, rules
 		return skip("max_open")
 	}
 	long := c.Side == Long
+	if s.Cfg.TrendBars > 0 {
+		if trend == 0 {
+			return skip("trend_unknown")
+		}
+		if long != (trend > 0) {
+			return skip("against_trend")
+		}
+	}
 	slip := s.Cfg.slipBPS(symbol)
 	entry := worse(price, slip, long)
 	dist := satSub(entry, c.Stop)

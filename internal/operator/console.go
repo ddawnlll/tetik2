@@ -296,6 +296,7 @@ func serve(ctx context.Context, args []string, out io.Writer) error {
 	controls := flags.String("paper-controls", "", "existing isolated Go paper-tools directory for owner halt/resume")
 	readPath := flags.String("db", "", "existing Rust or Go ledger for read-only panels")
 	radarReport := flags.String("radar-report", "", "report file of `radar live` for the read-only radar panel")
+	trendReport := flags.String("sweep-trend-report", "", "report file of `radar sweep-paper --policy trend`; needs --sweep-report")
 	sweepReport := flags.String("sweep-report", "", "report file of `radar sweep-paper` for the account comparison")
 	modelsConfig := flags.String("models-config", "", "configuration directory of the paper processes; lets the owner pick their models (needs --paper-controls and --secrets-dir)")
 	marketData := flags.Bool("market-data", false, "let the console fetch public candles for charts")
@@ -330,7 +331,7 @@ func serve(ctx context.Context, args []string, out io.Writer) error {
 	}
 	var extra []func(http.ResponseWriter, *http.Request) bool
 	if *sweepReport != "" {
-		extra = append(extra, sweepPanel(*sweepReport, time.Now))
+		extra = append(extra, sweepPanel(*sweepReport, *trendReport, time.Now))
 	}
 	if *modelsConfig != "" {
 		if secrets == nil || *controls == "" {

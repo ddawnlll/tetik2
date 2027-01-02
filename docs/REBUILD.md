@@ -227,3 +227,7 @@ Re-running the real-LLM 5-way arena remains pending `OPENCODE_GO_API_KEY` in the
 ## Minute decision loop (2027-01-01)
 
 `tetik shadow --paper-tools --scalp` asks the model for one decision on every closed 1m candle and prices the order itself. The tool loop refused entries as stale whenever a minute ended during a wake. Guard and preflight limits are unchanged. See [ADR 0025](adr/0025-minute-scalp-loop.md).
+
+## Trend rule book (2027-01-02)
+
+`--policy trend` for `radar sweep-replay` and `radar sweep-paper` adds a second rule book: signals only with BTC's 30-day trend, 5R target, 96h hold. It did not beat the base policy on unseen data (+0.021R against +0.025R) and runs only as a separate paper account. See [ADR 0026](adr/0026-trend-rule-book.md).
