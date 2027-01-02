@@ -29,6 +29,11 @@ describe('paper account comparison', () => {
     expect(p.problem).toBe(false);
     expect(p.rows.map((r) => [r.netMicro, r.trades, r.open])).toEqual([[-4e6, 1, 0], [1e6, 1, 1]]);
     expect(p.lines[0]!.title).toBe('SOL Short, açık');
+    const both = buildAccounts({ ...view, trend: { ...view, wallet_micro_usdt: 97_000_000 } }, [], null, false, '')!;
+    expect(both.rows.map((r) => r.name)).toEqual(['Trader', 'Kural botu', 'Trend botu']);
+    expect(both.rows[2]!.netMicro).toBe(-3_000_000);
+    expect(new Set(both.lines.map((l) => l.key)).size).toBe(both.lines.length);
+    expect(buildAccounts({ ...view, trend: { available: false } }, [], null, false, '')!.status).toContain('Trend botu');
     expect(buildAccounts({ ...view, age_ms: 600_000 }, [], null, false, '')!.status).toContain('durdu');
   });
 });

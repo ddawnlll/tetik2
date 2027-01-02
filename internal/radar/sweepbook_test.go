@@ -17,7 +17,7 @@ func openSweep(t *testing.T, long bool) (*SweepState, []Bar) {
 	bars := makeSweepFlowBars(long, true, true, true, true)
 	s := NewSweepState(DefaultSweepBookCfg(), []string{"SOLUSDT"}, 1)
 	last := bars[len(bars)-1]
-	if err := s.Search("SOLUSDT", bars, last.Close, last.OpenMS+H1MS, sweepRules); err != nil {
+	if err := s.Search("SOLUSDT", bars, last.Close, last.OpenMS+H1MS, sweepRules, 0); err != nil {
 		t.Fatal(err)
 	}
 	if len(s.Positions) != 1 {
@@ -38,7 +38,7 @@ func TestSweepBookSizesFromRiskAndClosesAtStopFirst(t *testing.T) {
 			t.Fatalf("risk above 1%%: %+v", p)
 		}
 		// The same bar is never searched twice.
-		if err := s.Search("SOLUSDT", bars, p.Entry, p.EntryMS, sweepRules); err != nil || s.Signals != 1 {
+		if err := s.Search("SOLUSDT", bars, p.Entry, p.EntryMS, sweepRules, 0); err != nil || s.Signals != 1 {
 			t.Fatal(s.Signals, err)
 		}
 		// A bar that touches both levels is a loss.
@@ -108,12 +108,12 @@ func TestSweepBookRefusals(t *testing.T) {
 		if c.edit != nil {
 			c.edit(s)
 		}
-		if err := s.Search("SOLUSDT", bars, c.price, at, c.rules); err != nil || len(s.Positions) != 0 || s.Skipped[name] != 1 {
+		if err := s.Search("SOLUSDT", bars, c.price, at, c.rules, 0); err != nil || len(s.Positions) != 0 || s.Skipped[name] != 1 {
 			t.Errorf("%s: %+v %v", name, s, err)
 		}
 	}
 	s := NewSweepState(DefaultSweepBookCfg(), nil, 1)
-	if err := s.Search("SOLUSDT", append(bars[:5:5], bars[6:]...), price, at, sweepRules); err == nil {
+	if err := s.Search("SOLUSDT", append(bars[:5:5], bars[6:]...), price, at, sweepRules, 0); err == nil {
 		t.Fatal("accepted a gap")
 	}
 }
@@ -165,5 +165,59 @@ func TestSweepRunnerOpensNothingWithoutFreshData(t *testing.T) {
 	now = now.Add(15 * time.Minute)
 	if err := r.pass(context.Background()); err != nil || r.state.Skipped["hour_missed"] != 1 || len(r.state.Positions) != 0 {
 		t.Fatalf("a late hour must be skipped: %+v %v", r.state, err)
+	}
+}
+
+func trendBars(n int, up bool) []Bar {
+	bars := make([]Bar, n)
+	for i := range bars {
+		p := int64(1_000_000 + i)
+		if !up {
+			p = int64(1_000_000 - i)
+		}
+		bars[i] = Bar{OpenMS: int64(i+1) * H1MS, Open: p, High: p, Low: p, Close: p}
+	}
+	return bars
+}
+
+func TestSweepTrendNeedsEveryBar(t *testing.T) {
+	if SweepTrend(trendBars(720, true), 720, H1MS) != 1 || SweepTrend(trendBars(800, false), 720, H1MS) != -1 {
+		t.Fatal("wrong direction")
+	}
+	gap := trendBars(721, true)
+	gap[300].OpenMS++
+	if SweepTrend(trendBars(719, true), 720, H1MS) != 0 || SweepTrend(gap, 720, H1MS) != 0 {
+		t.Fatal("an incomplete month must be unknown")
+	}
+}
+
+func TestTrendBookOpensOnlyWithTheTrend(t *testing.T) {
+	for _, long := range []bool{true, false} {
+		bars := makeSweepFlowBars(long, true, true, true, true)
+		last := bars[len(bars)-1]
+		with := 1
+		if !long {
+			with = -1
+		}
+		for trend, want := range map[int]string{with: "", -with: "against_trend", 0: "trend_unknown"} {
+			s := NewSweepState(TrendSweepBookCfg(), nil, 1)
+			if err := s.Search("SOLUSDT", bars, last.Close, last.OpenMS+H1MS, sweepRules, trend); err != nil {
+				t.Fatal(err)
+			}
+			if want == "" && len(s.Positions) != 1 || want != "" && (len(s.Positions) != 0 || s.Skipped[want] != 1) {
+				t.Errorf("long %v trend %d: %+v", long, trend, s)
+			}
+		}
+	}
+}
+
+func TestTrendRunnerWaitsForTheTrend(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("[]")) }))
+	defer srv.Close()
+	now := time.UnixMilli(1_800_000_000_000).Truncate(time.Hour).Add(time.Minute)
+	r := &sweepRunner{feed: newSweepFeed(srv.URL), state: NewSweepState(TrendSweepBookCfg(), []string{"SOLUSDT"}, 1),
+		now: func() time.Time { return now }, save: func(*SweepState) error { return nil }}
+	if err := r.pass(context.Background()); err == nil || !strings.Contains(err.Error(), "trend") || r.state.Scanned["SOLUSDT"] != 0 {
+		t.Fatal("an unknown trend must be retried", err)
 	}
 }

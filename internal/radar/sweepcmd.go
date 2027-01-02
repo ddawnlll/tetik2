@@ -22,7 +22,8 @@ import (
 var SweepSymbols = strings.Split("BTCUSDT,ETHUSDT,SOLUSDT,ZECUSDT,XRPUSDT,HYPEUSDT,DOGEUSDT,BNBUSDT,1000PEPEUSDT,ADAUSDT,SUIUSDT,NEARUSDT,WLDUSDT,TAOUSDT,LINKUSDT,ENAUSDT,AVAXUSDT,AAVEUSDT,FILUSDT,PUMPUSDT", ",")
 
 const (
-	sweepHistory = 120              // closed bars per live request; more than the 48h hold
+	sweepHistory = 168 // closed bars per live request; more than the 96h hold
+	trendSymbol  = "BTCUSDT"
 	sweepSettle  = 15 * time.Second // lets the hourly candle publish its close
 	sweepMaxLate = 10 * time.Minute // an older signal is not entered
 	sweepPoll    = 30 * time.Second
@@ -154,12 +155,24 @@ func (f sweepFeed) rules(ctx context.Context) (map[string]SymbolRules, error) {
 // ---------------------------------------------------------------------------
 // history
 
+// sweepPolicy names the two frozen policies.
+func sweepPolicy(name string) (SweepBookCfg, error) {
+	switch name {
+	case "base":
+		return DefaultSweepBookCfg(), nil
+	case "trend":
+		return TrendSweepBookCfg(), nil
+	}
+	return SweepBookCfg{}, errors.New("--policy must be base or trend")
+}
+
 func sweepReplay(ctx context.Context, args []string, out io.Writer) error {
 	fs := newFlagSet("radar sweep-replay")
 	from := fs.String("from", "", "first signal time")
 	to := fs.String("to", "", "end of the data")
 	list := fs.String("symbols", strings.Join(SweepSymbols, ","), "comma separated contracts")
 	split := fs.String("split", "", "optional time that separates the two reported halves")
+	policy := fs.String("policy", "base", "base or trend")
 	uncapped := fs.Bool("uncapped", false, "count every signal: no position limit and no minimum size")
 	base := fs.String("base-url", PublicREST, "public REST endpoint")
 	if err := fs.Parse(args); err != nil {
@@ -189,13 +202,19 @@ func sweepReplay(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 	symbols := strings.Split(*list, ",")
-	cfg := DefaultSweepBookCfg()
+	cfg, err := sweepPolicy(*policy)
+	if err != nil {
+		return err
+	}
+	if cfg.TrendBars > 0 && !slices.Contains(symbols, trendSymbol) {
+		return errors.New("the trend policy needs " + trendSymbol + " in --symbols")
+	}
 	if *uncapped {
 		cfg.StartMicro, cfg.MaxOpen, cfg.MaxLeverage = 1_000_000_000_000, len(symbols), 10_000
 	}
 	bars, rates := map[string][]Bar{}, map[string][]SweepFunding{}
 	for _, symbol := range symbols {
-		for start := fromMS - 30*H1MS; start < toMS; {
+		for start := fromMS - int64(max(30, cfg.TrendBars+1))*H1MS; start < toMS; {
 			page, err := feed.klines(ctx, symbol, start, 1_500)
 			if err != nil {
 				return err
@@ -280,7 +299,9 @@ func sleepCtx(ctx context.Context, d time.Duration) {
 func ReplaySweep(cfg SweepBookCfg, symbols []string, bars map[string][]Bar, rates map[string][]SweepFunding, rules map[string]SymbolRules, fromMS, toMS int64) (*SweepState, error) {
 	state := NewSweepState(cfg, symbols, fromMS)
 	next := map[string]int{}
+	trend := 0
 	for closed := fromMS - positiveMod(fromMS, cfg.FrameMS); closed+2*cfg.FrameMS <= toMS; closed += cfg.FrameMS {
+		trend = 0 // never carried over a missing hour
 		for _, pass := range []bool{true, false} {
 			for _, symbol := range symbols {
 				all := bars[symbol]
@@ -293,6 +314,9 @@ func ReplaySweep(cfg SweepBookCfg, symbols []string, bars map[string][]Bar, rate
 					continue
 				}
 				window := all[max(0, i-59) : i+1]
+				if cfg.TrendBars > 0 && pass && symbol == trendSymbol {
+					trend = SweepTrend(all[:i+1], cfg.TrendBars, cfg.FrameMS)
+				}
 				if pass {
 					if state.position(symbol) >= 0 {
 						if err := state.Manage(symbol, window, rates[symbol]); err != nil {
@@ -304,7 +328,7 @@ func ReplaySweep(cfg SweepBookCfg, symbols []string, bars map[string][]Bar, rate
 				if i+1 >= len(all) || all[i+1].OpenMS != closed+cfg.FrameMS || len(window) < 25 {
 					continue
 				}
-				if err := state.Search(symbol, window, all[i+1].Open, closed+cfg.FrameMS, rules[symbol]); err != nil {
+				if err := state.Search(symbol, window, all[i+1].Open, closed+cfg.FrameMS, rules[symbol], trend); err != nil {
 					return nil, err
 				}
 			}
@@ -337,6 +361,7 @@ type sweepRunner struct {
 func sweepPaper(ctx context.Context, args []string, out io.Writer) error {
 	fs := newFlagSet("radar sweep-paper")
 	dir := fs.String("dir", "", "state directory")
+	policy := fs.String("policy", "base", "base or trend; a book keeps the policy it started with")
 	once := fs.Bool("once", false, "run one pass and exit")
 	base := fs.String("base-url", PublicREST, "public REST endpoint")
 	if err := fs.Parse(args); err != nil {
@@ -344,6 +369,10 @@ func sweepPaper(ctx context.Context, args []string, out io.Writer) error {
 	}
 	if *dir == "" || fs.NArg() != 0 {
 		return errors.New("radar sweep-paper requires --dir and no other arguments")
+	}
+	cfg, err := sweepPolicy(*policy)
+	if err != nil {
+		return err
 	}
 	if err := os.MkdirAll(*dir, 0o755); err != nil {
 		return err
@@ -354,7 +383,7 @@ func sweepPaper(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 	defer lock.Release()
-	state, err := loadSweepState(path, DefaultSweepBookCfg(), SweepSymbols, NowMS())
+	state, err := loadSweepState(path, cfg, SweepSymbols, NowMS())
 	if err != nil {
 		return err
 	}
@@ -458,6 +487,19 @@ func (r *sweepRunner) pass(ctx context.Context) error {
 		cache[p.Symbol] = d
 	}
 	var failed []error
+	trend := 0
+	if due := slices.ContainsFunc(r.state.Symbols, func(s string) bool { return r.state.Scanned[s] < newest }); due && r.state.Cfg.TrendBars > 0 && now.Sub(time.UnixMilli(hour)) <= sweepMaxLate {
+		bars, err := r.feed.klines(ctx, trendSymbol, 0, r.state.Cfg.TrendBars+1)
+		if err != nil {
+			return err
+		}
+		if n := len(bars); n > 1 && bars[n-1].OpenMS == hour {
+			trend = SweepTrend(bars[:n-1], r.state.Cfg.TrendBars, r.state.Cfg.FrameMS)
+		}
+		if trend == 0 {
+			return errors.New("the trend of " + trendSymbol + " is not available yet")
+		}
+	}
 	for _, symbol := range r.state.Symbols {
 		if r.state.Scanned[symbol] >= newest {
 			continue
@@ -477,7 +519,7 @@ func (r *sweepRunner) pass(ctx context.Context) error {
 			r.rules, err = r.feed.rules(ctx)
 		}
 		if err == nil {
-			err = r.state.Search(symbol, d.closed, d.price, r.now().UnixMilli(), r.rules[symbol])
+			err = r.state.Search(symbol, d.closed, d.price, r.now().UnixMilli(), r.rules[symbol], trend)
 		}
 		if err != nil {
 			failed = append(failed, err)
